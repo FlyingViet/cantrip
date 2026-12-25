@@ -1,0 +1,170 @@
+// This device's own voter, asked over loopback (design section 6.3). Mirrors RqliteDatabase.swift. A change of the
+// kernel counts only with the store's answer and SQLite here is synchronous, so those questions wait for it: a small
+// worker does the asking. The lease and the store's own state are asked for without waiting.
+import { request } from "node:http";
+import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from "node:worker_threads";
+import type { LeaseDatabase, StoreDatabase, StoreStatement, StoreValue } from "./store";
+
+interface Ask {
+  port: number;
+  auth: string;
+  method: string;
+  path: string;
+  body: string;
+  ms: number;
+}
+interface Answer {
+  status: number;
+  text: string;
+}
+
+/** Runs in the worker too, so it uses nothing but its arguments. */
+function ask(http: { request: typeof request }, a: Ask, done: (r: Answer) => void): void {
+  let over = false;
+  const end = (r: Answer) => {
+    if (over) return;
+    over = true;
+    clearTimeout(timer);
+    done(r);
+  };
+  const req = http.request({ host: "127.0.0.1", port: a.port, method: a.method, path: a.path, headers: { authorization: a.auth, "content-type": "application/json", "content-length": Buffer.byteLength(a.body) } }, (res) => {
+    const parts: Buffer[] = [];
+    res.on("data", (d: Buffer) => parts.push(d));
+    res.on("end", () => end({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString("utf8") }));
+    res.on("error", (e) => end({ status: 0, text: e.message }));
+  });
+  const timer = setTimeout(() => {
+    end({ status: 0, text: "no answer" });
+    req.destroy();
+  }, a.ms);
+  req.on("error", (e) => end({ status: 0, text: e.message }));
+  req.end(a.body);
+}
+
+const WORKER = `const { parentPort, workerData } = require("node:worker_threads"), http = require("node:http");
+const ask = ${"${ask}"};
+workerData.port.on("message", ({ id, a, flag }) => ask(http, a, (r) => {
+  workerData.port.postMessage({ id, r });
+  Atomics.store(flag, 0, 1);
+  Atomics.notify(flag, 0);
+}));`;
+
+/** One for the whole process; it starts with the first question, so only on a device that votes. */
+export class Waiter {
+  private static shared: Waiter | null = null;
+  static ask(a: Ask): Answer {
+    return (this.shared ??= new Waiter()).ask(a);
+  }
+
+  private readonly port: MessagePort;
+  private count = 0;
+
+  private constructor() {
+    const { port1, port2 } = new MessageChannel();
+    this.port = port1;
+    const worker = new Worker(WORKER.replace("${ask}", () => ask.toString()), { eval: true, workerData: { port: port2 }, transferList: [port2] });
+    worker.unref();
+    port1.unref();
+    const gone = () => {
+      if (Waiter.shared === this) Waiter.shared = null;
+    };
+    worker.on("error", gone);
+    worker.on("exit", gone);
+  }
+
+  private ask(a: Ask): Answer {
+    const id = ++this.count, flag = new Int32Array(new SharedArrayBuffer(4));
+    this.port.postMessage({ id, a, flag });
+    Atomics.wait(flag, 0, 0, a.ms + 500);
+    // An answer that came after its question was given up is still in the line.
+    for (let m = receiveMessageOnPort(this.port); m; m = receiveMessageOnPort(this.port)) {
+      const got = m.message as { id: number; r: Answer };
+      if (got.id === id) return got.r;
+    }
+    return { status: 0, text: "no answer" };
+  }
+}
+
+export class RqliteDatabase implements StoreDatabase {
+  private readonly auth: string;
+  /** The same questions without waiting for them. */
+  readonly lease: LeaseDatabase;
+
+  constructor(
+    readonly port: number,
+    password: string,
+  ) {
+    this.auth = `Basic ${Buffer.from(`cantrip:${password}`).toString("base64")}`;
+    this.lease = {
+      execute: async (s) => rowsChanged(s.length, await this.send(executing(s))),
+      query: async (s, agreed) => values(await this.send(querying(s, agreed))),
+    };
+  }
+
+  execute(statements: StoreStatement[]): number[] {
+    return rowsChanged(statements.length, this.wait(executing(statements)));
+  }
+
+  query(statement: StoreStatement, agreed: boolean): StoreValue[][] {
+    return values(this.wait(querying(statement, agreed)));
+  }
+
+  /** Whether it has joined the others and knows a leader. */
+  async isReady(): Promise<boolean> {
+    return (await this.send({ method: "GET", path: "/readyz", body: "", ms: 1_500 })).status === 200;
+  }
+
+  /** The store's own name for itself; null when something else answers, or nothing. */
+  async nodeId(): Promise<string | null> {
+    const a = await this.send({ method: "GET", path: "/status", body: "", ms: 1_500 });
+    try {
+      return a.status === 200 ? String((JSON.parse(a.text) as { store: { node_id: string } }).store.node_id) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The other voters forget this one. */
+  async remove(id: string): Promise<void> {
+    const a = await this.send({ method: "DELETE", path: "/remove", body: JSON.stringify({ id }), ms: 10_000 });
+    if (a.status !== 200) throw new Error(`the store answered ${a.status}`);
+  }
+
+  private wait(a: Pick<Ask, "method" | "path" | "body" | "ms">): Answer {
+    return Waiter.ask({ ...a, port: this.port, auth: this.auth });
+  }
+
+  private send(a: Pick<Ask, "method" | "path" | "body" | "ms">): Promise<Answer> {
+    return new Promise((resolve) => ask({ request }, { ...a, port: this.port, auth: this.auth }, resolve));
+  }
+}
+
+function posting(path: string, statements: StoreStatement[]): Pick<Ask, "method" | "path" | "body" | "ms"> {
+  const body = JSON.stringify(statements.map((s) => [s.sql, ...s.args]));
+  // A whole kernel takes longer than one entry.
+  const ms = body.length > 262_144 ? 15_000 : 2_500;
+  return { method: "POST", path: `${path}&timeout=${ms - 300}ms`, body, ms };
+}
+const executing = (s: StoreStatement[]) => posting("/db/execute?transaction", s);
+const querying = (s: StoreStatement, agreed: boolean) => posting(`/db/query?level=${agreed ? "linearizable" : "none"}`, [s]);
+
+type Rows = Array<{ error?: string; rows_affected?: number; values?: StoreValue[][] }>;
+
+function results(a: Answer): Rows {
+  let list: Rows | undefined;
+  try {
+    if (a.status === 200) list = (JSON.parse(a.text) as { results?: Rows }).results;
+  } catch {
+    /* below */
+  }
+  if (!Array.isArray(list)) throw new Error(a.status ? `the store answered ${a.status}` : a.text);
+  for (const r of list) if (r.error) throw new Error(r.error);
+  return list;
+}
+
+function rowsChanged(count: number, a: Answer): number[] {
+  const list = results(a);
+  if (list.length !== count) throw new Error("the store answered something else");
+  return list.map((r) => r.rows_affected ?? 0);
+}
+const values = (a: Answer): StoreValue[][] => results(a)[0]?.values ?? [];

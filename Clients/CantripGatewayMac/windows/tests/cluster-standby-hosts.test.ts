@@ -1,6 +1,6 @@
 // A pair of Windows hosts over real HTTP: the standby keeps up, takes over when its owner says so, the other devices
 // follow it, and the last main device steps down with its own changes kept.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -16,6 +16,7 @@ const hosts: TestHost[] = [];
 async function host(name: string): Promise<TestHost> {
   const h = new TestHost(name);
   h.adoption = { address: () => h.base };
+  h.voter = { binary: process.execPath, address: "192.0.2.1:7788" }; // It could vote: nobody asks it to.
   hosts.push(h);
   return h.start();
 }
@@ -68,7 +69,9 @@ describe("a pair of Windows hosts", () => {
     const agent = await run(a, ["standby", "desk-b"], "desk-b", { env: { CLAUDECODE: "1" } });
     expect([agent.status, standbyId(a.kernel)]).toEqual([2, null]);
     expect((await run(a, ["standby", "desk-b"], "yes")).text).toContain("Not confirmed");
-    expect((await run(a, ["voters"])).status).toBe(1);
+    expect((await run(a, ["voters"])).text).toContain("One device keeps the cluster's records. If it is lost, the cluster waits for it.");
+    const two = await run(a, ["voters", "add", "desk-b"], "yes");
+    expect([two.status, two.text]).toEqual([1, expect.stringContaining("a majority of two is two")]);
     expect((await run(b, ["promote"], "take over")).text).toContain("keeps no copy");
     expect((await run(a, ["standby", "desk-b"], "desk-b")).text).toContain("desk-b keeps a copy from now on");
     await copied(a, b);
@@ -126,6 +129,8 @@ describe("a pair of Windows hosts", () => {
     expect(a.kernel.holds(Date.now()).map((h) => h.reason)).toEqual(["before"]);
     expect((await run(b, ["snapshot", "show", /^(\d+)/.exec((await run(b, ["snapshot"])).text)![1]])).text).toContain("too late");
     await slow(() => c.cluster.member.membership()?.cluster?.coordinatorId === "desk-a" && c.cluster.member.online, "desk-c follows back");
+    // A pair needs no store (item 6): no device was asked for one, started one or keeps a folder for one.
+    for (const h of hosts) expect([existsSync(join(h.dir, "cluster", "voter")), h.cluster.voting.votes, h.logs.filter((l) => l.includes("cluster-voter"))], h.name).toEqual([false, false, []]);
     console.log(`copied in ${lag} ms; followed in ${followed} ms; stepped down ${fenced} ms after the start and ${back} ms after a live hand-over`);
     rmSync(dir, { recursive: true, force: true });
   }, 120_000);
@@ -165,9 +170,11 @@ describe("a pair of Windows hosts", () => {
     };
     await until(async () => (void old.member.beat(), asked > 0), "a heartbeat under way");
     member.online = false; // So that its answer changes something to show.
+    mkdirSync(join(b.dir, "cluster", "voter")); // A device that votes.
     await b.kill();
     answer();
     await new Promise((r) => setTimeout(r, 300));
-    expect([asked, member.timer, old.kernel()]).toEqual([1, null, null]);
+    old.voting.refresh();
+    expect([asked, member.timer, (old.voting as unknown as { timer: unknown }).timer, old.kernel()]).toEqual([1, null, null, null]);
   }, 30_000);
 });

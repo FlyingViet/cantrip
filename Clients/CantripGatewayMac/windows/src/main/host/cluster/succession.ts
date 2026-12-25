@@ -10,6 +10,7 @@ import { askLeader, outranks, type Candidate, type LeaderClaim } from "./leader"
 import type { Fetch, Membership } from "./member";
 import { writePrivate } from "./privateFile";
 import { divergence, rankOf, standbyId, successors } from "./standby";
+import { coordinatorKeys } from "./store";
 
 export const deviceAddress = (d: DeviceRecord | null): string | null => (typeof d?.probe.address === "string" ? d.probe.address : null);
 
@@ -105,6 +106,15 @@ export function removeFiles(...paths: string[]): void {
 
 export const databaseFiles = (path: string): string[] => [path, `${path}-wal`, `${path}-shm`];
 
+function saveSnapshot(d: Divergence, dir: string, key: DeviceKeyPair, claim: LeaderClaim, now: number): void {
+  const secret = randomKey();
+  const box = secretboxEncrypt(Buffer.from(JSON.stringify(d.body)), secret);
+  const saved: Snapshot = { id: String(now), at: now, epoch: d.epoch, holder: claim.holder, holderName: claim.name, key: sealTo(secret, key.publicKey), nonce: box.nonce, cipher: box.cipher };
+  wipe(secret);
+  mkdirSync(snapshotFolder(dir), { recursive: true, mode: 0o700 });
+  writePrivate(join(snapshotFolder(dir), `${saved.id}.json`), JSON.stringify(saved));
+}
+
 /**
  * Another device coordinates: what this one changed alone is saved first, then it is a member, and only then do its
  * records go (the caller closes and removes them in the same step).
@@ -112,13 +122,8 @@ export const databaseFiles = (path: string): string[] => [path, `${path}-wal`, `
 export function stepDown(k: ClusterKernel, dir: string, key: DeviceKeyPair, claim: LeaderClaim, address: string, now: number): Membership {
   const me = k.coordinatorId ? k.device(k.coordinatorId) : null;
   if (!me) throw new ClusterError("no-cluster", "This device has no cluster.", 404);
-  const d = divergence(k, claim);
-  const secret = randomKey();
-  const box = secretboxEncrypt(Buffer.from(JSON.stringify(d.body)), secret);
-  const saved: Snapshot = { id: String(now), at: now, epoch: d.epoch, holder: claim.holder, holderName: claim.name, key: sealTo(secret, key.publicKey), nonce: box.nonce, cipher: box.cipher };
-  wipe(secret);
-  mkdirSync(snapshotFolder(dir), { recursive: true, mode: 0o700 });
-  writePrivate(join(snapshotFolder(dir), `${saved.id}.json`), JSON.stringify(saved));
+  // With voters nothing changed here alone: what the others don't have was never acknowledged.
+  if (!k.isReplicated) saveSnapshot(divergence(k, claim), dir, key, claim, now);
   const m: Membership = {
     address,
     clusterId: claim.clusterId,
@@ -134,7 +139,7 @@ export function stepDown(k: ClusterKernel, dir: string, key: DeviceKeyPair, clai
     lastHeartbeat: 0,
     cluster: { name: k.clusterName, coordinatorId: claim.holder, coordinatorName: claim.name, coordinatorKey: claim.publicKey },
     coordinatorEpoch: claim.epoch,
-    followed: { [me.id]: me.publicKey },
+    followed: coordinatorKeys(k),
     candidates: candidates(k).filter((c) => c.id !== claim.holder),
   };
   // Its settings are the cluster's already; nothing it applied as a member long ago counts.
@@ -151,12 +156,13 @@ export function outdatedRole(k: ClusterKernel, m: Membership | null): "kernel" |
   return outranks(theirs, mine) ? "kernel" : null;
 }
 
-/** On a coordinator with a standby: asks that one whether it took over, at the start and while it isn't heard. */
+/** On a coordinator with a standby: asks that one whether it took over, at the start and while it isn't heard. With
+ *  voters it asks every device that may have, for as long as this one doesn't hold the lease. */
 export class SuccessionWatch {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = 0;
 
-  constructor(private readonly d: { http: Fetch; kernel(): ClusterKernel | null; isHeard(): boolean; stepDown(claim: LeaderClaim, address: string): void; everyMs?: number; log?: (line: string) => void }) {}
+  constructor(private readonly d: { http: Fetch; kernel(): ClusterKernel | null; isHeard(): boolean; leads(): boolean; stepDown(claim: LeaderClaim, address: string): void; everyMs?: number; log?: (line: string) => void }) {}
 
   start(): void {
     if (this.timer || this.running) return;
@@ -165,8 +171,8 @@ export class SuccessionWatch {
     const turn = async (): Promise<void> => {
       this.timer = null;
       const k = this.d.kernel();
-      if (!k?.clusterId || !standbyId(k)) return this.stop();
-      if ((first || !this.d.isHeard()) && (await this.check())) return this.stop();
+      if (!k?.clusterId || (!standbyId(k) && !k.isReplicated)) return this.stop();
+      if ((k.isReplicated ? !this.d.leads() : first || !this.d.isHeard()) && (await this.check())) return this.stop();
       first = false;
       if (this.running !== mine) return;
       this.timer = setTimeout(() => void turn(), this.d.everyMs ?? 3_000);
@@ -184,10 +190,16 @@ export class SuccessionWatch {
   /** True when another device coordinates and this one has stepped down. */
   async check(): Promise<boolean> {
     const k = this.d.kernel();
-    const other = k ? k.device(standbyId(k) ?? "") : null, me = k?.coordinatorId ? k.device(k.coordinatorId) : null;
-    const address = deviceAddress(other);
-    if (!k?.clusterId || !me || !address) return false;
-    const claim = await askLeader(this.d.http, address, { clusterId: k.clusterId, rank: rankOf(k), trusted: { [me.id]: me.publicKey }, revoked: k.revokedKeys() }, this.d.log);
+    const me = k?.coordinatorId ? k.device(k.coordinatorId) : null;
+    if (!k?.clusterId || !me) return false;
+    const others = k.isReplicated ? successors(k).map((g) => k.device(g.deviceId)) : [k.device(standbyId(k) ?? "")];
+    const known = { clusterId: k.clusterId, rank: rankOf(k), trusted: { [me.id]: me.publicKey }, revoked: k.revokedKeys() };
+    let claim: LeaderClaim | null = null, address = "";
+    for (const a of others.map(deviceAddress)) {
+      if (!a || claim) continue;
+      claim = await askLeader(this.d.http, a, known, this.d.log);
+      address = a;
+    }
     if (!claim || this.d.kernel() !== k) return false;
     try {
       this.d.stepDown(claim, address);

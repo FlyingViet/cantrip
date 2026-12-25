@@ -27,6 +27,8 @@ export interface ClusterServiceOptions {
   now?(): number;
   /** Signs with this device's key: only the coordinator can say that it is. */
   sign?(text: string): string;
+  /** What a voter says about its store with a heartbeat, and what it should do next. */
+  heard?(device: string, said: unknown, k: ClusterKernel): Record<string, unknown> | null;
   /** The Devices page may look different now. */
   onChange?(): void;
 }
@@ -117,7 +119,7 @@ export class ClusterService {
         if (!this.opts.found) throw new ClusterError("no-cluster", "This device cannot found a cluster.", 404);
         k = this.opts.found();
       }
-      const tier = (body.tier === "linux-member" ? "linux-member" : "member") as DeviceTier;
+      const tier: DeviceTier = body.tier === "linux-member" || body.tier === "witness" ? body.tier : "member";
       const { request, code } = k.requestJoin(
         {
           deviceId: String(body.deviceId ?? ""),
@@ -185,6 +187,8 @@ export class ClusterService {
       const secrets = k.secretList().filter((s) => s.recipients.includes(device.id)).map((s) => ({ name: s.name, version: s.version }));
       const members = k.devices().map((d) => ({ id: d.id, publicKey: d.publicKey, state: d.state }));
       const full: Record<string, unknown> = { coordinatorEpoch: coordinatorEpoch(k), successors: candidates(k), standby: standbyId(k) === device.id };
+      const store = this.opts.heard?.(device.id, body.store, k);
+      if (store) full.store = store;
       if (deposedId(k) === device.id) heardDeposed(k);
       if (k.takeProbeRequest(device.id)) full.probe = true;
       // Settings, approval keys and commands go to full members only.

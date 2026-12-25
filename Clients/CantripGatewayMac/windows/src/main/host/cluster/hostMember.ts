@@ -15,6 +15,7 @@ import { MemberAgent, writePrivate, type Fetch, type Membership } from "./member
 import type { ProbeReport } from "./probe";
 import { type CopyMember, StandbyCopy } from "./standbyFeed";
 import { ClusterTrust } from "./trust";
+import type { ClusterVoting } from "./voting";
 import { BUNDLE_LABELS, MCP_KEY, type Managed } from "./bundles";
 export { memberAddress };
 
@@ -52,6 +53,8 @@ export class HostMember extends MemberAgent implements CopyMember {
   readonly copy = new StandbyCopy(this);
   local: HostMemberLocal | null = null;
   onChange: (() => void) | null = null;
+  /** This device's vote, in the app. `cantrip cluster` has none: the app does what it wrote down. */
+  voting: Pick<ClusterVoting, "report" | "told" | "erase"> | null = null;
   online = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private beating = false;
@@ -124,6 +127,7 @@ export class HostMember extends MemberAgent implements CopyMember {
     writePrivate(adoptablePath(this.stateDir), JSON.stringify({ allowed: false }));
     super.eraseClusterMaterial();
     this.copy.drop();
+    this.voting?.erase();
     this.removeFile(this.statePath);
     this.cachedState = null;
     this.online = false;
@@ -193,6 +197,8 @@ export class HostMember extends MemberAgent implements CopyMember {
     const own = local.settings();
     const body: Record<string, unknown> = { settingsRevision: state.settingsRevision };
     if (sending.length) body.results = sending;
+    const vote = this.voting?.report(m.deviceId);
+    if (vote) body.store = vote;
     if (own.revision !== this.sentSettings) body.settings = own;
     if (probing) {
       this.retryServers(state, local);
@@ -250,6 +256,7 @@ export class HostMember extends MemberAgent implements CopyMember {
       if (!stays()) return this.left();
     }
     if (typeof json.standby === "boolean" && this.timer) this.copy.set(json.standby);
+    if (json.store && this.timer) this.voting?.told(json.store, next);
     if (next.state === "draining") await this.signed(next, "POST", "/cluster/v1/drained", "{}");
     if (visible) this.onChange?.();
     return "ok";

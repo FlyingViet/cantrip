@@ -80,8 +80,7 @@ export function placedSessions(k: ClusterKernel): SessionPlacement[] {
 /** Only from the device and epoch the caller saw, so of two moves one wins. */
 export function moveSession(k: ClusterKernel, id: string, from: string, to: string, epoch: number, lostSince?: number): number {
   if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) throw new ClusterError("bad-session", "Malformed tab ID.");
-  k.db.exec("BEGIN IMMEDIATE");
-  try {
+  return k.db.transaction(() => {
     const target = k.device(to);
     if (!target || target.state === "removed") throw new ClusterError("unknown-device", `No current member named ${to}.`, 404);
     const current = session(k, id);
@@ -98,12 +97,8 @@ export function moveSession(k: ClusterKernel, id: string, from: string, to: stri
       k.db.prepare("UPDATE intents SET state = 'known' WHERE session_id = ? AND state = 'done' AND at >= ?").run(id, lostSince);
       k.db.prepare("UPDATE intents SET state = 'unknown' WHERE session_id = ? AND (state = 'open' OR state = 'ended' AND at >= ?)").run(id, lostSince);
     }
-    k.db.exec("COMMIT");
     return epoch + 1;
-  } catch (e) {
-    k.db.exec("ROLLBACK");
-    throw e;
-  }
+  });
 }
 
 /** Gives a tab whose device is lost to another one, which starts from the copy sent at `shippedAt`. */

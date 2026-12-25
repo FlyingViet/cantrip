@@ -50,9 +50,12 @@ export class StandbyFeed {
       const nonce = json.nonce;
       const position = typeof json.log === "string" && Number.isInteger(json.seq) ? { log: json.log, seq: json.seq as number } : null;
       const now = Date.now(), heard = standby.standbyHeard(k), seq = position?.seq ?? 0;
-      if (!isLogging(k)) this.d.log?.(`cluster-standby: ${device.id} keeps a copy from now on`);
-      setLogging(k, true);
-      if (!heard || now - heard.at > 5_000 || heard.seq !== seq) standby.hearStandby(k, seq, now);
+      // With voters the records come from the store.
+      if (!k.isReplicated) {
+        if (!isLogging(k)) this.d.log?.(`cluster-standby: ${device.id} keeps a copy from now on`);
+        setLogging(k, true);
+        if (!heard || now - heard.at > 5_000 || heard.seq !== seq) standby.hearStandby(k, seq, now);
+      }
       const key = this.d.key();
       return await new Promise<ClusterReply>((resolve) => {
         this.answer({}); // The one before this gave up.
@@ -80,6 +83,10 @@ export class StandbyFeed {
     if (!w) return;
     try {
       const k = this.d.kernel();
+      if (k?.isReplicated) {
+        if (w.position || Date.now() >= w.until) this.answer(w.position ? { voters: true } : {});
+        return;
+      }
       const head = k && logHead(k);
       if (!k || !head) return this.answer({});
       if (head.log !== w.position?.log || head.seq !== w.position.seq) return this.answer({ copy: kernelCopy(k, w.position) });
@@ -173,6 +180,13 @@ export class StandbyCopy {
     return (this.mirror ??= ClusterKernel.open(this.file));
   }
 
+  /** The voters keep the records now: an old copy must never be promoted. */
+  private forgetRecords(): void {
+    this.mirror?.close();
+    this.mirror = null;
+    removeFiles(...databaseFiles(this.file));
+  }
+
   /** Up to where this device has everything. */
   get position(): KernelPosition | null {
     return existsSync(this.file) ? copied(this.open()) : null;
@@ -188,7 +202,8 @@ export class StandbyCopy {
       const { payload, signature } = reply?.json ?? {};
       if (signal.aborted || reply?.status !== 200 || typeof payload !== "string" || typeof signature !== "string") return false;
       if (!verify(feedText(m.deviceId, nonce, payload), signature, m.cluster.coordinatorKey)) return false;
-      const json = JSON.parse(payload) as { copy?: KernelCopy; digest?: unknown };
+      const json = JSON.parse(payload) as { copy?: KernelCopy; digest?: unknown; voters?: unknown };
+      if (json.voters === true) this.forgetRecords();
       if (json.copy) applyCopy(this.open(), json.copy);
       // Named again next time, so a Mac says only what is new. Their copies stay with devices that run tabs.
       if (typeof json.digest === "string") this.tabs = json.digest;
@@ -200,6 +215,9 @@ export class StandbyCopy {
   }
 
   private mine(): { m: Membership; copy: ClusterKernel } {
+    if (existsSync(join(this.member.stateDir, "voter", "plan.json"))) {
+      throw new ClusterError("voters", "This cluster's voters choose the next main device by themselves, so there is nothing to promote.", 409);
+    }
     const m = this.member.membership();
     if (!m || !this.position) throw new ClusterError("no-copy", "This device keeps no copy of the cluster, so it can't take over.", 404);
     return { m, copy: this.open() };
@@ -230,11 +248,16 @@ export class StandbyCopy {
       } finally {
         k.close();
       }
-      this.stop();
-      removeFiles(...databaseFiles(kernelPath));
-      renameSync(next, kernelPath);
+      this.finish(next, kernelPath);
     } finally {
       removeFiles(...databaseFiles(next));
     }
+  }
+
+  /** The last step of a change of coordinator, whoever decided it. `next` is this device's kernel, ready and closed. */
+  finish(next: string, kernelPath: string): void {
+    this.stop();
+    removeFiles(...databaseFiles(kernelPath));
+    renameSync(next, kernelPath);
   }
 }

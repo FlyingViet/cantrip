@@ -9,14 +9,16 @@ export const JOIN_REQUEST_TTL_MS = 5 * 60_000;
 /** Signer IDs of paired clients (a phone, a tablet, a PC) whose own key an owner device enrolled. */
 export const CLIENT_PREFIX = "client:";
 
-export type DeviceTier = "member" | "linux-member";
-export type Role = "coordinator" | "runner" | "executor" | "service" | "storage";
-export const ALL_ROLES: Role[] = ["coordinator", "runner", "executor", "service", "storage"];
+/** A `witness` votes in the cluster's store and does nothing else (`cantrip-witness`). */
+export type DeviceTier = "member" | "linux-member" | "witness";
+export type Role = "coordinator" | "runner" | "executor" | "service" | "storage" | "voter";
+export const ALL_ROLES: Role[] = ["coordinator", "runner", "executor", "service", "storage", "voter"];
 
 /** Roles a tier may ever hold, whatever an approval says (design section 5). */
 export const TIER_ROLES: Record<DeviceTier, Role[]> = {
   member: ["coordinator", "runner", "executor", "service", "storage"],
   "linux-member": ["executor", "storage"],
+  witness: ["voter"],
 };
 
 /** Capabilities a Linux member never advertises, whatever its probe or request claims. */
@@ -31,6 +33,7 @@ export const LINUX_MEMBER_FORBIDDEN_CAPABILITIES = [
 export const LINUX_MEMBER_FORBIDDEN_PREFIXES = ["backend:", "private:"];
 
 export function isForbiddenForTier(tier: DeviceTier, capability: string): boolean {
+  if (tier === "witness") return capability !== "voter";
   if (tier !== "linux-member") return false;
   return (
     LINUX_MEMBER_FORBIDDEN_CAPABILITIES.includes(capability) ||

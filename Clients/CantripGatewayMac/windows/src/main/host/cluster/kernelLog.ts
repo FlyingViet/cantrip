@@ -39,17 +39,7 @@ function tables(k: ClusterKernel): Map<string, Array<{ name: string; key: boolea
 }
 
 /** One step, also inside a larger one. */
-export function step<T>(k: ClusterKernel, body: () => T): T {
-  k.db.exec("SAVEPOINT step");
-  try {
-    const value = body();
-    k.db.exec("RELEASE step");
-    return value;
-  } catch (e) {
-    k.db.exec("ROLLBACK TO step; RELEASE step");
-    throw e;
-  }
-}
+export const step = <T>(k: ClusterKernel, body: () => T): T => k.db.transaction(body);
 
 export function isLogging(k: ClusterKernel): boolean {
   return k.meta("local.log") !== null;
@@ -128,36 +118,41 @@ export function applyCopy(k: ClusterKernel, body: KernelCopy): KernelPosition {
   if (typeof body.log !== "string" || !Number.isInteger(body.seq)) throw bad();
   // A kernel that a device coordinates with is never written over, whatever still arrives for the copy it was made from.
   if (!copied(k) && k.clusterId) throw new ClusterError("not-a-copy", "This is no copy of another device's records.", 409);
-  const known = tables(k);
-  const put = (table: string, row: Row) => {
-    // A newer coordinator may have more tables or columns than this version.
-    const columns = (known.get(table) ?? []).filter((c) => row[c.name] !== undefined);
-    if (!columns.length) return;
-    k.db.prepare(`INSERT OR REPLACE INTO ${table} (${columns.map((c) => c.name).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((c) => row[c.name]));
-  };
   return step(k, () => {
     if (body.tables) {
-      for (const table of known.keys()) {
+      for (const [table, columns] of tables(k)) {
         k.db.exec(`DELETE FROM ${table}${own(table)}`);
-        for (const row of body.tables[table] ?? []) put(table, row);
+        for (const row of body.tables[table] ?? []) put(k, table, row, columns);
       }
     } else {
       const have = copied(k);
-      if (!Array.isArray(body.changes) || !have || have.log !== body.log || have.seq > body.seq) throw bad();
-      for (const c of body.changes) {
-        if (typeof c.t !== "string" || typeof c.o !== "string" || !c.r) throw bad();
-        if (c.o === "put") {
-          put(c.t, c.r);
-          continue;
-        }
-        const keys = (known.get(c.t) ?? []).filter((x) => x.key);
-        if (keys.length) k.db.prepare(`DELETE FROM ${c.t} WHERE ${keys.map((x) => `${x.name} = ?`).join(" AND ")}`).run(...keys.map((x) => c.r[x.name] ?? null));
-      }
+      if (!have || have.log !== body.log || have.seq > body.seq) throw bad();
+      applyChanges(k, body.changes);
     }
     k.setMeta("local.copy.log", body.log);
     k.setMeta("local.copy.seq", String(body.seq));
     return { log: body.log, seq: body.seq };
   });
+}
+
+function put(k: ClusterKernel, table: string, row: Row, all: Array<{ name: string }>): void {
+  // A newer coordinator may have more tables or columns than this version.
+  const columns = all.filter((c) => row[c.name] !== undefined);
+  if (!columns.length) return;
+  k.db.prepare(`INSERT OR REPLACE INTO ${table} (${columns.map((c) => c.name).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((c) => row[c.name]));
+}
+
+/** Another kernel's changes, in order. */
+export function applyChanges(k: ClusterKernel, changes: unknown): void {
+  const bad = () => new ClusterError("bad-copy", "Malformed copy.");
+  if (!Array.isArray(changes)) throw bad();
+  const known = tables(k);
+  for (const c of changes as NonNullable<KernelCopy["changes"]>) {
+    if (typeof c?.t !== "string" || typeof c.o !== "string" || !c.r) throw bad();
+    const columns = known.get(c.t) ?? [], keys = columns.filter((x) => x.key);
+    if (c.o === "put") put(k, c.t, c.r, columns);
+    else if (keys.length) k.db.prepare(`DELETE FROM ${c.t} WHERE ${keys.map((x) => `${x.name} = ?`).join(" AND ")}`).run(...keys.map((x) => c.r[x.name] ?? null));
+  }
 }
 
 /** A digest of everything a copy should have; equal on both devices once it has caught up. */

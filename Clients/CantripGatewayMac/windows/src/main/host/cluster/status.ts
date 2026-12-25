@@ -3,6 +3,7 @@
 import { CLUSTER_PROTOCOL_VERSION, TIER_ROLES, type Role } from "./protocol";
 import type { ClusterKernel, DeviceRecord } from "./kernel";
 import type { Membership } from "./member";
+import { isWhole, votingLine, type VotingStatus } from "./votingStatus";
 
 export interface StatusDevice {
   id: string;
@@ -31,10 +32,12 @@ export interface ClusterStatus {
   secrets: Array<{ name: string; version: number; scope: unknown; recipients: string[]; pending: string[] }>;
   joinRequests: Array<{ id: string; device: string; name: string; tier: string; roles: string[]; viaTailnet: boolean; expiresAt: number }>;
   recoveryKey: boolean;
+  /** Which devices keep the records, and whether all of them do. Absent on a member. */
+  kernel?: { voters: string[]; ready: string[]; state: "ok" | "degraded" | "no-majority" | "unknown"; line?: string };
 }
 
 export function roleLabel(d: { tier: string; roles: string[] }): string {
-  if (d.tier === "linux-member") return `${d.roles.join(" ")} (linux member)`.trim();
+  if (d.tier !== "member") return `${d.roles.join(" ")} (${d.tier === "witness" ? "witness" : "linux member"})`.trim();
   return d.roles.join(" ");
 }
 
@@ -81,8 +84,14 @@ export function memberStatus(m: Membership, steps: Record<string, string[]>, nam
   };
 }
 
-export function clusterStatus(k: ClusterKernel, now: number): ClusterStatus {
-  k.tick(now);
+export function clusterStatus(k: ClusterKernel, now: number, voting: VotingStatus | null = null): ClusterStatus {
+  try {
+    k.tick(now);
+  } catch {
+    /* no majority of the voters: what is known is still worth showing */
+  }
+  const plan = JSON.parse(k.meta("voters.plan") || "null") as { nodes: Array<{ id: string }> } | null;
+  const voters = k.isReplicated ? (plan?.nodes ?? []).map((n) => n.id).sort() : [k.coordinatorId ?? ""];
   return {
     cluster: true,
     clusterId: k.clusterId,
@@ -111,6 +120,14 @@ export function clusterStatus(k: ClusterKernel, now: number): ClusterStatus {
     secrets: k.secretList(),
     joinRequests: k.pendingRequests(now).map((r) => ({ id: r.id, device: r.deviceId, name: r.name, tier: r.tier, roles: r.requestedRoles, viaTailnet: !!r.tailnetNode, expiresAt: r.expiresAt })),
     recoveryKey: k.hasRecoveryKey(),
+    kernel: !k.isReplicated && !plan
+      ? { voters, ready: voters, state: "ok" }
+      : {
+          voters,
+          ready: k.isReplicated ? (voting?.ready ?? []) : voters,
+          state: !k.isReplicated ? "ok" : !voting ? "unknown" : isWhole(voting) ? "ok" : voting.leads ? "degraded" : "no-majority",
+          line: voting ? votingLine(voting) : "state unknown: Cantrip isn't running here",
+        },
   };
 }
 
@@ -130,6 +147,7 @@ export function renderStatus(s: ClusterStatus): string {
   }
   const coord = s.devices.find((d) => d.id === s.coordinator);
   lines.push(`Cluster ${s.name} · ${s.devices.length} device${s.devices.length === 1 ? "" : "s"} · coordinator ${coord?.name ?? s.coordinator ?? "none"} (epoch ${s.epoch}) · protocol ${s.protocol}`);
+  if (s.kernel?.line) lines.push(`Kernel ${s.kernel.line}`);
   lines.push("");
   lines.push(`${pad("DEVICE", 16)}${pad("ROLES", 44)}${pad("STATE", 10)}${pad("PROTO", 7)}LOAD`);
   for (const d of s.devices) lines.push(`${pad(d.name, 16)}${pad(roleLabel(d), 44)}${pad(d.state, 10)}${pad(String(d.protocol), 7)}${d.load}`);
@@ -146,7 +164,7 @@ export function renderStatus(s: ClusterStatus): string {
     }
   }
   lines.push("", "BACKENDS (signed in)");
-  for (const d of s.devices) lines.push(`${pad(d.name, 16)}${d.tier === "linux-member" ? "none (Linux members take no AI sessions)" : d.backends.join(" ") || "none · sign in on this device to take sessions"}`);
+  for (const d of s.devices) lines.push(`${pad(d.name, 16)}${d.tier === "witness" ? "none (a witness only votes)" : d.tier === "linux-member" ? "none (Linux members take no AI sessions)" : d.backends.join(" ") || "none · sign in on this device to take sessions"}`);
   const needs = s.devices.filter((d) => d.pending.length);
   if (needs.length) {
     lines.push("", "NEEDS YOU");

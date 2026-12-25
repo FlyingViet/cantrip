@@ -56,6 +56,8 @@ export interface ClusterSettingsDeps {
   /** The window with the code, and what the tests replace. */
   adoption?: Pick<AdoptionDeps, "showScreen" | "interfaces" | "announce" | "attest" | "notify"> & Pick<MainAdoptionDeps, "browse" | "browseMs"> & { address?(): string };
   probe?: () => Promise<ProbeReport>;
+  /** This build comes with the cluster's store. */
+  canVote?: () => boolean;
   now?: () => number;
   commandMs?: number;
   log?: (line: string) => void;
@@ -349,7 +351,7 @@ export class ClusterSettings implements ClusterSettingsView {
     const address = this.d.adoption?.address?.() ?? this.d.listener().tailscaleURL;
     if (address) report.details.address = address;
     if (this.d.version) report.details.build = `v${this.d.version}`;
-    return { ...report, signins, capabilities: [...new Set([...caps, COPY_CAPABILITY])].sort() };
+    return { ...report, signins, capabilities: [...new Set([...caps, COPY_CAPABILITY, ...(this.d.canVote?.() ? ["voter"] : [])])].sort() };
   }
 
   async probeSelf(): Promise<void> {

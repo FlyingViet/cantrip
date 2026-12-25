@@ -8,6 +8,7 @@ import type { ClusterKernel } from "./kernel";
 import { copied, everything, kernelCopy, logHead, setLogging, step, type KernelCopy, type KernelPosition } from "./kernelLog";
 import { PROMOTION_TTL_MS, leaderText, promotionText, roleGrantText, signed, type CoordinatorRank, type LeaderClaim, type Promotion, type RevokedKey, type RoleGrant, type Succession } from "./leader";
 import { approverText, settingText, TIER_ROLES, type Role } from "./protocol";
+import { savePlan, voterPlan, voterPlanText } from "./voters";
 export * from "./leader";
 
 const CHAIN_KEPT = 64;
@@ -121,6 +122,11 @@ function vouch(k: ClusterKernel, me: string, sign: Sign): void {
     const again = { ...g, signerId: me };
     save(k, { ...again, signature: sign(roleGrantText(again, cluster)) });
   }
+  const plan = voterPlan(k);
+  if (plan && plan.signerId !== me) {
+    const again = { ...plan, signerId: me };
+    savePlan(k, { ...again, signature: sign(voterPlanText(again, cluster)) });
+  }
 }
 
 // ---- promotion ----
@@ -158,7 +164,7 @@ export function promote(k: ClusterKernel, p: Promotion, me: { id: string; public
   if (p.clusterId !== k.clusterId || p.deviceId !== me.id || p.publicKey !== me.publicKey || !d || d.state === "removed" || d.publicKey !== me.publicKey || k.isKeyRevoked(me.publicKey)) {
     throw refuse("mismatch", "This approval is for another device.");
   }
-  const grant = grants(k).find((g) => g.deviceId === me.id && g.publicKey === me.publicKey && g.roles.includes("coordinator"));
+  const grant = coordinatorGrant(k, me);
   if (!d.roles.includes("coordinator") || !grant) throw refuse("no-grant", `${d.name} may not coordinate this cluster.`);
   if (p.fromHolder !== k.coordinatorId || p.fromHolder === me.id || p.fromEpoch !== coordinatorEpoch(k) || p.toEpoch !== p.fromEpoch + 1) {
     throw refuse("stale-promotion", "Another device coordinates by now. Check which one, and try again.", 409);
@@ -181,8 +187,12 @@ export function promote(k: ClusterKernel, p: Promotion, me: { id: string; public
   });
 }
 
+/** The owner's word that this member may coordinate. */
+export const coordinatorGrant = (k: ClusterKernel, me: { id: string; publicKey: string }): RoleGrant | undefined =>
+  grants(k).find((g) => g.deviceId === me.id && g.publicKey === me.publicKey && g.roles.includes("coordinator"));
+
 /** The step every change of coordinator takes, whoever decided it. */
-function become(k: ClusterKernel, me: string, grant: RoleGrant, since: KernelPosition | null, epoch: number, sign: Sign): void {
+export function become(k: ClusterKernel, me: string, grant: RoleGrant, since: KernelPosition | null, epoch: number, sign: Sign): void {
   const old = k.coordinatorId ? k.device(k.coordinatorId) : null;
   const approver = k.approver(grant.signerId) ?? undefined;
   k.setMeta("chain", JSON.stringify([...chainOf(k), { epoch, grant, approver }].slice(-CHAIN_KEPT)));
@@ -197,6 +207,7 @@ function become(k: ClusterKernel, me: string, grant: RoleGrant, since: KernelPos
   // What the last coordinator kept of a tab that left it isn't here.
   k.db.exec("DELETE FROM session_homes");
   if (since) k.setMeta("since", JSON.stringify(since));
+  else k.db.exec("DELETE FROM meta WHERE key = 'since'");
   k.db.exec("DELETE FROM meta WHERE key LIKE 'local.%'");
   if (old) k.setMeta("local.deposed", old.id);
 }

@@ -206,8 +206,7 @@ export function syncServices(k: ClusterKernel, names: Set<string>, now: number):
 
 /** Gives a service to a device, or to none: only from the epoch the caller saw, so of two moves one wins. */
 export function assignService(k: ClusterKernel, name: string, epoch: number, to: string, state: ServiceState, now: number, detail = ""): number {
-  k.db.exec("BEGIN IMMEDIATE");
-  try {
+  return k.db.transaction(() => {
     if (to) {
       const d = k.device(to);
       if (!d || d.state === "removed") throw new ClusterError("not-found", "No such device.", 404);
@@ -216,12 +215,8 @@ export function assignService(k: ClusterKernel, name: string, epoch: number, to:
     const r = k.db.prepare("UPDATE services SET device_id = ?, epoch = epoch + 1, state = ?, detail = ?, since = ?, holder = CASE WHEN ? = '' THEN holder ELSE ? END WHERE name = ? AND epoch = ?")
       .run(to, state, detail, now, to, to, name, epoch);
     if (Number(r.changes) !== 1) throw new ClusterError("stale-service", "This service moved in the meantime.", 409);
-    k.db.exec("COMMIT");
     return epoch + 1;
-  } catch (e) {
-    k.db.exec("ROLLBACK");
-    throw e;
-  }
+  });
 }
 
 export function hasServices(k: ClusterKernel, deviceId: string): boolean {

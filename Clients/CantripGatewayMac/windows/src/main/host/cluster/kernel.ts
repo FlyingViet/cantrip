@@ -1,7 +1,6 @@
 // The coordination kernel with its local SQLite backing (design sections 6.1, 10,
 // 11, 13 and 19.5). One coordinator writes it in phase 1; nothing replicates yet.
 // The file is opened only once a cluster exists, so a single device pays nothing.
-import { DatabaseSync } from "node:sqlite";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID, randomInt } from "node:crypto";
@@ -41,7 +40,9 @@ import {
 } from "./crypto";
 import type { DeviceState, PlacementDevice } from "./placement";
 import { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
+import { KernelDatabase } from "./database";
 import { pruneLog, setLogging } from "./kernelLog";
+import type { StoreCommitter } from "./store";
 import { placedSessions, returnSessions, SESSION_TABLES } from "./sessions";
 import { hasServices, releaseServices, SERVICE_TABLES } from "./services";
 export { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
@@ -162,13 +163,15 @@ export interface SettingRow {
 export const KERNEL_SCHEMA = 1;
 
 export class ClusterKernel {
-  readonly db: DatabaseSync;
+  readonly db: KernelDatabase;
+  /** Set while this kernel's changes count only in the replicated store. */
+  committer: StoreCommitter | null = null;
 
   private constructor(readonly path: string) {
     if (path !== ":memory:") {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     }
-    this.db = new DatabaseSync(path);
+    this.db = new KernelDatabase(path);
     if (path !== ":memory:") {
       try {
         chmodSync(path, 0o600);
@@ -220,6 +223,13 @@ export class ClusterKernel {
     this.db.exec(SERVICE_TABLES);
     // A kernel from before phones could prove themselves.
     if (!(this.db.prepare("PRAGMA table_info(approver_requests)").all() as Row[]).some((c) => c.name === "attested")) this.db.exec("ALTER TABLE approver_requests ADD COLUMN attested INTEGER NOT NULL DEFAULT 0");
+    // The coordinator's own, whose changes count only with a majority: nothing changes before `attach`.
+    if (this.isReplicated && !this.meta("local.copy.log")) {
+      const refuse = () => {
+        throw new ClusterError("no-majority", "Most of the cluster's voters can't be reached, so nothing can change right now. Running work goes on.", 503);
+      };
+      this.db.hooks = { begin: refuse, commit: refuse };
+    }
   }
 
   /** Opens an existing kernel or creates one. Callers create one only when a cluster is founded or joined. */
@@ -244,6 +254,11 @@ export class ClusterKernel {
 
   setMeta(key: string, value: string | number): void {
     this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
+  }
+
+  /** Whether this cluster's records count only with a majority of voters. */
+  get isReplicated(): boolean {
+    return this.meta("replicated") === "1";
   }
 
   get clusterId(): string | null {
@@ -344,7 +359,7 @@ export class ClusterKernel {
   recordProbe(deviceId: string, probe: { capabilities: string[]; signins?: PlacementDevice["signins"]; details: Record<string, unknown>; protocol: number }, now: number): DeviceRecord {
     const d = this.requireLiveDevice(deviceId);
     const caps = sanitizeCapabilities(d.tier, probe.capabilities);
-    const signins = d.tier === "linux-member" ? {} : (probe.signins ?? {});
+    const signins = d.tier === "member" ? (probe.signins ?? {}) : {};
     this.db
       .prepare("UPDATE devices SET capabilities = ?, signins = ?, probe = ?, protocol = ?, last_seen = ? WHERE id = ?")
       .run(JSON.stringify(caps), JSON.stringify(signins), JSON.stringify(probe.details), probe.protocol, now, deviceId);
@@ -426,6 +441,7 @@ export class ClusterKernel {
       if (this.runningJobs(id).length === 0 && !hasServices(this, id) && !tabsLeft) this.setState(id, "drained");
     }
     this.db.prepare("DELETE FROM leases WHERE expires_at <= ?").run(now);
+    this.db.prepare("DELETE FROM holds WHERE until <= ?").run(now);
     pruneLog(this);
   }
 
@@ -690,8 +706,12 @@ export class ClusterKernel {
   }
 
   leases(now: number): LeaseGrant[] {
-    this.tick(now);
-    return (this.db.prepare("SELECT resource FROM leases ORDER BY resource").all() as Row[]).map((r) => this.lease(String(r.resource))!);
+    try {
+      this.tick(now);
+    } catch {
+      /* no majority of the voters: only the list below counts */
+    }
+    return (this.db.prepare("SELECT resource FROM leases WHERE expires_at > ? ORDER BY resource").all(now) as Row[]).map((r) => this.lease(String(r.resource))!);
   }
 
   /** Fencing: an action under a lease must carry the newest generation and an unexpired lease. */
@@ -729,8 +749,8 @@ export class ClusterKernel {
   }
 
   holds(now: number): DeployHold[] {
-    this.db.prepare("DELETE FROM holds WHERE until IS NOT NULL AND until <= ?").run(now);
-    return (this.db.prepare("SELECT * FROM holds ORDER BY scope, id").all() as Row[]).map((r) => ({
+    // Only a read: it must also be right while nothing can change.
+    return (this.db.prepare("SELECT * FROM holds WHERE until IS NULL OR until > ? ORDER BY scope, id").all(now) as Row[]).map((r) => ({
       id: String(r.id),
       scope: String(r.scope),
       source: String(r.source),
@@ -771,7 +791,7 @@ export class ClusterKernel {
   resolveScope(scope: SecretScope): DeviceRecord[] {
     const out = new Map<string, DeviceRecord>();
     for (const d of this.devices()) {
-      if (d.state === "removed") continue;
+      if (d.state === "removed" || d.tier === "witness") continue; // A witness is given no secret, not even by name.
       if (scope.devices?.includes(d.id)) out.set(d.id, d);
       if (scope.allMembers && d.tier === "member") out.set(d.id, d);
       for (const role of scope.roles ?? []) {
@@ -993,18 +1013,13 @@ export class ClusterKernel {
   /** An attested phone's request. The first one ever, while the coordinator is alone, may approve at once, with the
    *  coordinator's own signature; any other waits for the owner. Checked and set in one transaction. */
   enrollAttested(input: { id: string; name: string; publicKey: string }, now: number, sign: (text: string) => string): { request: ApproverRequest; approves: boolean } {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.db.transaction(() => {
       const me = this.coordinatorId;
       const approves = !!me && !this.hadApprover && this.devices().length === 1;
       const request = this.requestApprover(input, now, true);
       if (approves) this.addApprover(request.id, { signerId: me, signature: sign(approverText({ ...request, signerId: me })) }, now);
-      this.db.exec("COMMIT");
       return { request, approves };
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
+    });
   }
 
   approverRequests(now: number): ApproverRequest[] {

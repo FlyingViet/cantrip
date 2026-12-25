@@ -58,7 +58,7 @@ export interface WindowsHostOptions {
   /** Tests: this computer's Tailscale address, instead of asking Tailscale. */
   detectTailscale?: typeof detectTailscaleDNSName;
   /** Tests: where the cluster keeps its key and who confirms, instead of Credential Manager and Windows Hello. */
-  clusterOverrides?: Partial<Pick<HostClusterOptions, "keyStore" | "confirmOwner" | "workersFile" | "probe" | "adoption">>;
+  clusterOverrides?: Partial<Pick<HostClusterOptions, "keyStore" | "confirmOwner" | "workersFile" | "probe" | "adoption" | "voter">>;
   /** The window with this PC's adoption code, while it shows one. */
   showAdoption?: (state: ScreenState) => void;
   /** Tells the owner at this PC what a phone did from elsewhere. */

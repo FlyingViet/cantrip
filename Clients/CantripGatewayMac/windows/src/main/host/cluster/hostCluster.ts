@@ -18,6 +18,8 @@ import { ClusterSettings, type ClusterSettingsDeps } from "./settings";
 import { StandbyFeed } from "./standbyFeed";
 import { databaseFiles, outdatedRole, removeFiles, stepDown, SuccessionWatch } from "./succession";
 import { clusterStatus, memberStatus, singleDeviceStatus } from "./status";
+import type { VoterStoreOptions } from "./voterStore";
+import { ClusterVoting } from "./voting";
 
 export { SettingsRefusal } from "./settings";
 
@@ -38,6 +40,8 @@ export interface HostClusterOptions {
   confirmOwner?: ConfirmOwner;
   adoption?: ClusterSettingsDeps["adoption"];
   probe?: () => Promise<ProbeReport>;
+  /** Tests: several hosts in one process each have a store at an address of their own. */
+  voter?: VoterStoreOptions;
   log?: (line: string) => void;
 }
 
@@ -46,6 +50,7 @@ export interface HostCluster {
   readonly settings: ClusterSettings;
   readonly member: HostMember;
   readonly feed: StandbyFeed;
+  readonly voting: ClusterVoting;
   kernel(): ClusterKernel | null;
   status(now: number): unknown;
   /** `cantrip cluster` changed the files from its own process. */
@@ -64,6 +69,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     if (closed) return null;
     if (!ClusterKernel.exists(paths.kernel)) return null;
     kernel = ClusterKernel.open(paths.kernel);
+    if (kernel.isReplicated) voting.attach(kernel);
     return kernel;
   };
   const found = (): ClusterKernel => {
@@ -91,27 +97,52 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     if (old === "kernel") retire();
     else if (old === "membership") member.forgetMembership();
   };
-  settleRole();
   let settings: ClusterSettings | null = null;
+  const voting: ClusterVoting = new ClusterVoting({
+    dir: paths.dir,
+    kernel: open,
+    membership: () => member.membership(),
+    key: () => loadOrCreate(keys),
+    finish: (next) => {
+      feed.close();
+      retire();
+      member.copy.finish(next, paths.kernel);
+      settleRole();
+      member.copy.drop();
+    },
+    changed: () => {
+      member.reload();
+      settings?.refresh();
+      watchStandby();
+    },
+    onChange: () => settings?.refresh(),
+    log: options.log,
+    store: options.voter,
+  });
+  member.voting = voting;
+  settleRole();
   const service = new ClusterService({ kernel: open, found: () => {
       const m = member.membership();
       // One device is in one cluster: joins go to its coordinator.
       if (m) throw new ClusterError("member", `This device is in a cluster coordinated by ${m.cluster?.coordinatorName ?? "another device"}. Join there.`, 409);
       return found();
-    }, sign: (text) => sign(text, loadOrCreate(keys).secretKey), onChange: () => settings?.refresh() });
+    }, sign: (text) => sign(text, loadOrCreate(keys).secretKey), heard: (id, said, k) => voting.heard(id, said, k), onChange: () => settings?.refresh() });
   const feed = new StandbyFeed({ kernel: open, service, key: () => loadOrCreate(keys), log: options.log });
   const watch = new SuccessionWatch({
     http: defaultFetch,
     kernel: open,
     isHeard: () => feed.isHeard,
+    leads: () => voting.leads,
     log: options.log,
     stepDown: (claim, address) => {
+      const voters = open()!.isReplicated;
       const m = stepDown(open()!, paths.dir, loadOrCreate(keys), claim, address, Date.now());
       feed.close();
       retire();
       member.reload();
-      options.log?.(`cluster-leader: ${claim.holder} coordinates since epoch ${claim.epoch}; ${m.deviceId} stepped down and kept its own changes as a snapshot`);
+      options.log?.(`cluster-leader: ${claim.holder} coordinates since epoch ${claim.epoch}; ${m.deviceId} stepped down${voters ? "" : " and kept its own changes as a snapshot"}`);
       settings?.refresh();
+      voting.refresh();
     },
   });
   const watchStandby = (): void => {
@@ -137,33 +168,41 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     diskPath: options.dataDir,
     version: options.version,
     probe: options.probe,
+    canVote: () => voting.store.binary !== null,
     log: options.log,
   });
   settings.refresh();
   watchStandby();
+  voting.refresh();
   return {
     service,
     settings,
     member,
     feed,
+    voting,
     kernel: open,
     status: (now) => {
       const m = member.membership();
       if (m) return memberStatus(m, member.state.steps, options.hostName());
       const k = open();
-      return k ? clusterStatus(k, now) : singleDeviceStatus(options.hostName());
+      return k ? clusterStatus(k, now, voting.status) : singleDeviceStatus(options.hostName());
     },
     reload: () => {
       member.reload();
       settleRole();
-      if (!member.membership()) member.copy.drop();
+      if (!member.membership()) {
+        member.copy.drop();
+        if (!open()) voting.erase();
+      }
       settings.refresh();
       watchStandby();
+      voting.refresh();
     },
     close: () => {
       closed = true;
       watch.stop();
       feed.close();
+      voting.halt();
       settings.close();
       kernel?.close();
       kernel = null;

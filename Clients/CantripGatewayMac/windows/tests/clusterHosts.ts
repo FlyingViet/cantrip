@@ -15,6 +15,7 @@ import type { ScreenState } from "../src/main/host/cluster/adoptionHost";
 import type { ClusterSettingsDeps } from "../src/main/host/cluster/settings";
 import type { Presence } from "../src/main/host/cluster/ownerPresence";
 import { approvalText, approverRevokeText, removalText, settingText, type DeviceTier, type Role } from "../src/main/host/cluster/protocol";
+import type { VoterStoreOptions } from "../src/main/host/cluster/voterStore";
 import type { SecretBox } from "../src/main/store";
 
 export type Json = Record<string, any>;
@@ -60,6 +61,11 @@ export class TestHost {
   /** What the window with the adoption code shows. */
   screen: ScreenState = { kind: "off" };
   adoption: NonNullable<ClusterSettingsDeps["adoption"]> = {};
+  /** Its vote, where a test wants voters: no store otherwise, whatever this computer has. */
+  voter: VoterStoreOptions = { binary: null };
+  /** Kept over a restart when it isn't 0. */
+  port = 0;
+  readonly logs: string[] = [];
 
   /** How often the host asked for this computer's Tailscale address. It is never the real one: that comes a moment
    * after the start, so two answers of one host differed on a computer that has Tailscale. */
@@ -78,7 +84,8 @@ export class TestHost {
     this.server = new WindowsHostServer({
       dataDir: this.dir,
       secretBox: plainBox,
-      loopbackPortOverride: 0,
+      loopbackPortOverride: this.port,
+      log: (line) => void this.logs.push(line),
       detectTailscale: async () => {
         this.tailscaleAsked += 1;
         return null;
@@ -86,6 +93,7 @@ export class TestHost {
       showAdoption: (state) => { this.screen = state; },
       clusterOverrides: {
         adoption: this.adoption,
+        voter: this.voter,
         keyStore: this.keyStore,
         workersFile: this.workersFile,
         confirmOwner: async (reason) => {

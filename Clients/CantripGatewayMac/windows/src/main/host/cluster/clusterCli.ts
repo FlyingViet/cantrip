@@ -16,6 +16,9 @@ import { migrateWorkers } from "./migration";
 import { logHead } from "./kernelLog";
 import * as standby from "./standby";
 import { COPY_CAPABILITY } from "./standbyFeed";
+import * as voters from "./voters";
+import { attachForCommand, votingStatus } from "./voting";
+import { votingLine } from "./votingStatus";
 import { databaseFiles, forgetSnapshot, openSnapshot, outdatedRole, removeFiles, SNAPSHOT_KEEP_MS, snapshotItems, snapshots } from "./succession";
 
 export interface ClusterCliIO {
@@ -85,9 +88,27 @@ export function parseDuration(text: string | undefined, fallbackMs: number): num
   return n * (m[2] === "h" ? 3_600_000 : m[2] === "m" ? 60_000 : 1000);
 }
 
+const HELP = `Usage: cantrip cluster <command>
+  status [--json]                         Devices, voters, leases and holds
+  join <address> | leave                  Ask another device's cluster to take this PC; leave it
+  approve <request> [--code C]            Admit a device (owner, at a console)
+  cordon | uncordon | drain <device>      Stop or resume new work; let running work finish
+  remove <device> [--lost]                Revoke the device's key (owner, at a console)
+  standby [<device> | off]                Keep a copy on another device, which can take over when you say so
+  promote                                 On the standby: take over from a main device that is off
+  voters                                  Which devices keep the cluster's records together
+  voters add <device>.. [--replace <old>] Three or five devices that choose the next main device by themselves
+  voters remove <device>.. | off          With fewer than three, one device keeps the records again
+  snapshot [show <id> | forget <id>]      What this device changed alone, after another one had taken over
+  hold | lease | secret | recovery-key | migrate`;
+
 export async function runClusterCli(args: string[], paths: ClusterPaths, io: ClusterCliIO): Promise<number> {
-  await cryptoReady();
   const sub = args[0] ?? "status";
+  if (["help", "--help", "-h"].includes(sub)) {
+    io.out(HELP);
+    return 0;
+  }
+  await cryptoReady();
   const rest = args.slice(1);
   const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && !rest[i - 1].includes("=")));
   const json = args.includes("--json");
@@ -138,6 +159,7 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
     }
     if (sub === "promote") {
       if (!membership) throw new ClusterError("not-member", hasKernel ? "This PC already coordinates its cluster." : "This PC isn't in a cluster.");
+      if (existsSync(join(paths.dir, "voter", "plan.json"))) throw new ClusterError("voters", "This cluster's voters choose the next main device by themselves, so there is nothing to promote.", 409);
       if (positional[0] && positional[0] !== membership.deviceId) throw new ClusterError("wrong-device", `Run this on ${positional[0]} itself: only the standby can take over.`);
       const position = member.copy.position;
       if (!position) throw new ClusterError("no-copy", "This device keeps no copy of the cluster, so it can't take over.");
@@ -186,7 +208,7 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
       return 0;
     }
     if (sub === "status") {
-      const status = hasKernel ? withKernel(paths, (k) => clusterStatus(k, now)) : singleDeviceStatus(hostname());
+      const status = hasKernel ? withKernel(paths, (k) => clusterStatus(k, now, votingStatus(paths.dir)), keys) : singleDeviceStatus(hostname());
       io.out(json ? JSON.stringify(status, null, 2) : renderStatus(status));
       if (hasKernel && !json) {
         const line = withKernel(paths, (k) => (standby.standbyId(k) ? standbyLine(k, now) : null));
@@ -203,7 +225,7 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
       io.err("This device is not in a cluster. A cluster starts when another device runs `cantrip cluster join <this device>` and you approve it.");
       return 1;
     }
-    return await withKernelAsync(paths, async (k) => {
+    return await withKernelAsync(paths, keys, async (k) => {
       const ownerKey = loadOrCreate(keys);
       const self = k.devices().find((d) => d.publicKey === ownerKey.publicKey);
       const needOwner = async (): Promise<boolean> => {
@@ -267,9 +289,25 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
           return 0;
         }
         case "voters": {
-          // Automatic failover needs a majority (design section 4.3).
-          const full = k.devices().filter((d) => d.tier === "member").length;
-          throw new ClusterError("voters", standby.votersRefusal(full) ?? "This version can't run a voter store yet. Use `cantrip cluster standby <device>`.");
+          if (!rest[0] || rest[0].startsWith("--")) {
+            for (const line of voterLines(k, paths.dir)) io.out(line);
+            return 0;
+          }
+          const ids = askedVoters(k, rest);
+          for (const id of ids) {
+            const problem = voters.voterProblem(k.requireLiveDevice(id));
+            if (problem) throw new ClusterError("cant-vote", problem, 409);
+          }
+          if (!(await needOwner())) return 2;
+          const names = ids.map((id) => k.device(id)?.name ?? id);
+          const confirm = await io.prompt(ids.length ? `Let ${names.join(", ")} keep this cluster's records together and choose its main device? Type "yes" to go on: ` : 'Let this device alone keep the cluster\'s records? Type "yes" to go on: ');
+          if (confirm.trim().toLowerCase() !== "yes") throw new ClusterError("not-confirmed", "Not confirmed; nothing changed.");
+          setVoters(k, ids, self!.id, (text) => sign(text, ownerKey.secretKey));
+          await io.announce?.();
+          const next = k.device(standby.standbyId(k) ?? "");
+          if (ids.length) io.out(`${ids.length} voters: ${names.join(", ")}. Follow it with \`cantrip cluster voters\`; Cantrip has to be running here.`);
+          else io.out(`${self!.name} alone keeps the cluster's records from now on.${next ? ` ${next.name} stays the standby, which you promote yourself.` : ""}`);
+          return 0;
         }
         case "cordon":
         case "uncordon": {
@@ -362,7 +400,7 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
           return 0;
         }
         default:
-          io.err(`Unknown cluster command: ${sub}`);
+          io.err(`Unknown cluster command: ${sub}\n${HELP}`);
           return 1;
       }
     });
@@ -383,6 +421,64 @@ function settleRole(paths: ClusterPaths, member: HostMember): void {
   else if (old === "membership") member.forgetMembership();
 }
 
+/** The voters an owner's words ask for. Fewer than three after a removal means none: the coordinator keeps the records alone. */
+export function askedVoters(k: ClusterKernel, rest: string[]): string[] {
+  const usage = (text: string) => new ClusterError("usage", text);
+  const me = k.coordinatorId ?? "", wanted = voters.wantedVoters(k), now = wanted.length ? wanted : [me], replaced = flag(rest, "--replace");
+  const names = rest.slice(1).filter((a, i) => !a.startsWith("--") && rest[i] !== "--replace");
+  const allowed = (ids: string[]): string[] => {
+    // Checked here too, so that the answer comes before the owner is asked.
+    const refusal = standby.votersRefusal(ids.length);
+    if (refusal) throw new ClusterError("voter-count", refusal, 409);
+    return ids;
+  };
+  for (const id of [...names, ...(replaced ? [replaced] : [])]) if (!k.device(id)) throw new ClusterError("unknown-device", `No such device: ${id}.`);
+  switch (rest[0]) {
+    case "off":
+      return [];
+    case "add":
+      if (!names.length) throw usage("Name the devices: `cantrip cluster voters add <device> <device>`.");
+      if (replaced && !now.includes(replaced)) throw usage(`${replaced} isn't a voter.`);
+      return allowed([...now.filter((id) => id !== replaced), ...names.filter((id) => !now.includes(id))]);
+    case "remove": {
+      const gone = names.find((id) => now.includes(id));
+      if (!gone) throw usage("Name a voter to remove.");
+      if (names.includes(me)) throw usage(`${me} coordinates the cluster now. Replace it once another device does.`);
+      const left = now.filter((id) => !names.includes(id));
+      return left.length < 3 ? [] : allowed(left);
+    }
+    default:
+      throw usage("Use voters, voters add <device>.. [--replace <old>], voters remove <device>.. or voters off.");
+  }
+}
+
+/** Writes down what the owner wants. The app does it, one step at a time. */
+export function setVoters(k: ClusterKernel, ids: string[], me: string, sign: (text: string) => string): void {
+  for (const id of ids) {
+    const d = k.device(id);
+    if (id === me || d?.tier !== "member" || voters.voterProblem(d) || standby.successors(k).some((g) => g.deviceId === id)) continue;
+    const g = standby.grantFor(k, id, [...new Set<Role>([...d.roles, "coordinator"])], me);
+    standby.grantRoles(k, { ...g, signature: sign(standby.roleGrantText(g, k.clusterId ?? "")) });
+  }
+  voters.wantVoters(k, ids);
+  // The first that may take over also has the tabs' copies.
+  const first = ids.length > 1 && !standby.standbyId(k) ? standby.successors(k).find((g) => ids.includes(g.deviceId) && k.device(g.deviceId)?.capabilities.includes(COPY_CAPABILITY)) : undefined;
+  if (first) standby.setStandby(k, first.deviceId);
+}
+
+function voterLines(k: ClusterKernel, dir: string): string[] {
+  const wanted = voters.wantedVoters(k), plan = voters.voterPlan(k), now = votingStatus(dir);
+  if (!wanted.length && !plan) {
+    const d = k.device(standby.standbyId(k) ?? "");
+    return [`One device keeps the cluster's records. ${d ? `${d.name} has a copy, and you promote it yourself.` : "If it is lost, the cluster waits for it."}`];
+  }
+  const what = (id: string) => (k.device(id)?.tier === "witness" ? "witness" : id === k.coordinatorId ? "main device" : "can take over");
+  return [
+    `Records: ${now ? votingLine(now) : "Cantrip isn't running here, so nobody knows how the voters are"}`,
+    ...[...new Set([...wanted, ...(plan?.nodes.map((n) => n.id) ?? [])])].sort().map((id) => `  ${(k.device(id)?.name ?? id).padEnd(20)}${what(id).padEnd(16)}${now?.ready.includes(id) ? "voting" : wanted.includes(id) ? "not heard" : "leaving"}`),
+  ];
+}
+
 function standbyLine(k: ClusterKernel, now: number): string {
   const d = k.device(standby.standbyId(k) ?? ""), heard = standby.standbyHeard(k);
   if (!d) return "No standby. If this device is lost, the cluster waits for it. Choose one with `cantrip cluster standby <device>`.";
@@ -391,18 +487,20 @@ function standbyLine(k: ClusterKernel, now: number): string {
   return `${d.name} keeps a copy: asked ${ago < 60_000 ? `${Math.floor(ago / 1000)} s` : `${Math.floor(ago / 60_000)} min`} ago, ${Math.max(0, (logHead(k)?.seq ?? 0) - heard.seq)} change(s) behind.`;
 }
 
-function withKernel<T>(paths: ClusterPaths, fn: (k: ClusterKernel) => T): T {
+function withKernel<T>(paths: ClusterPaths, fn: (k: ClusterKernel) => T, keys?: DeviceKeyStore): T {
   const k = ClusterKernel.open(paths.kernel);
   try {
+    if (keys) attachForCommand(k, paths.dir, () => loadOrCreate(keys));
     return fn(k);
   } finally {
     k.close();
   }
 }
 
-async function withKernelAsync<T>(paths: ClusterPaths, fn: (k: ClusterKernel) => Promise<T>): Promise<T> {
+async function withKernelAsync<T>(paths: ClusterPaths, keys: DeviceKeyStore, fn: (k: ClusterKernel) => Promise<T>): Promise<T> {
   const k = ClusterKernel.open(paths.kernel);
   try {
+    attachForCommand(k, paths.dir, () => loadOrCreate(keys));
     return await fn(k);
   } finally {
     k.close();
