@@ -147,12 +147,17 @@ private final class ToldDevices: @unchecked Sendable {
 }
 
 private final class ToldDevicesProtocol: URLProtocol {
-    nonisolated(unsafe) static var devices: ToldDevices?
+    static let header = "X-Told-Devices"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known: [String: ToldDevices] = [:]
+    /// Each test's requests reach its own devices: an app may still read something after its test is over.
+    static func add(_ devices: ToldDevices) { lock.withLock { known[devices.token] = devices } }
+    static func forgetAll() { lock.withLock { known = [:] } }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         do {
-            guard let devices = Self.devices, let url = request.url else { throw URLError(.badURL) }
+            guard let devices = Self.lock.withLock({ Self.known[request.value(forHTTPHeaderField: Self.header) ?? ""] }), let url = request.url else { throw URLError(.badURL) }
             let bearer = (request.value(forHTTPHeaderField: "Authorization") ?? "").replacingOccurrences(of: "Bearer ", with: "")
             let a = try devices.answer(host: url.host ?? "", method: request.httpMethod ?? "GET", path: url.path, bearer: bearer, sent: Self.body(of: request))
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: a.status, httpVersion: "HTTP/1.1", headerFields: a.headers)!,
@@ -182,7 +187,7 @@ final class CantripClusterFollowerTests: XCTestCase {
     private var moves = 0
 
     override func tearDown() {
-        ToldDevicesProtocol.devices = nil
+        ToldDevicesProtocol.forgetAll()
         super.tearDown()
     }
 
@@ -438,11 +443,11 @@ final class CantripClusterFollowerTests: XCTestCase {
     // MARK: The whole app
 
     private func app(_ devices: ToldDevices, profiles: ServerProfiles? = nil) async throws -> (model: CantripRemoteModel, profiles: ServerProfiles) {
-        ToldDevicesProtocol.devices = devices
+        ToldDevicesProtocol.add(devices)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ToldDevicesProtocol.self]
-        let session = URLSession(configuration: configuration)
-        addTeardownBlock { session.invalidateAndCancel() }
+        configuration.httpAdditionalHeaders = [ToldDevicesProtocol.header: devices.token]
+        let session = URLSession(configuration: configuration) // Never invalidated: a read that begins after the test would crash the run.
         let kept: ServerProfiles
         if let profiles { kept = profiles } else {
             let suite = "CantripClusterFollowerTests.\(UUID().uuidString)"
@@ -543,8 +548,8 @@ final class CantripClusterFollowerTests: XCTestCase {
         let p = try XCTUnwrap(CantripClusterGrant.read(CantripClusterPromotion.self, try XCTUnwrap(d.approved)))
         XCTAssertEqual(p.signerId, me.id)
         XCTAssertTrue(CantripClusterGrant.verify(try p.text(), signature: p.signature ?? "", publicKey: me.publicKey))
-        await model.refresh()
-        XCTAssertEqual(model.sessions.map(\.title), ["On desk-b"])
+        // It reads the new device's list by itself.
+        try await until("the list of desk-b") { model.sessions.map(\.title) == ["On desk-b"] }
     }
     #endif
 
