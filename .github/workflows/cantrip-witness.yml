@@ -1,0 +1,59 @@
+name: cantrip-witness
+
+# The witness-only voter (docs/distributed-control-plane.md section 5.1): its tests, the programs for every
+# platform but macOS (built on a Mac with the app) and one container image for amd64 and arm64, started on each.
+# Kept as run artifacts; nothing is published.
+
+on:
+  push:
+    branches: [main]
+    paths: ["Witness/**", "Scripts/cluster-store", ".github/workflows/cantrip-witness.yml"]
+  pull_request:
+    paths: ["Witness/**", "Scripts/cluster-store", ".github/workflows/cantrip-witness.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cantrip-witness-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The witness's build is named after the last release tag.
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: Vet and test
+        working-directory: Witness
+        run: go vet ./... && go test ./...
+      - run: Scripts/cluster-store --witness linux-amd64 linux-arm64 windows-amd64 windows-arm64
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and start each architecture
+        run: |
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" --load -t "cantrip-witness:$arch" -f Witness/Dockerfile .build/cluster-store/witness
+            sh Witness/smoke.sh "cantrip-witness:$arch" "$arch"
+          done
+      - name: Pack one image for both
+        run: docker buildx build --platform linux/amd64,linux/arm64 -f Witness/Dockerfile --output type=oci,dest=cantrip-witness-oci.tar .build/cluster-store/witness
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cantrip-witness
+          path: |
+            cantrip-witness-oci.tar
+            .build/cluster-store/witness
+          include-hidden-files: true
+          if-no-files-found: error

@@ -1,0 +1,151 @@
+#!/bin/bash
+# Builds the two programs of a cluster with voters (docs/distributed-control-plane.md, sections 5.1 and 6.3):
+# cantrip-store, the replicated store (rqlite) that Cantrip starts on a device that votes, and cantrip-witness.
+#
+#   Scripts/cluster-store                      both for this Mac, into .build/cluster-store
+#   Scripts/cluster-store --app                the store only; says why and exits 0 when it can't be built (make app)
+#   Scripts/cluster-store --witness [<os>-<arch> …]   cantrip-witness beside its store, for all six platforms or the
+#                                              ones named, into .build/cluster-store/witness/<os>-<arch>
+#   Scripts/cluster-store --windows            cantrip-store.exe for the Windows installer
+#   Scripts/cluster-store --test               vets the witness and runs its tests, with the real store
+#   eval "$(Scripts/cluster-store --env)"      builds, then names both for the tests that need them
+#
+# Go is needed to build these and nothing else; nobody who uses Cantrip installs it. A Mac without Go gets it in
+# ~/.cache/Cantrip/tools. Everything fetched is pinned: rqlite's source by Go's checksum database, archives by SHA-256.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ "${1:-}" = --app ]; then
+    "$0" --store && exit 0
+    echo "Cluster store: not built. This Cantrip works as always, but can't be a voter of a cluster." >&2
+    rm -f .build/cluster-store/cantrip-store
+    exit 0
+fi
+RQLITE=10.10.2
+GO=1.27.5
+GO_SHA=fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0
+OUT="${CLUSTER_STORE_OUT:-$PWD/.build/cluster-store}"
+TOOLS="$HOME/.cache/Cantrip/tools"
+# rqlite publishes these; it has none for macOS (built here from source) or for Windows on ARM, which runs the x64 one.
+archive() { # <os-arch>: name and SHA-256
+    case "$1" in
+    linux-amd64) echo "rqlite-v$RQLITE-linux-amd64.tar.gz c7b8611d14214054c95f444ab7ea3abf645ade0283b7a4a49824e3ff9a4e8ece" ;;
+    linux-arm64) echo "rqlite-v$RQLITE-linux-arm64.tar.gz b045980ee060fbc514ff39de43ce3d2c243496f2d6f35a3119f21c86edd7cf87" ;;
+    windows-*) echo "rqlite-v$RQLITE-win64.zip e6baca0cfe214a9c00d7bb149f7746dc594672eee713137eb1ce3e59d1b72b01" ;;
+    esac
+}
+say() { printf '==> %s\n' "$*" >&2; }
+sha256() { if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1; } # Git's bash on Windows has only the second
+fetch() { # <url> <file> <sha256>
+    [ -f "$2" ] || { say "Fetching $(basename "$2")"; curl -fsSL --retry 3 -o "$2.part" "$1"; mv "$2.part" "$2"; }
+    [ "$(sha256 "$2")" = "$3" ] || { rm -f "$2"; echo "$(basename "$2") isn't the file this script knows." >&2; exit 1; }
+}
+
+mkdir -p "$TOOLS" "$OUT"
+use_go() {
+    [ -z "${GOTOOLCHAIN:-}" ] || return 0
+    if [ -x "$TOOLS/go-$GO/go/bin/go" ]; then
+        PATH="$TOOLS/go-$GO/go/bin:$PATH"
+    elif ! command -v go >/dev/null; then
+        [ "$(uname -sm)" = "Darwin arm64" ] || { echo "Install Go $GO to build the cluster's store." >&2; exit 1; }
+        fetch "https://go.dev/dl/go$GO.darwin-arm64.tar.gz" "$TOOLS/go$GO.darwin-arm64.tar.gz" "$GO_SHA"
+        rm -rf "$TOOLS/go-$GO.part"
+        mkdir "$TOOLS/go-$GO.part"
+        tar -xzf "$TOOLS/go$GO.darwin-arm64.tar.gz" -C "$TOOLS/go-$GO.part"
+        mv "$TOOLS/go-$GO.part" "$TOOLS/go-$GO"
+        PATH="$TOOLS/go-$GO/go/bin:$PATH"
+    fi
+    export GOTOOLCHAIN=local GOTELEMETRY=off GOFLAGS="-p=${JOBS:-4}" GOPATH="$TOOLS/gopath"
+    unset GOBIN
+}
+
+mac_store() { # both Mac architectures in one file, made once a version for every checkout of this Mac
+    local to="$TOOLS/cantrip-store-$RQLITE-go$GO"
+    if [ ! -x "$to" ]; then
+        build_mac_store "$to"
+    fi
+    cmp -s "$to" "$OUT/cantrip-store" || cp -c "$to" "$OUT/cantrip-store" 2>/dev/null || cp "$to" "$OUT/cantrip-store"
+}
+
+build_mac_store() { # <file>
+    local to="$1"
+    use_go
+    # Its go.mod replaces a module, so Go won't install it by name: the source, checked by Go, is copied and built.
+    local parts=() module source
+    module="$(cd "$TOOLS" && go mod download -json "github.com/rqlite/rqlite/v10@v$RQLITE" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)".*/\1/p')"
+    [ -d "$module" ] || { echo "Couldn't get rqlite's source." >&2; exit 1; }
+    source="$(mktemp -d)"
+    cp -R "$module/." "$source"
+    chmod -R u+w "$source"
+    for arch in arm64 amd64; do
+        say "Building the store $RQLITE for macOS $arch"
+        (cd "$source" && CGO_ENABLED=1 GOOS=darwin GOARCH=$arch CC="clang -arch ${arch/amd64/x86_64} -mmacosx-version-min=14.0" \
+            go build -trimpath -ldflags "-s -w -X github.com/rqlite/rqlite/v10/cmd.Version=v$RQLITE" -o "$to-$arch.$$" ./cmd/rqlited)
+        parts+=("$to-$arch.$$")
+    done
+    rm -rf "$source"
+    lipo -create "${parts[@]}" -output "$to.new.$$"
+    rm -f "${parts[@]}"
+    codesign --force --sign - "$to.new.$$" 2>/dev/null
+    mv "$to.new.$$" "$to"
+}
+
+published_store() { # <os-arch> <file>
+    local name sum dir
+    read -r name sum <<<"$(archive "$1")"
+    fetch "https://github.com/rqlite/rqlite/releases/download/v$RQLITE/$name" "$TOOLS/$name" "$sum"
+    dir="$(mktemp -d)"
+    case "$name" in
+    *.zip) # Git's bash on Windows has no unzip; Windows' own tar opens a zip.
+        if command -v unzip >/dev/null; then unzip -qo "$TOOLS/$name" -d "$dir"; else "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$TOOLS/$name")" -C "$(cygpath -w "$dir")"; fi
+        cp "$dir/rqlited.exe" "$2"
+        ;;
+    *) tar -xzf "$TOOLS/$name" -C "$dir" && cp "$dir"/*/rqlited "$2" ;;
+    esac
+    chmod 755 "$2"
+    rm -rf "$dir"
+}
+
+witness() { # <os> <arch> <file>
+    local build
+    use_go
+    build="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+    (cd Witness && CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -ldflags "-s -w -X main.build=$build" -o "$3" .)
+}
+
+case "${1:-}" in
+--store) mac_store ;;
+--witness)
+    shift
+    [ "$#" -gt 0 ] || set -- linux-amd64 linux-arm64 darwin-arm64 darwin-amd64 windows-amd64 windows-arm64
+    for target in "$@"; do
+        case "$target" in linux-a[mr][dm]64 | darwin-a[mr][dm]64 | windows-a[mr][dm]64) ;; *) echo "No witness for $target." >&2; exit 2 ;; esac
+        os="${target%-*}" arch="${target#*-}" dir="$OUT/witness/$target" ext=""
+        [ "$os" = windows ] && ext=.exe
+        mkdir -p "$dir"
+        witness "$os" "$arch" "$dir/cantrip-witness$ext"
+        if [ "$os" = darwin ]; then mac_store; lipo "$OUT/cantrip-store" -thin "${arch/amd64/x86_64}" -output "$dir/rqlited"; else published_store "$target" "$dir/rqlited$ext"; fi
+        say "$target: $(du -sh "$dir" | cut -f1 | tr -d ' ')"
+    done
+    ;;
+--windows)
+    published_store windows-amd64 "$OUT/cantrip-store.exe"
+    echo "$OUT/cantrip-store.exe"
+    ;;
+--test)
+    mac_store
+    use_go
+    cd Witness
+    go vet ./...
+    CANTRIP_STORE_BINARY="$OUT/cantrip-store" go test -count=1 -v ./...
+    ;;
+"" | --env)
+    mac_store
+    use_go
+    witness "$(go env GOHOSTOS)" "$(go env GOHOSTARCH)" "$OUT/cantrip-witness"
+    printf 'export CANTRIP_STORE_BINARY=%q CANTRIP_WITNESS_BINARY=%q\n' "$OUT/cantrip-store" "$OUT/cantrip-witness"
+    ;;
+*)
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+    ;;
+esac
