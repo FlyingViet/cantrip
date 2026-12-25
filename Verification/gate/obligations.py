@@ -366,14 +366,18 @@ def differential(swift: Optional[dict]) -> List[Result]:
     named = re.compile(r"osascript\b.*\b(messages|mail|messenger|whatsapp|discord|slack|telegram)\b.*"
                        r"\b(send|keystroke|click|return)\b|(^|/)mail( |$)", re.I)
     caught = [r for r in reads if named.search(r["command"])]
+    # Before: the rule read one line at a time, so a send over several lines never asked.
+    unseen = [r for r in sends if "osascript" in r["command"] and "\n" in r["command"] and not named.search(r["command"])]
     complete = bool(reads) and bool(sends)
     results.append(Result(
         "diff-message-rule-decisions", "DIFFERENTIAL", complete and not bad,
         f"{len(reads)} commands that only read from a messaging app or run another program called Mail don't ask and "
         f"{len(sends)} that send, or can't be read, do: the real gate decides each as labelled, with a rule saved by an older host"
         if complete and not bad else (f"{len(bad)} decisions differ from their label" if complete else "no recording"),
-        Control("the rule before (the app's name and the word return, or a program called mail, ask)", bool(caught),
-                f"{len(caught)} commands that only read would ask" if caught else "no disagreement"),
+        Control("the rule before (the app's name and the word return, or a program called mail, ask; one line at a time)",
+                bool(caught) and bool(unseen),
+                f"{len(caught)} commands that only read would ask and {len(unseen)} sends over several lines wouldn't"
+                if caught and unseen else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
     approval_rows = (artifacts.get("familiar_approvals.json") or {}).get("rows") or []
@@ -1269,7 +1273,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "bash -c, env, pipes, substitutions, variables and files that are run; look-up tools don't ask"),
         suite("suite-message-rule", ["MessageRuleXCTests"],
               "the built-in message rule from a saved policy file, through the real gate: AppleScripts that only read, opening "
-              "Mail and another program called Mail don't ask; sends by AppleScript, keystroke or click, the Unix mail senders "
+              "Mail and another program called Mail don't ask; sends by AppleScript (also over several lines), keystroke or click, the Unix mail senders "
               "by any path or link, messages-send and scripts that can't be read whole ask, each time anew"),
         suite("suite-process-input", ["ProcessRunnerInputXCTests"],
               "twice as many commands as cores, all started from the shared worker threads, each get their input at once; "

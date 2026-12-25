@@ -534,6 +534,11 @@ struct AgentPolicyMatcher {
                         break
                     }
                 }
+                // A script written over several lines sends like one on a single line.
+                if messages, let line = OutboundMessageCommand.actingScript(run),
+                   patterns.contains(where: { OutboundMessageCommand.isScriptPattern($0) && Self.commandMatches($0, line: line.lowercased()) }) {
+                    hits.append(Hit(matched: line, action: "run `\(line.prefix(80))`", directory: run.directory))
+                }
             }
             // Named groups and expressions also see the whole line (`osascript -e '…' -e '…'`).
             let whole = request.command.lowercased()

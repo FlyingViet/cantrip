@@ -57,6 +57,15 @@ enum OutboundMessageCommand {
         return AppleScriptReading.onlyReads(lines.joined(separator: "\n"))
     }
 
+    /// A script of several lines that sends, types or clicks, as one line for the rule's pattern (which reads
+    /// a line at a time). Only those words count here: `return` alone was never enough across lines.
+    static func actingScript(_ run: AgentPolicyMatcher.Run) -> String? {
+        let words = AgentPolicyMatcher.innerCommand(run.words)
+        guard words.first == "osascript", words.contains(where: { $0.contains(where: \.isNewline) }), !onlyReads(run) else { return nil }
+        let line = words.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.range(of: #"\b(send|keystroke|click)\b"#, options: [.regularExpression, .caseInsensitive]) == nil ? nil : line
+    }
+
     /// Whether a heredoc is all a command reads: with another `<` beside it, the shell may use that one instead.
     static func readsOneHeredoc(_ segment: String) -> Bool {
         ShellCommandText.heredocMarkers(in: segment).count == 1 && segment.filter { $0 == "<" }.count == 2

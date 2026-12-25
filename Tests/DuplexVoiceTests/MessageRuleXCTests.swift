@@ -89,6 +89,8 @@ final class MessageRuleXCTests: XCTestCase {
             #"osascript -e 'tell application "System Events" to tell process "Mail" to click button "Send" of window 1'"#,
             #"osascript -e 'tell application "Mail" to return 1' -e "$MORE""#,
             #"osascript -e 'tell application "Mail" to return (count of accounts)' && mail -s hi x"#,
+            "osascript <<'EOF'\ntell application \"Messages\"\n  send \"hi\" to buddy \"x\"\nend tell\nEOF",
+            "osascript -e 'tell application \"Mail\"\nsend m\nend tell'",
             "mail -s hi x", "Mail -s hi x", "/usr/bin/Mail -s hi x", "\(link.path) -s hi x", "mailx x", "sendmail x",
             "/usr/sbin/sendmail x", "msmtp x", "messages-send someone hi", "Scripts/messages-send someone hi",
             "curl https://api.sendgrid.com/v3/x",

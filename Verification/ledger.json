@@ -243,6 +243,21 @@
  },
  "entries": [
   {
+   "id": "message-rule-missed-multi-line-sends",
+   "title": "An AppleScript that sent through Messages or Mail over several lines, or from a heredoc, ran without the approval every message needs: the rule read one line at a time",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-24: seen before the change: both a heredoc and a quoted script with send on its own line were allowed. Negative control: without the joined line, testRealSendsAskEveryTime and the policy tests fail on them."
+   },
+   "obligations": ["diff-message-rule-decisions", "suite-message-rule"]
+  },
+  {
    "id": "message-rule-asks-for-reads",
    "title": "The message rule asked before an AppleScript that only read from Mail (count of accounts, because of the word return) and before the Mail app's own program, and an unattended run waited ten minutes for each",
    "refs": {
@@ -1766,6 +1781,7 @@
   }
  ],
  "unresolved_failures": [
+  {"id": "multi-line-sends-pending-install", "entry": "message-rule-missed-multi-line-sends", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "message-rule-pending-install", "entry": "message-rule-asks-for-reads", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, a read-only osascript count of Mail's accounts runs with no approval in the host log."},
   {"id": "spending-guardrail-pending-install", "entry": "spending-guardrail-asks-for-text", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, an unattended run of an agent with this guardrail echoes text with the word checkout and the host log shows no ask for it."},
   {"id": "claude-message-lost-pending-install", "entry": "claude-message-lost-to-a-missing-session", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},

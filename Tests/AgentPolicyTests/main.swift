@@ -167,6 +167,10 @@ for command in [
     #"osascript -e 'tell application "Mail" to activate' -e 'tell application "System Events" to keystroke return'"#,
     #"osascript -e 'tell application "System Events" to tell process "Slack" to key code 36 -- return'"#,
     #"osascript -e 'tell application "System Events" to perform action "AXPress" of button 1 of window 1 of process "Mail"' -e 'return 1'"#,
+    // Written over several lines.
+    "osascript <<'EOF'\ntell application \"Messages\"\n  send \"hi\" to buddy \"x\"\nend tell\nEOF",
+    "cat <<'EOF' | osascript -\ntell application \"Mail\"\n  send m\nend tell\nEOF",
+    "osascript -e 'tell application \"System Events\" to tell process \"Slack\"\nclick button 1\nend tell'",
     // Changes something, or runs something else.
     #"osascript -e 'tell application "Mail" to set read status of message 1 of inbox to true' -e 'return 1'"#,
     #"osascript -e 'tell application "System Events" to tell process "Mail" to set visible to false' -e 'return 1'"#,
@@ -200,6 +204,8 @@ for command in [
     expect(command, .ask, "outbound-messages")
     check(shell(command).rule?.askEveryTime == true, "asks every time: \(command)")
 }
+expect("osascript <<'EOF'\ntell application \"Finder\"\n  click x\nend tell\nEOF", .allow)
+expect("osascript <<'EOF'\ntell application \"Mail\"\n  set c to count of accounts\n  return c\nend tell\nEOF", .allow)
 // A copy of the rule saved in a policy file excuses the same commands; another rule with the same words doesn't.
 let savedPolicy = try! AgentPolicyStore.decoder.decode(AgentPolicyDocument.self, from: AgentPolicyStore.encoder.encode(policy))
 check(savedPolicy.evaluate(.shell(probe), context: context).verdict == .allow, "a saved copy of the rule excuses a read")
