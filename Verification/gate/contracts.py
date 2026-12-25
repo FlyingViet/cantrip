@@ -769,7 +769,10 @@ CONTRACTS = [
         [("Sources/Cantrip/Settings.swift",
           ["static var url: URL { CantripPaths.appSupport(\"remote-token\") }",
            "static var inUse: Bool { CantripPaths.isXCTestHost || exists }"]),
-         ("Tests/ClusterHostTests/TwoDevices.swift", ["precondition(RemoteTokenFile.inUse &&"])],
+         ("Tests/ClusterHostTests/TwoDevices.swift", [
+             "let ownHome = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath() == folder.resolvingSymlinksInPath()",
+             "precondition(ownHome || RemoteTokenFile.url.path.contains(\"/cantrip-xctest-home-\")",
+             "try RemoteTokenFile.store(token)", "precondition(RemoteTokenFile.inUse,"])],
         ("Sources/Cantrip/Settings.swift", "CantripPaths.isXCTestHost || exists", "exists"),
     ),
     Contract(
