@@ -1318,6 +1318,9 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-cluster-voters-two-devices", ["ClusterVotersTwoDevicesXCTests"],
               "two hosts and a real witness with the real store: the others go on by themselves when the main device or "
               "the witness is lost, and nothing acknowledged is"),
+        suite("suite-lan-port-token", ["RemoteLANTokenXCTests"],
+              "after the pairing token was replaced while Remote Control runs, the encrypted LAN port takes the new one "
+              "on the same port and refuses the old one"),
         Result("suite-cluster-witness", "EXISTING SUITE", bool(witness and witness.get("passed")),
                "the witness: " + (witness or {}).get("detail", "its tests did not run"), suite="witness"),
         suite("suite-cluster-tab-rules", ["ClusterTabRulesXCTests"],

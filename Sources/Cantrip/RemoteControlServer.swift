@@ -101,6 +101,8 @@ final class RemoteControlServer {
     }
     /// Active connections tracked on `queue` so `stop()`, connection caps, and token rotation close sockets cleanly.
     private var activeConnections: [ObjectIdentifier: WeakConnection] = [:]
+    /// Main queue: the token that the LAN port and push run with, and the port that was opened.
+    private var activatedToken = "", boundLANPort: Int?
     /// Thread-safe pairing token storage so off-`@MainActor` MVCC GET/SSE handlers authenticate without locking main.
     private let tokenLock = OSAllocatedUnfairLock(initialState: "")
     var token: String {
@@ -234,15 +236,18 @@ final class RemoteControlServer {
             return
         }
         if listener != nil, (lanListener != nil) == servesLAN, activePort == port, self.token == token,
-           activeLANPort == lanPort {
+           activeLANPort == lanPort, activatedToken == token {
             return
         }
         // Only the LAN port (or whether there is one) changed: keep the loopback listener, whose
         // port can't be rebound until the old socket finishes closing on the listener queue.
+        // Or the token was replaced while running (`revokeTokenImmediately`): the LAN port and push still have the old one.
         if listener != nil, activePort == port, self.token == token {
             cancelLANListener()
+            if activeLANPort != lanPort { boundLANPort = nil }
             activeLANPort = lanPort
             onLANStatus?(nil)
+            if token != activatedToken { activatePush(token) }
             if servesLAN { startLANListener(token: token, pinnedPort: lanPort) }
             return
         }
@@ -259,8 +264,7 @@ final class RemoteControlServer {
             PairingTicketStore.shared.onActiveTicketsChanged = { [weak self] remaining in
                 if remaining == 0 { self?.stopPairExchangeLANListener() }
             }
-            updateNotificationActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
-            updateLiveStatusActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
+            activatePush(token)
             Task { @MainActor [weak self] in
                 HomeSuggestions.shared.onHighUrgencySuggestionPush = { [weak self] suggestion, title, body in
                     self?.notifyNotice(title: title, body: body, kind: "proactiveSuggestion",
@@ -277,6 +281,12 @@ final class RemoteControlServer {
             onError?("Remote control daemon failed: \(error.localizedDescription)")
             Log.write("remote-control: listener failed: \(error.localizedDescription)")
         }
+    }
+
+    private func activatePush(_ token: String) {
+        activatedToken = token
+        updateNotificationActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
+        updateLiveStatusActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
     }
 
     /// The bound loopback HTTP port ONLY after `NWListener` reaches `.ready` (nil while binding,
@@ -359,6 +369,7 @@ final class RemoteControlServer {
         if Self.activeServer === self { Self.activeServer = nil }
         activePort = nil
         activeLANPort = nil
+        boundLANPort = nil
         token = ""
         onLANStatus?(nil)
     }
@@ -604,7 +615,10 @@ final class RemoteControlServer {
         let generation = lanGeneration
         do {
             let parameters = RemoteLANProtocol.listenerParameters(token: token)
-            let listener = try pinnedPort.flatMap { NWEndpoint.Port(rawValue: UInt16($0)) }
+            // Only its keys changed: clients that are connected keep the port busy, and the others know it.
+            let kept = fallbackFrom == nil && (pinnedPort == nil || pinnedPort == boundLANPort) ? boundLANPort : nil
+            if kept != nil { parameters.allowLocalEndpointReuse = true }
+            let listener = try (pinnedPort ?? kept).flatMap { NWEndpoint.Port(rawValue: UInt16($0)) }
                 .map { try NWListener(using: parameters, on: $0) } ?? NWListener(using: parameters)
             if advertisesLANService {
                 listener.service = NWListener.Service(
@@ -625,11 +639,27 @@ final class RemoteControlServer {
                 case .ready:
                     self.onError?(nil)
                     if let port = listener.port {
+                        DispatchQueue.main.async { [weak self] in
+                            if let self, self.lanListener === listener { self.boundLANPort = Int(port.rawValue) }
+                        }
                         Log.write("remote-control: encrypted LAN service ready on port \(port)"
                             + (fallbackFrom.map { " (port \($0) was unavailable)" } ?? ""))
                         self.onLANStatus?(RemoteLANStatus(
                             port: Int(port.rawValue), requestedPort: fallbackFrom ?? pinnedPort
                         ))
+                    }
+                case .waiting(let error) where pinnedPort == nil && kept != nil && Self.isPortConflict(error),
+                     .failed(let error) where pinnedPort == nil && kept != nil:
+                    listener.stateUpdateHandler = nil
+                    listener.cancel()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + self.lanPinnedRetryDelay) { [weak self] in // check:allow-timer: the port is busy until the last listener has closed; twelve tries at most
+                        guard let self, generation == self.lanGeneration, self.lanListener === listener, self.token == token else { return }
+                        self.lanListener = nil
+                        if attempt + 1 >= self.lanPinnedRetries {
+                            Log.write("remote-control: LAN port \(kept!) unavailable: \(error.localizedDescription)")
+                            self.boundLANPort = nil
+                        }
+                        self.startLANListener(token: token, pinnedPort: nil, attempt: attempt + 1)
                     }
                 case .waiting(let error) where pinnedPort != nil && Self.isPortConflict(error),
                      .failed(let error) where pinnedPort != nil:
@@ -664,6 +694,10 @@ final class RemoteControlServer {
                 Log.write("remote-control: LAN port \(pinnedPort) unavailable: \(error.localizedDescription)")
                 pinnedLANPortUnavailable(token: token, pinnedPort: pinnedPort, attempt: lanPinnedRetries)
                 return
+            }
+            if boundLANPort != nil {
+                boundLANPort = nil // Another port, then.
+                return startLANListener(token: token, pinnedPort: nil, attempt: attempt + 1)
             }
             onError?("Direct local-network control failed: \(error.localizedDescription)")
             Log.write("remote-control: LAN listener failed: \(error.localizedDescription)")

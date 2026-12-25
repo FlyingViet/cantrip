@@ -230,6 +230,7 @@
   "suite-cluster-store": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterStoreXCTests and ClusterStoreSimulationXCTests: the replicated store's rules one at a time, then 1,000 random schedules of kills, cut-offs, stalls, lost and late answers against the real store, lease and takeover code; never two coordinators in one epoch, no write of an old one, nothing dispatched twice. Each of four rules, taken away, breaks one of them inside the same suite. The Windows host runs the same schedules in tests/cluster-store.test.ts (npm test, not in the stamp)"},
   "suite-cluster-voters": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterVotersXCTests on Tests/Fixtures/cluster/voters.json, written by the Windows host: which lists of voters a device takes, which address and certificate one may name, and how the voters change one step at a time"},
   "suite-cluster-voters-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterVotersTwoDevicesXCTests: two hosts and the real witness, each a process with the real store that Scripts/cluster-store builds; without those programs the test skips itself and this obligation fails"},
+  "suite-lan-port-token": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteLANTokenXCTests, a real TLS-PSK connection: after the pairing token was replaced while Remote Control runs, the LAN port takes the new one on the same port and refuses the old one"},
   "suite-cluster-witness": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "go vet and go test of cantrip-witness with three real stores: joins only as a witness, refuses work, roles, secrets, another signer's list and an older one, follows the next coordinator, erases itself when removed; a skipped test fails it"},
   "contract-standby-hang-up-is-noticed": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "both hosts drop a standby's waiting request when its connection closes, so a main device that handed over live asks at once and steps down"},
   "contract-windows-stopped-host-stays-stopped": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a Windows host that has stopped starts neither its member nor its kernel again when a check-in's answer arrives after that"},
@@ -1505,6 +1506,23 @@
    ]
   },
   {
+   "id": "lan-port-keeps-old-token",
+   "title": "After the pairing token was replaced while Remote Control was running, the encrypted LAN port still took only the old one and notifications stayed registered under it, until Cantrip restarted",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-25: found by reading start(), which returned early because the running token was already the new one."
+   },
+   "obligations": [
+    "suite-lan-port-token"
+   ]
+  },
+  {
    "id": "windows-stopped-host-starts-again",
    "title": "A Windows host that was stopped while a check-in was on its way started its member again when the answer came, so two copies of one device could run",
    "refs": {
@@ -1892,6 +1910,7 @@
   {"id": "steering-notes-pending-install", "entry": "steering-notes-lost-at-checkpoint", "kind": "external wait", "summary": "The installed host still drops a steering note that arrives while a checkpoint is being written.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a real steering note shows in cantrip tab read with whether it was read, and in the next checkpoint's context."},
   {"id": "cluster-coordinator-failover-not-built", "entry": "cluster-coordinator-failover", "kind": "open gap", "summary": "Hosts with voters and the witness are built. The five client kinds, promotion from a phone, the Devices page's controls and the client list that survives a takeover are not, and no real session recovery is replayed through SessionOwnership.", "evidence": "2026-12-25: see the entry.", "closes_when": "The clients are built and tested against a takeover, and real-code runs of session recovery stay inside SessionOwnership in the gate."},
   {"id": "cluster-voters-windows-pc-unproven", "entry": "cluster-coordinator-failover", "kind": "missing proof", "summary": "The Windows host's voters ran with the real store on macOS only: no Windows PC has started cantrip-store.exe, asked its firewall or ended a store left behind there.", "evidence": "2026-12-25: tests/cluster-voters-hosts.test.ts, three hosts, and two hosts with a witness, on a Mac.", "closes_when": "The Gateway Windows workflow passes its three-host step."},
+  {"id": "lan-port-keeps-old-token-pending-install", "entry": "lan-port-keeps-old-token", "kind": "external wait", "summary": "The installed host's LAN port still keeps the old token's key after a replacement.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "After an install, a client paired after a token replacement connects on the LAN without a restart."},
   {"id": "windows-stopped-host-starts-again-pending-install", "entry": "windows-stopped-host-starts-again", "kind": "external wait", "summary": "No installed Windows host has the change, and this gate runs no Windows tests.", "evidence": "2026-12-25: the test and its control were run by hand on the Mac.", "closes_when": "A Windows build with this change is installed."},
   {"id": "standalone-mac-client-leftovers-pending-install", "entry": "standalone-mac-client-leftovers", "kind": "external wait", "summary": "The installed host's pairing command still names the retired standalone Mac client.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, cantrip pair says another Mac's Cantrip."},
   {"id": "familiar-approved-result-pending-install", "entry": "familiar-approved-result-cut", "kind": "external wait", "summary": "Familiar builds before 52 still cut the result on an approved card.", "evidence": "2026-12-22: not seen on a phone yet.", "closes_when": "With build 52 on the phone, an approved card with a long result offers Show all and opens the whole of it."},
