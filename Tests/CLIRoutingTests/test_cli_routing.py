@@ -52,7 +52,8 @@ class CLIRoutingTests(unittest.TestCase):
                      ["cluster", "hold", "add", "--scope", "cluster"], ["cluster", "--json"],
                      ["cluster", "join", "https://desk-a.example.ts.net"], ["cluster", "leave"], ["cluster", "service", "list"],
                      ["cluster", "upgrade"], ["cluster", "upgrade", "--device", "desk-b"], ["cluster", "upgrade", "pause"],
-                     ["cluster", "auto-place"], ["cluster", "auto-place", "on"], ["cluster", "memory", "--json"]]:
+                     ["cluster", "auto-place"], ["cluster", "auto-place", "on"], ["cluster", "memory", "--json"],
+                     ["cluster", "standby", "desk-b"], ["cluster", "promote"], ["cluster", "snapshot", "show", "s1"]]:
             self.assertTrue(self.routed(*args), args)
         self.assertFalse(self.routed("cluster", "of", "macs", "or", "one?"), "a question about clusters stays a question")
         for args in [["privacy", "report"], ["privacy", "report", "--days", "14"], ["privacy", "test", "hello"],
