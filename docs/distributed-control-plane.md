@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Approved 2026-12-21; phases 1 and 2 in progress, phase 3's [entry spike](#phase-3-entry-spike-results-2026-12-23) done. The owner approved phases 1 to 5 as written and the recommended answer to every item in [section 18](#18-decisions-needed-before-phase-1). |
 | **Date** | 2026-12-21 |
-| **Decision record** | [ADR 0001](adr/0001-distributed-control-plane.md) |
+| **Decision record** | [ADR 0001](adr/0001-distributed-control-plane.md), changed by [ADR 0002](adr/0002-witness-and-standby-copy.md) |
 | **Evidence base** | Repository at commit `9ecb7594` (`origin/main`). Citations are `path:line` at that commit, except section 19, which cites commit `98b5d167`. |
 
 This document describes how Cantrip grows from one host that does everything into
@@ -508,8 +508,8 @@ earlier work.
 | Fits today's code | Kernel access must go through HTTP. Fine for a small kernel; wrong for `state.sqlite` | Would need a Swift binding and a Linux-only build | Not on a Mac | No code change: it copies an ordinary SQLite file | A second data model beside SQLite |
 | Same client on Swift and TypeScript | Yes: plain HTTP and JSON | No | Not applicable | Not applicable | Through its JSON gateway |
 | Split-brain safety | Majority quorum | Majority quorum | Depends on an external lease service | Needs an external arbiter for the lease | Majority quorum |
-| Cost | One sidecar per voter | n/a | n/a | One small process per copy | A heavier sidecar per voter |
-| Verdict | **Recommended for three or more voters** | Ruled out by platform | Ruled out by platform | **Recommended for the manual standby pair and for backups** | Workable, weaker platform support |
+| Cost | One sidecar per voter | n/a | n/a | One 45 MB process per copy | A heavier sidecar per voter |
+| Verdict | **Recommended for three or more voters** | Ruled out by platform | Ruled out by platform | Dropped 2026-12-23: a second process in a pair ([ADR 0002](adr/0002-witness-and-standby-copy.md)) | Workable, weaker platform support |
 
 Building Raft into the hosts directly was also considered and rejected: there is
 no mature Swift implementation, and two independent implementations (Swift and
@@ -522,8 +522,8 @@ consensus.
 - **Three or five voters:** rqlite, started as a sidecar only in this topology
   (on full host voters and inside `cantrip-witness`), holding only the kernel.
 - **Two always-on devices without a witness:** local SQLite on the primary with
-  a continuous copy to the standby and first-class manual promotion, shipping
-  in phase 3 alongside the three-voter store.
+  a continuous copy to the standby, built into Cantrip, and first-class manual
+  promotion, shipping in phase 3 alongside the three-voter store.
 - **Backups:** the same copy mechanism can back up a runner's session state to
   a peer device or optional storage such as a NAS. It is off by default, and
   never enabled for pinned private state unless the owner opts in per device
@@ -535,8 +535,8 @@ container); its HTTP interface gives the Swift host and the TypeScript host one
 identical client with no native binding; and a witness-only voter needs no
 session engine.
 
-Why Litestream alone is not enough for automatic cluster failover: it is
-asynchronous, so an unattended takeover can lose writes the coordinator already
+Why an asynchronous copy alone is not enough for automatic cluster failover: it
+does not wait for a second device, so an unattended takeover can lose writes the coordinator already
 acknowledged, which for a work queue means a lost or doubly-dispatched job; and
 an automatic lease still needs something linearizable to hold it, which is the
 very thing being chosen. Paired with explicit owner promotion and an epoch
@@ -1675,9 +1675,9 @@ Entry spike (decides whether the recommendation stands):
 #### Phase 3 entry spike: results (2026-12-23)
 
 **Store: go.** rqlite 10.10.2 holds as the replicated store for three voters, so
-section 6.3 stands for it. **Two parts are no-go as written and wait for the
-owner:** a witness built on today's Node member, and Litestream for the
-manual-standby pair.
+section 6.3 stands for it. **Two parts were no-go as written:** a witness built
+on today's Node member, and Litestream for the manual-standby pair. **The owner
+decided both on 2026-12-23** (below, and [ADR 0002](adr/0002-witness-and-standby-copy.md)).
 
 Measured on throwaway clusters with stand-in coordinators using section 6.4's
 lease (10 seconds, renewed every 3). "NAS" is a container on an x86-64 NAS; the
@@ -1699,15 +1699,16 @@ hosts were processes on one 16 GB Mac.
 | Standby copy, built in (stand-in: changed rows sent after each commit) | 0.7 ms median, 9 ms worst over loopback; no extra process | No sidecar in a pair | Go |
 | Signed and notarised in an app | A test app holding the store, built from source: accepted and stapled | Accepted | Go |
 
-What that changes, if the owner agrees:
+The owner's decisions, 2026-12-23:
 
-1. **`cantrip-witness` is a small Go program.** It builds for all six witness
-   platforms from one Mac. Go becomes a build tool, not something users install.
-   Building the store for macOS from source needs it anyway: rqlite publishes no
-   macOS build. The alternative is to keep Node and raise the budget to about 100 MB.
-2. **A manual-standby pair copies the kernel itself.** The primary sends each
-   commit's changes over the existing device-key channel. This drops Litestream
-   and keeps Done-when item 6: no sidecar in a pair.
+1. **Decided: `cantrip-witness` is a small Go program.** It builds for all six
+   witness platforms from one Mac. Go is a build tool for this purpose only, never
+   something users install. Building the store for macOS from source needs it
+   anyway: rqlite publishes no macOS build. Rejected: keeping Node and raising the
+   budget to about 100 MB.
+2. **Decided: the standby copy is built into Cantrip.** In a manual-standby pair
+   the primary sends each commit's changes over the existing device-key channel.
+   Litestream is dropped, which keeps Done-when item 6: no sidecar in a pair.
 
 The rules are model-checked (`Specs/tla/`), each with a variant the checker rejects:
 
@@ -1882,7 +1883,7 @@ agent work off the 16 GB machine, with no replication at all.
 | rqlite offers non-voting nodes and selectable read consistency | Project documentation | Phase 3 spike |
 | dqlite does not run on macOS | Project FAQ | No action; it is ruled out |
 | LiteFS requires FUSE on Linux and replicates asynchronously | Project documentation | No action; it is ruled out |
-| Litestream is backup and restore with a single writer, suitable for continuous primary-to-standby kernel copy | Measured 2026-12-23: it works, but as a second process | [Spike results](#phase-3-entry-spike-results-2026-12-23); owner's decision |
+| Litestream is backup and restore with a single writer, suitable for continuous primary-to-standby kernel copy | Measured 2026-12-23: it works, but as a second process | No action; dropped on 2026-12-23 ([ADR 0002](adr/0002-witness-and-standby-copy.md)) |
 | A Tailscale service host must use tag-based identity, and services are available on personal plans | Tailscale documentation | Before offering the optional alias |
 | A tagged Tailscale device has no user identity | Tailscale documentation | Before enabling automatic approval |
 | A bundled sidecar can be signed and notarised with the app, and its local-network prompt is manageable | Signing and notarising measured 2026-12-23; the prompt not seen on a new Mac | [Spike results](#phase-3-entry-spike-results-2026-12-23); the prompt on a new Mac |
@@ -1920,6 +1921,14 @@ The owner also added an optional NAS member to phase 1 with restricted roles
 ([sections 4](#4-topologies-one-device-two-devices-three-or-more), [5](#5-roles),
 [10.3](#103-automatic-after-approval) and [16](#16-phased-plan)). The rule that
 no topology requires a NAS is unchanged.
+
+Two more were answered on 2026-12-23, after phase 3's entry spike
+([ADR 0002](adr/0002-witness-and-standby-copy.md)):
+
+| # | Decision | Answer |
+|---|---|---|
+| 15 | What the witness is built with | A small Go program. Go is a build tool only, for this purpose only. |
+| 16 | How a two-device pair copies the kernel | Built into Cantrip, over the device-key channel. No Litestream. |
 
 The questions as they were put:
 
