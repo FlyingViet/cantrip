@@ -11,6 +11,7 @@ import { VoterStore } from "../src/main/host/cluster/voterStore";
 // In a thread of its own: this one stands still while it waits.
 const SERVER = `const { parentPort } = require("node:worker_threads");
 let handing = 0, leader = "desk-b";
+const asked = {};
 const server = require("node:http").createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d)).on("end", () => {
@@ -23,6 +24,12 @@ const server = require("node:http").createServer((req, res) => {
     const all = JSON.parse(body), sql = all[0][0];
     if (sql === "lead") return (leader = all[0][1]), say(200, { results: [{ rows_affected: 0 }] });
     if (sql === "handing" && handing++ % 3 < 2) return say(503, "leader not found\\n");
+    if (sql === "asked") return say(200, { results: [{ rows_affected: asked[all[0][1]] ?? 0 }] });
+    if (sql === "refused") {
+      const [, text, times] = all[0];
+      asked[text] = (asked[text] ?? 0) + 1;
+      return asked[text] <= times ? say(200, { results: [], error: text }) : say(200, { results: [{ rows_affected: 1 }] });
+    }
     if (sql === "lost") return say(200, { results: [], error: "dial tcp: connection refused" });
     if (sql === "late") return say(200, { results: [{ rows_affected: 99 }] }, 3200);
     if (sql === "bad") return say(200, { results: [{ error: "near bad: syntax error" }] });
@@ -74,6 +81,22 @@ describe("the store's client", () => {
   it("writes though one voter is just handing the lead to another", async () => {
     expect(db.execute([sql("handing")])).toEqual([1]);
     expect(await db.lease.execute([sql("handing")])).toEqual([1]);
+  });
+
+  it("asks again after each refusal of a hand-over that wrote nothing, and never after one that may have", async () => {
+    const asked = (text: string) => db.execute([sql("asked", text)])[0];
+    for (const text of ["leadership transfer in progress", "not leader", "store not ready"]) {
+      expect(db.execute([sql("refused", text, 8)]), text).toEqual([1]);
+      expect(await db.lease.execute([sql("refused", text, 12)]), text).toEqual([1]);
+      expect(asked(text)).toBe(13);
+    }
+    const unsure = "leadership lost while committing log";
+    expect(() => db.execute([sql("refused", unsure, 9)])).toThrow(unsure);
+    await expect(db.lease.execute([sql("refused", unsure, 9)])).rejects.toThrow(unsure);
+    expect(asked(unsure)).toBe(2);
+    const from = Date.now();
+    expect(() => db.execute([sql("refused", "not leader", 9_999)])).toThrow("not leader");
+    expect(Date.now() - from).toBeLessThan(4_000);
   });
 
   it("hands the lead over only when it has it", async () => {

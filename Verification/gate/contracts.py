@@ -785,6 +785,19 @@ CONTRACTS = [
         ("Sources/Cantrip/RemoteNotifications.swift", "CantripPaths.xctestHomeDirectory ?? FileManager", "FileManager"),
     ),
     Contract(
+        "contract-store-asks-again-only-what-wrote-nothing",
+        "while the store's lead changes hands, both hosts ask again after the same three refusals, which come before a write "
+        "is in the store's log, and after no other; both tests also refuse to ask again after a write that may have counted",
+        [("Sources/CantripCluster/RqliteDatabase.swift",
+          ['refusals: Set<String> = ["leadership transfer in progress", "not leader", "store not ready"]', "Self.refusals.contains(e)"]),
+         ("Clients/CantripGatewayMac/windows/src/main/host/cluster/rqlite.ts",
+          ['REFUSED = new Set(["leadership transfer in progress", "not leader", "store not ready"])']),
+         ("Tests/ClusterKernelTests/ClusterStoreXCTests.swift", ['XCTAssertEqual(unsure.asked, 1, "it may have been written")']),
+         ("Clients/CantripGatewayMac/windows/tests/cluster-rqlite.test.ts", ["expect(asked(unsure)).toBe(2);"])],
+        ("Clients/CantripGatewayMac/windows/src/main/host/cluster/rqlite.ts",
+         '"store not ready"])', '"store not ready", "leadership lost while committing log"])'),
+    ),
+    Contract(
         "contract-standby-hang-up-is-noticed",
         "both hosts drop a standby's waiting request when its connection closes, so the main device asks at once whether the standby took over; both live hand-over tests allow 15 seconds",
         [("Sources/Cantrip/Cluster/StandbyFeed.swift", ["onGone? { [weak self] in self?.forget(mine.id) }"]),

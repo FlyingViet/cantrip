@@ -97,9 +97,9 @@ export class RqliteDatabase implements StoreDatabase {
     this.auth = `Basic ${Buffer.from(`cantrip:${password}`).toString("base64")}`;
     this.lease = {
       execute: async (s) => {
-        for (let tries = LEADERLESS_TRIES; ; await new Promise((r) => setTimeout(r, LEADERLESS_MS))) {
+        for (const again = patience(); ; await new Promise((r) => setTimeout(r, AGAIN_MS))) {
           const a = await this.send(executing(s));
-          if (!isLeaderless(a) || --tries <= 0) return rowsChanged(s.length, a);
+          if (!again(a)) return rowsChanged(s.length, a);
         }
       },
       query: async (s, agreed) => values(await this.send(querying(s, agreed))),
@@ -107,9 +107,9 @@ export class RqliteDatabase implements StoreDatabase {
   }
 
   execute(statements: StoreStatement[]): number[] {
-    for (let tries = LEADERLESS_TRIES; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LEADERLESS_MS)) {
+    for (const again = patience(); ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, AGAIN_MS)) {
       const a = this.wait(executing(statements));
-      if (!isLeaderless(a) || --tries <= 0) return rowsChanged(statements.length, a);
+      if (!again(a)) return rowsChanged(statements.length, a);
     }
   }
 
@@ -171,9 +171,25 @@ function posting(path: string, statements: StoreStatement[]): Pick<Ask, "method"
 const executing = (s: StoreStatement[]) => posting("/db/execute?transaction", s);
 const querying = (s: StoreStatement, agreed: boolean) => posting(`/db/query?level=${agreed ? "linearizable" : "none"}`, [s]);
 
-/** Nothing was written, and while one voter hands over to another (about 50 ms) that is over at once. */
-const LEADERLESS_TRIES = 6, LEADERLESS_MS = 50;
+/** While one voter hands the lead to another, the store refuses writes: for about 50 ms, or up to a second on a slow
+ *  computer. These refusals come before a write is in its log, so asking again can't write twice. Any other error, such as
+ *  "leadership lost while committing log", may have written. */
+const REFUSED = new Set(["leadership transfer in progress", "not leader", "store not ready"]);
+const AGAIN_MS = 50;
 const isLeaderless = (a: Answer): boolean => a.status === 503 && a.text.trim() === "leader not found";
+function isRefused(a: Answer): boolean {
+  if (a.status !== 200 || a.text.length > 1_000) return false;
+  try {
+    return REFUSED.has((JSON.parse(a.text) as { error?: string }).error ?? "");
+  } catch {
+    return false;
+  }
+}
+/** Whether to ask once more after this answer. Without a leader at all it is soon given up. */
+function patience(): (a: Answer) => boolean {
+  let leaderless = 5, refused = 30;
+  return (a) => (isLeaderless(a) ? leaderless-- > 0 : isRefused(a) && refused-- > 0);
+}
 
 type Rows = Array<{ error?: string; rows_affected?: number; values?: StoreValue[][] }>;
 

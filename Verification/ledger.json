@@ -236,6 +236,7 @@
   "suite-cluster-takeover": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTakeoverXCTests: a phone that may approve, or the owner at the standby, lets it take over, only after two missed answers of the main device; a device without a copy offers nothing; an approval that is unsigned, changed, late, older, for another device, by another phone or by the standby itself is refused; a removal only the phone knew of comes along; an app that knew only the old main device believes the new one by the grant it shows; a phone removed that way gets no more alerts; a standby that hangs up no longer counts as heard; a voter reports for itself only. Seen failing with the takeover allowed while the main device answers, for any phone, or from another device's page, with the hang-up ignored, with alerts kept for a removed phone, and with a voter believed about another"},
   "suite-cluster-clients-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterClientsTwoDevicesXCTests, two real hosts over HTTP: a client signs in on both with its own key; its removal ends its open stream and its passes on both, while another client's stream goes on; its request for a tab on the other host is taken there with its name, and refused without one, with an unknown one and after its removal"},
   "suite-lan-port-token": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteLANTokenXCTests, a real TLS-PSK connection: after the pairing token was replaced while Remote Control runs, the LAN port takes the new one on the same port and refuses the old one"},
+  "contract-store-asks-again-only-what-wrote-nothing": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "both hosts ask the store again after the same three refusals of a hand-over, which wrote nothing, and never after one that may have; both tests check that"},
   "contract-tests-never-touch-the-live-token": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a test process keeps its pairing token in its own scratch home, never in the Keychain item of the live host"},
   "contract-tests-never-use-the-live-push-key": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a test process looks for Apple's push key in its own scratch home and the test devices write alerts to a file, so no throwaway cluster gets this Mac's key"},
   "suite-cluster-witness": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "go vet and go test of cantrip-witness with three real stores: joins only as a witness, refuses work, roles, secrets, another signer's list and an older one, follows the next coordinator, erases itself when removed; a skipped test fails it"},
@@ -1500,6 +1501,24 @@
    ]
   },
   {
+   "id": "store-hand-over-refused-a-write",
+   "title": "A change made while one voter handed the store's lead to another was refused as if most voters were gone",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-25: GitHub run 51848013644, a real Windows PC with three hosts: the first change after a takeover met 'leadership transfer in progress'. Both hosts asked again only after 'leader not found'. raft refuses in that state before a write is in its log (raft.go, leaderLoop), as with 'not leader' and 'store not ready', so those are asked again for about 1.5 s; 'leadership lost while committing log' is not. ClusterStoreXCTests and tests/cluster-rqlite.test.ts fail on both hosts with the code before, and with that last one asked again too."
+   },
+   "obligations": [
+    "suite-cluster-store",
+    "contract-store-asks-again-only-what-wrote-nothing"
+   ]
+  },
+  {
    "id": "witness-image-test-refused-a-good-image",
    "title": "The first build of the witness's container image on main failed: its start-up test read the store's version from standard output, and the store writes it to standard error",
    "refs": {
@@ -1956,6 +1975,7 @@
   {"id": "queue-wait-limit-pending-install", "entry": "queue-starved-by-back-to-back-waits", "kind": "external wait", "summary": "The installed host still holds independent queued handoffs for as long as a tab has a wait running.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a handoff that depends on no running wait leaves the queue of a tab with back-to-back waits within about half an hour (host log: 'was held by this tab's waits')."},
   {"id": "steering-notes-pending-install", "entry": "steering-notes-lost-at-checkpoint", "kind": "external wait", "summary": "The installed host still drops a steering note that arrives while a checkpoint is being written.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a real steering note shows in cantrip tab read with whether it was read, and in the next checkpoint's context."},
   {"id": "cluster-coordinator-failover-not-built", "entry": "cluster-coordinator-failover", "kind": "open gap", "summary": "Built and tested in both hosts, with every kind of client served again after a takeover. Not shown yet: the witness's container image, a takeover approved with Face ID on a real phone, and any of it on an installed cluster. The clients followed on simulators and on the Mac that ran the hosts.", "evidence": "2026-12-25: see the entry.", "closes_when": "The witness's image runs as a voter, and an installed cluster has moved its coordinator once, approved from a phone."},
+  {"id": "store-hand-over-refused-a-write-pending-install", "entry": "store-hand-over-refused-a-write", "kind": "external wait", "summary": "No installed host votes in a cluster or has the change.", "evidence": "2026-12-25: tested with stand-in stores on both hosts.", "closes_when": "A host with this change is installed."},
   {"id": "lan-port-keeps-old-token-pending-install", "entry": "lan-port-keeps-old-token", "kind": "external wait", "summary": "The installed host's LAN port still keeps the old token's key after a replacement.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "After an install, a client paired after a token replacement connects on the LAN without a restart."},
   {"id": "windows-stopped-host-starts-again-pending-install", "entry": "windows-stopped-host-starts-again", "kind": "external wait", "summary": "No installed Windows host has the change, and this gate runs no Windows tests.", "evidence": "2026-12-25: the test and its control were run by hand on the Mac.", "closes_when": "A Windows build with this change is installed."},
   {"id": "standalone-mac-client-leftovers-pending-install", "entry": "standalone-mac-client-leftovers", "kind": "external wait", "summary": "The installed host's pairing command still names the retired standalone Mac client.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, cantrip pair says another Mac's Cantrip."},

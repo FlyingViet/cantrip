@@ -41,6 +41,11 @@ public final class RqliteDatabase: StoreDatabase, @unchecked Sendable {
         return try box.answer.get()
     }
 
+    /// While one voter hands the lead to another, the store refuses writes: for about 50 ms, or up to a second on a slow
+    /// computer. These refusals come before a write is in its log, so asking again can't write twice. Any other error,
+    /// such as "leadership lost while committing log", may have written.
+    private static let refusals: Set<String> = ["leadership transfer in progress", "not leader", "store not ready"]
+
     private func results(_ path: String, _ statements: [StoreStatement]) throws -> [[String: Any]] {
         let body = try JSONSerialization.data(withJSONObject: statements.map { s in
             [s.sql] + s.args.map { a -> Any in
@@ -54,9 +59,19 @@ public final class RqliteDatabase: StoreDatabase, @unchecked Sendable {
         // A whole kernel takes longer than one entry.
         let seconds = body.count > 262_144 ? 15.0 : 2.5
         func ask() throws -> (Data, Int) { try send("POST", "\(path)&timeout=\(Int(seconds * 1000) - 300)ms", body, seconds: seconds) }
-        var (data, status) = try ask()
-        // Nothing was written, and while one voter hands over to another (about 50 ms) that is over at once.
-        for _ in 1..<6 where path.hasPrefix("/db/execute") && status == 503 && String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "leader not found" {
+        var (data, status) = try ask(), leaderless = 5, refused = 30
+        // Without a leader at all it is soon given up.
+        func again() -> Bool {
+            guard path.hasPrefix("/db/execute"), data.count <= 1_000 else { return false }
+            if status == 503, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "leader not found" {
+                leaderless -= 1
+                return leaderless >= 0
+            }
+            guard status == 200, let e = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String, Self.refusals.contains(e) else { return false }
+            refused -= 1
+            return refused >= 0
+        }
+        while again() {
             Thread.sleep(forTimeInterval: 0.05)
             (data, status) = try ask()
         }
