@@ -76,7 +76,7 @@ public extension ClusterText {
         guard !p.revoked.contains(where: { r in [r.deviceId, r.publicKey].contains { $0.contains("|") || $0.contains(",") } }) else {
             throw ClusterError(code: "unsignable", message: "a removed key cannot be signed: it contains a separator")
         }
-        try canonical("promotion", [("cluster", p.clusterId), ("device", p.deviceId), ("key", p.publicKey), ("from", p.fromHolder), ("from-epoch", String(p.fromEpoch)),
+        return try canonical("promotion", [("cluster", p.clusterId), ("device", p.deviceId), ("key", p.publicKey), ("from", p.fromHolder), ("from-epoch", String(p.fromEpoch)),
                                     ("to-epoch", String(p.toEpoch)), ("membership", String(p.membershipEpoch)),
                                     ("revoked", sortedList(p.revoked.map { "\($0.deviceId)|\($0.publicKey)" })), ("nonce", p.nonce),
                                     ("expires", String(p.expiresAt)), ("signer", p.signerId)])
