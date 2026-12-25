@@ -2798,6 +2798,30 @@
       }
     },
     {
+      "id": "ios-cluster-follow",
+      "platform": "ios",
+      "title": "iPhone, iPad, Familiar and the Home window go on with the device that takes over a cluster",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/Remote/CantripClusterFollower.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Cluster.swift",
+        "Clients/CantripIOS/Tests/CantripClusterFollowerTests.swift"
+      ],
+      "navigation": "Paired with the main device of a cluster; Settings' connection line says through which device.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS", "project": "Hermes.xcodeproj", "scheme": "Hermes",
+        "onlyTesting": ["HermesTests/CantripClusterFollowerTests"]
+      },
+      "proof": {
+        "assertions": [
+          "One read after a takeover comes from the next main device, and the app starts there when it is opened again.",
+          "A change or message that may have reached the old device isn't made again by itself.",
+          "The pairing token reaches no other device, and a single device gets no extra request."
+        ]
+      }
+    },
+    {
       "id": "windows-cluster-clients",
       "platform": "windows",
       "title": "Windows host and app: a paired PC has its own key and follows the main device after a takeover",

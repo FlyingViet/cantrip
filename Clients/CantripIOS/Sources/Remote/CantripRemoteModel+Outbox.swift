@@ -276,6 +276,7 @@ extension CantripRemoteModel {
         outboxItems[index].status = .queued
         outboxItems[index].nextRetryAt = nil
         outboxItems[index].lastError = nil
+        outboxItems[index].mayBeAt = nil
         saveOutbox()
         flushOutbox(immediate: true)
     }
@@ -415,9 +416,25 @@ extension CantripRemoteModel {
             }
 
             let itemID = outboxItems[index].id
-            outboxItems[index].status = .sending
-            outboxItems[index].lastError = nil
-            let item = outboxItems[index]
+            await clusterFollower?.recover()
+            guard generation == configurationGeneration, let slot = outboxItems.firstIndex(where: { $0.id == itemID && !$0.isAcceptedOnHost }) else { continue }
+            let device = clusterFollower?.saved?.at
+            if let earlier = outboxItems[slot].mayBeAt, let device, earlier != device {
+                let name = clusterFollower?.saved?.members.first { $0.id == earlier }?.name ?? "The device before"
+                outboxItems[slot].status = .failed
+                outboxItems[slot].nextRetryAt = nil
+                outboxItems[slot].lastError = "\(name) may have received this before another device took over. Check the tab before sending it again."
+                saveOutbox()
+                continue
+            }
+            outboxItems[slot].status = .sending
+            outboxItems[slot].lastError = nil
+            let mayAlreadyBeAt = outboxItems[slot].mayBeAt
+            if let device, mayAlreadyBeAt != device {
+                outboxItems[slot].mayBeAt = device
+                saveOutbox()
+            }
+            let item = outboxItems[slot]
 
             do {
                 let ack = try await deliverOutboxItem(item, generation: generation)
@@ -446,6 +463,7 @@ extension CantripRemoteModel {
                     markDisconnected()
                     break
                 }
+                if case CantripRemoteError.unreached = error { outboxItems[idx].mayBeAt = mayAlreadyBeAt }
                 let targetSupportsIdempotency = !isSavedCopy(forSession: item.sessionID)
                     && cachedSession(for: item.sessionID)?.supportsIdempotentSend == true
                 if Self.isRetryableOutboxError(error, hostSupportsIdempotency: targetSupportsIdempotency) {

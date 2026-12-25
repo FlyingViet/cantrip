@@ -211,6 +211,12 @@ export class ClusterClients {
     return this.role() !== null;
   }
 
+  /** This device coordinates others that can take over: an app may give it a key of its own, to go on with one of them later. */
+  get offers(): boolean {
+    const r = this.role();
+    return r !== null && r.leader === r.me && r.hosts.length > 1;
+  }
+
   private need(): Role {
     const r = this.role();
     if (!r) throw new ClusterError("no-cluster", "This device has no cluster.", 404);

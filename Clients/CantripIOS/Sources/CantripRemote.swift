@@ -350,7 +350,10 @@ final class CantripRemoteModel: ObservableObject {
     /// The saved entry for the Cantrip running on this device itself (the Home window inside
     /// Cantrip.app, which hands over its address and token). It can't be removed or re-keyed here.
     /// Nil on devices that only connect to other Macs.
-    @Published var localServerID: UUID?
+    @Published var localServerID: UUID? { didSet { if localServerID != oldValue { bindCluster() } } }
+    /// This app's place in the selected device's cluster, and the device it follows now when that is another one.
+    var clusterFollower: CantripClusterFollower?
+    @Published var followedDevice: String?
     @Published var selectedServerID: UUID?
     @Published var notificationStatus: String?
     @Published var isUpdatingNotifications = false
@@ -397,9 +400,12 @@ final class CantripRemoteModel: ObservableObject {
         let delay = needsFastPoll ? Self.pollInterval : .seconds(5)
         return isFrontmost ? delay : max(delay, Self.backgroundPollInterval)
     }
+    /// The HTTPS address of the device in use: the paired one's own, or that of the one which took over from it.
+    var currentBaseURL: URL? { clusterFollower?.isAway == true ? clusterFollower?.awayURL : baseURL }
     var hasConfiguration: Bool { baseURL != nil || fallbackBaseURL != nil || token != nil }
     var isConfigured: Bool {
-        token != nil && (baseURL != nil || fallbackBaseURL != nil || directEndpoint != nil || (!tailscaleOnly && !lanEndpoints.isEmpty))
+        token != nil && (baseURL != nil || fallbackBaseURL != nil || directEndpoint != nil || (!tailscaleOnly && !lanEndpoints.isEmpty)
+            || clusterFollower?.saved?.members.isEmpty == false)
     }
 
     var isUsingFallbackRemote: Bool {
@@ -426,7 +432,7 @@ final class CantripRemoteModel: ObservableObject {
         if activeTransport == nil, isLocalNetworkAvailable {
             return "Local network"
         }
-        guard let effectiveURL = baseURL ?? fallbackBaseURL else { return directAddress ?? "Not configured" }
+        guard let effectiveURL = currentBaseURL ?? fallbackBaseURL else { return directAddress ?? "Not configured" }
         if let port = effectiveURL.port {
             return "\(effectiveURL.host ?? effectiveURL.absoluteString):\(port)"
         }
@@ -434,7 +440,9 @@ final class CantripRemoteModel: ObservableObject {
     }
 
     /// How this device reaches the Mac now, for Settings' status card.
-    var routeLabel: String {
+    var routeLabel: String { followedDevice.map { isConnected ? "\(routeKind), through \($0)" : routeKind } ?? routeKind }
+
+    private var routeKind: String {
         guard isConnected else { return connectionLabel }
         if case .lan(let endpoint) = activeTransport {
             return endpoint == directEndpoint ? "Direct address, encrypted" : "Local network, encrypted"
@@ -442,16 +450,17 @@ final class CantripRemoteModel: ObservableObject {
         if case .fallbackRemote = activeTransport {
             return "Fallback HTTPS"
         }
-        guard let host = baseURL?.host?.lowercased() else { return "Connected" }
+        guard let host = currentBaseURL?.host?.lowercased() else { return "Connected" }
         return host.hasSuffix(".ts.net") || host.hasPrefix("100.") ? "Tailscale" : "HTTPS"
     }
 
     /// The Mac's browser remote opened on one tab, for clients without Remote tabs of their own.
     /// Nil when the Mac is paired only over the local network, which browsers can't reach.
-    var canOpenWebTabs: Bool { baseURL != nil || fallbackBaseURL != nil }
+    var canOpenWebTabs: Bool { clusterFollower?.isAway == true ? currentBaseURL != nil : baseURL != nil || fallbackBaseURL != nil }
 
     func webTabURL(_ tabID: String) -> URL? {
-        guard let remoteURL = (activeTransport?.isFallbackRemote == true ? fallbackBaseURL : baseURL) ?? baseURL ?? fallbackBaseURL,
+        let paired = (activeTransport?.isFallbackRemote == true ? fallbackBaseURL : baseURL) ?? baseURL ?? fallbackBaseURL
+        guard let remoteURL = clusterFollower?.isAway == true ? currentBaseURL : paired,
               UUID(uuidString: tabID) != nil,
               var components = URLComponents(url: remoteURL, resolvingAgainstBaseURL: false) else { return nil }
         components.path = "/"
@@ -628,6 +637,7 @@ final class CantripRemoteModel: ObservableObject {
             syncLiveStatusPairing()
         }
         bindHostMascotStore()
+        bindCluster()
         startNetworkMonitoring()
     }
 
@@ -730,6 +740,7 @@ final class CantripRemoteModel: ObservableObject {
         }
         try servers.select(server)
         selectedServerID = server.id
+        bindCluster()
         serverReachabilityTasks.removeValue(forKey: server.id)?.cancel()
         serverReachabilityProbeIDs.removeValue(forKey: server.id)
         serverReachability.removeValue(forKey: server.id)
@@ -1167,6 +1178,7 @@ final class CantripRemoteModel: ObservableObject {
             stopPolling()
             lanBrowser.stop()
             configurationGeneration += 1
+            unbindCluster()
             privateMascot.reset()
             hostMascot.reset()
             usageIdentity = UUID()
@@ -1317,6 +1329,7 @@ final class CantripRemoteModel: ObservableObject {
             lanEndpointsByFingerprint = [:]
             lastServerReachabilityRefresh = nil
             configurationGeneration += 1
+            unbindCluster()
             privateMascot.reset()
             hostMascot.reset()
             usageIdentity = UUID()

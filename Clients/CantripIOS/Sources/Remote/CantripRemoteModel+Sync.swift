@@ -87,6 +87,7 @@ extension CantripRemoteModel {
                 supportsTabSections = listing.supportsTabSections == true
             }
             if clusterDevices != listing.devices ?? [] { clusterDevices = listing.devices ?? [] }
+            clusterFollower?.enrollIfOffered(listing.clusterClients == true)
             if settingsRevision != listing.settingsRevision { settingsRevision = listing.settingsRevision }
             privateMascot.update(revision: listing.privateMascotRevision, hostError: listing.privateMascotError) { [weak self] revision in
                 guard let self else { throw CancellationError() }
@@ -327,22 +328,29 @@ extension CantripRemoteModel {
         operation: (CantripRemoteAPI) async throws -> T
     ) async throws -> T {
         guard generation == configurationGeneration else { throw CancellationError() }
-        updateRoutes()
-        let profile = networkMonitor.currentProfile
-        let access = scopedAccessToken
-        return try await router.perform(readOnly: allowFallback) { transport in
-            let api = CantripRemoteAPI(transport: transport, token: token, urlSession: self.urlSession,
-                                       savedCopy: self.savedCopyUse, networkProfile: profile,
-                                       accessToken: access)
-            return try await operation(api)
+        return try await followingLeader(repeats: allowFallback) {
+            let profile = self.networkMonitor.currentProfile
+            let access = self.scopedAccessToken
+            return try await self.router.perform(readOnly: allowFallback) { transport in
+                let api = CantripRemoteAPI(transport: transport, token: token, urlSession: self.urlSession,
+                                           savedCopy: self.savedCopyUse, networkProfile: profile,
+                                           accessToken: access)
+                return try await operation(api)
+            }
         }
     }
 
     /// Ordered failover priority: Home LAN/Bonjour -> Primary Remote (e.g., Tailscale) ->
     /// Direct TLS-PSK address -> Fallback Remote (e.g., Cloudflare Tunnel HTTPS).
+    /// After a takeover, the routes to the device that coordinates now.
     func updateRoutes() {
+        router.available = clusterFollower?.routes ?? pairedRoutes
+    }
+
+    /// The routes to the device this app paired with.
+    var pairedRoutes: [CantripTransport] {
         let discovered = tailscaleOnly ? [] : lanEndpoints.filter { $0 != directEndpoint }
-        router.available = discovered.map(CantripTransport.lan)
+        return discovered.map(CantripTransport.lan)
             + (baseURL.map { [.remote($0)] } ?? [])
             + (directEndpoint.map { [.lan($0)] } ?? [])
             + (fallbackBaseURL.map { [.fallbackRemote($0)] } ?? [])
@@ -693,8 +701,8 @@ extension CantripRemoteModel {
         lanEndpoints = endpoints
         isLocalNetworkAvailable = !endpoints.isEmpty
         updateRoutes()
-        if case .lan(let endpoint) = activeTransport,
-           endpoint != directEndpoint, !endpoints.contains(endpoint) {
+        if case .lan(let endpoint) = activeTransport, clusterFollower?.isAway != true,
+           endpoint != directEndpoint, !router.available.contains(.lan(endpoint)) {
             activeTransport = nil
             markDisconnected()
         }

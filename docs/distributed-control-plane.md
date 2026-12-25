@@ -1442,6 +1442,17 @@ it (`Sources/Cantrip/RemoteControlServer.swift:572-576`, `:1033-1037`).
   clients with a device key get failover. Each member's LAN key is derived
   separately from its own ID. The token is retired once every client holds a
   key, with a stated end date.
+- **How an app follows** (`CantripClusterFollower.swift` for iPhone, iPad,
+  Familiar and the Home window; `clusterClient.ts` for Windows). It makes its
+  key once the tab list says `clusterClients`, so a single device gets no extra
+  request. Every answer names the coordinator and its epoch; when the one in use
+  is gone, or names a newer one, the app asks every member at once and goes on
+  with the highest epoch that says it coordinates itself. It never goes back to
+  a lower epoch, never shows the pairing token to another member and uses no
+  address without encryption. Reads are repeated there. A change is repeated
+  only if it certainly never left the app; a queued message that may have
+  arrived is held for the owner to look at, because the new coordinator can't
+  tell whether the old one had it.
 - **Owner identity is a set of owner devices**, not a property of the leader.
   Approvals are signatures any node can verify.
 - **Push follows the coordinator.** The push key becomes a cluster secret sealed

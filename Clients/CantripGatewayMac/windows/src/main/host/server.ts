@@ -592,7 +592,7 @@ export class WindowsHostServer {
 
       if (pathname === "/api/v1/sessions") {
         if (method === "GET") {
-          this.sendJSON(req, res, 200, this.sessions.listSnapshot());
+          this.sendJSON(req, res, 200, { ...this.sessions.listSnapshot(), ...(this.cluster?.clients.offers ? { clusterClients: true } : {}) });
           return;
         }
         if (method === "POST") {

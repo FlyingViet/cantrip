@@ -338,7 +338,8 @@ enum CantripSSEClient {
         token: String,
         lastEventID: String? = nil,
         afterMessageID: String? = nil,
-        accessToken: CantripScopedAccessToken? = nil
+        accessToken: CantripScopedAccessToken? = nil,
+        proof: CantripClusterProof? = nil
     ) throws -> URLRequest {
         var components = URLComponents()
         components.path = path
@@ -352,10 +353,11 @@ enum CantripSSEClient {
         var request = URLRequest(
             url: url,
             cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: 45
+            // Pings come every 15 s. A paired app of a cluster has less time to find who took over.
+            timeoutInterval: proof == nil ? 45 : 25
         )
         request.httpMethod = "GET"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(proof?.bearer ?? token)", forHTTPHeaderField: "Authorization")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         if let lastEventID, !lastEventID.isEmpty {

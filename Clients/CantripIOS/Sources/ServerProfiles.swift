@@ -152,6 +152,17 @@ final class ServerProfiles: ObservableObject {
         return CantripAccessServiceToken(clientID: cleanID, clientSecret: cleanSecret)
     }
 
+    /// This app's own key and place in the cluster of a saved device; nil without one.
+    func clusterPairing(for server: SavedServer) -> CantripClusterPairing? {
+        guard let text = try? credentials.read(clusterAccount(for: server.id)) else { return nil }
+        return try? JSONDecoder().decode(CantripClusterPairing.self, from: Data(text.utf8))
+    }
+
+    func saveClusterPairing(_ pairing: CantripClusterPairing?, for id: UUID) throws {
+        guard let pairing, servers.contains(where: { $0.id == id }) else { return try credentials.remove(clusterAccount(for: id)) }
+        try credentials.write(clusterAccount(for: id), String(decoding: try JSONEncoder().encode(pairing), as: UTF8.self))
+    }
+
     func hasStoredAccessToken(for server: SavedServer) -> Bool {
         (try? accessToken(for: server)) != nil
     }
@@ -291,6 +302,7 @@ final class ServerProfiles: ObservableObject {
         )
         let data = try JSONEncoder().encode(snapshot)
         try credentials.remove(account(for: server.id))
+        try credentials.remove(clusterAccount(for: server.id))
         try credentials.remove(accessClientIDAccount(for: server.id))
         try credentials.remove(accessClientSecretAccount(for: server.id))
         commit(snapshot, data: data)
@@ -342,6 +354,8 @@ final class ServerProfiles: ObservableObject {
     private func accessClientSecretAccount(for id: UUID) -> String {
         "\(kind.rawValue).server.\(id.uuidString).access-client-secret"
     }
+
+    private func clusterAccount(for id: UUID) -> String { account(for: id) + ".cluster" }
 
     private func saveAccessTokenPair(_ token: CantripAccessServiceToken, for id: UUID) throws {
         let idAccount = accessClientIDAccount(for: id)

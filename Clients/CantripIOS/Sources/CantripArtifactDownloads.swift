@@ -75,7 +75,7 @@ final class CantripLANDownload: @unchecked Sendable {
     }
 
     private let endpoint: NWEndpoint
-    private let token: String
+    private let proof: CantripClusterProof
     private let path: String
     private let destination: URL
     private let idleTimeout: TimeInterval
@@ -93,9 +93,9 @@ final class CantripLANDownload: @unchecked Sendable {
     private var lastActivity = Date()
     private var idleTimer: DispatchSourceTimer?
 
-    init(endpoint: NWEndpoint, token: String, path: String, destination: URL, idleTimeout: TimeInterval = 30) {
+    init(endpoint: NWEndpoint, token: String, proof: CantripClusterProof? = nil, path: String, destination: URL, idleTimeout: TimeInterval = 30) {
         self.endpoint = endpoint
-        self.token = token
+        self.proof = proof ?? .token(token)
         self.path = path
         self.destination = destination
         self.idleTimeout = idleTimeout
@@ -122,7 +122,7 @@ final class CantripLANDownload: @unchecked Sendable {
     }
 
     private func start() {
-        let connection = NWConnection(to: endpoint, using: CantripLANProtocol.parameters(token: token))
+        let connection = NWConnection(to: endpoint, using: CantripLANProtocol.parameters(proof: proof))
         self.connection = connection
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
@@ -160,7 +160,7 @@ final class CantripLANDownload: @unchecked Sendable {
 
     private func sendRequest() {
         let request = "GET \(path) HTTP/1.1\r\nHost: cantrip.local\r\n"
-            + "Authorization: Bearer \(token)\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+            + "Authorization: Bearer \(proof.bearer)\r\nAccept: */*\r\nConnection: close\r\n\r\n"
         connection?.send(content: Data(request.utf8), completion: .contentProcessed { [weak self] error in
             guard let self else { return }
             if let error {

@@ -19,6 +19,9 @@ struct CantripRemoteAPI {
     /// Optional origin-scoped Cloudflare Access Service Token (`CF-Access-Client-Id` / `Secret`).
     /// Attached ONLY when the request URL's exact `(https, host, port)` matches `targetOrigin`.
     var accessToken: CantripScopedAccessToken? = nil
+    /// What stands for the pairing token once this app has a key of its own in a cluster (`proven`).
+    var proof: CantripClusterProof? = nil
+    var bearer: String { proof?.bearer ?? token }
 
     /// Chunked video and file uploads: raw bytes, a longer deadline, and the upload session.
     static func isUploadRoute(_ path: String) -> Bool {
@@ -226,7 +229,8 @@ struct CantripRemoteAPI {
                     method: "GET",
                     path: "/health",
                     body: nil,
-                    networkProfile: networkProfile
+                    networkProfile: networkProfile,
+                    proof: proof
                 ).run()
                 guard response.statusCode == 200,
                       let payload = try? JSONDecoder().decode(HealthPayload.self, from: response.body) else {
@@ -245,7 +249,7 @@ struct CantripRemoteAPI {
                     timeoutInterval: limits.probeStall
                 )
                 request.httpMethod = "GET"
-                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
                 request.setValue("application/json", forHTTPHeaderField: "Accept")
                 if let localKey = CantripLocalClientKey.key(for: url) {
                     request.setValue(localKey, forHTTPHeaderField: "X-Cantrip-Local-Key")
@@ -273,6 +277,10 @@ struct CantripRemoteAPI {
     /// `{"status":"ok"}`, fails fast on transport/auth/5xx errors, and falls back to `/api/v1/sessions`
     /// only if an older host answers 404 on `/health`.
     func probeRouteHealth() async throws {
+        try await proven { try await $0.probeRouteHealthOnce() }
+    }
+
+    private func probeRouteHealthOnce() async throws {
         struct HealthPayload: Decodable { let status: String }
         switch transport {
         case .lan(let endpoint):
@@ -282,7 +290,8 @@ struct CantripRemoteAPI {
                 method: "GET",
                 path: "/health",
                 body: nil,
-                networkProfile: networkProfile
+                networkProfile: networkProfile,
+                proof: proof
             ).run()
             if response.statusCode == 200,
                let payload = try? JSONDecoder().decode(HealthPayload.self, from: response.body),
@@ -302,7 +311,7 @@ struct CantripRemoteAPI {
                 timeoutInterval: networkProfile.limits.probeStall
             )
             request.httpMethod = "GET"
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             if let localKey = CantripLocalClientKey.key(for: url) {
                 request.setValue(localKey, forHTTPHeaderField: "X-Cantrip-Local-Key")
@@ -1134,6 +1143,10 @@ struct CantripRemoteAPI {
     /// Streams a Home artifact's original file (or, with `folder`, a zip of its top-level folder)
     /// to disk in `directory`, named by the Mac; it never sits whole in memory on either route.
     func downloadHomeArtifact(id: UUID, folder: Bool, fallbackName: String, into directory: URL) async throws -> URL {
+        try await proven { try await $0.downloadHomeArtifactOnce(id: id, folder: folder, fallbackName: fallbackName, into: directory) }
+    }
+
+    private func downloadHomeArtifactOnce(id: UUID, folder: Bool, fallbackName: String, into directory: URL) async throws -> URL {
         try Task.checkCancellation()
         let path = "/api/v1/home/artifacts/\(id.uuidString)/\(folder ? "folder" : "file")"
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1144,7 +1157,7 @@ struct CantripRemoteAPI {
         switch transport {
         case .lan(let endpoint):
             let response = try await CantripLANDownload(
-                endpoint: endpoint, token: token, path: path, destination: partial
+                endpoint: endpoint, token: token, proof: proof, path: path, destination: partial
             ).run()
             status = response.statusCode
             disposition = response.fields["content-disposition"]
@@ -1155,7 +1168,7 @@ struct CantripRemoteAPI {
                 url: url,
                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30
             )
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
             if let accessToken {
                 for (header, value) in accessToken.headers(for: url) {
                     request.setValue(value, forHTTPHeaderField: header)

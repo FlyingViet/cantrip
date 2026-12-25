@@ -632,6 +632,7 @@ extension CantripRemoteModel {
     func performHomeViewWrite<T>(id: String, _ operation: @escaping (CantripRemoteAPI) async throws -> T) async throws -> T {
         guard let token else { throw missingTokenError }
         let generation = configurationGeneration
+        await clusterFollower?.recover()
         updateRoutes()
         let writer = router.independentReader()
         let session = urlSession

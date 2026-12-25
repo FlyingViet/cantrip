@@ -185,7 +185,8 @@ enum TabPlacements {
     }
 
     /// Devices a tab can be moved between, for clients' menus; nothing with a single device.
-    static var listing: [String: Any] { read([:]) { devices.count > 1 ? ["devices": devices] : [:] } }
+    /// `clusterClients`: an app may give this device a key of its own, to go on with another one of them later.
+    static var listing: [String: Any] { read([:]) { devices.count > 1 ? ["devices": devices, "clusterClients": true] : [:] } }
 }
 
 extension SessionManager {

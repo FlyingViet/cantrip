@@ -1,0 +1,85 @@
+import Foundation
+
+/// Following a cluster's coordinator (`CantripClusterFollower`), for the selected device.
+@MainActor
+extension CantripRemoteModel {
+    func unbindCluster() {
+        clusterFollower?.stop()
+        clusterFollower = nil
+        if followedDevice != nil { followedDevice = nil }
+    }
+
+    /// This device's own Cantrip needs none of it: the Home window belongs to it, whoever coordinates.
+    func bindCluster() {
+        unbindCluster()
+        guard let token, let server = servers.selected, server.id == selectedServerID, server.id != localServerID else { return }
+        let id = server.id, profiles = servers
+        clusterFollower = CantripClusterFollower(saved: profiles.clusterPairing(for: server), .init(
+            token: token, name: CantripClusterFollower.deviceName, kind: CantripClusterFollower.deviceKind,
+            tailscaleOnly: tailscaleOnly,
+            homeRoutes: { [weak self] in self?.pairedRoutes ?? [] },
+            ask: { [weak self] transport, proof, path, body in
+                guard let self else { throw CancellationError() }
+                var api = CantripRemoteAPI(transport: transport, token: token, urlSession: self.urlSession,
+                                           networkProfile: self.networkMonitor.currentProfile, accessToken: self.scopedAccessToken)
+                api.proof = proof
+                return try await api.ask(path, body: body)
+            },
+            save: { try? profiles.saveClusterPairing($0, for: id) },
+            onMove: { [weak self] in self?.clusterMoved() }
+        ))
+        followedDevice = clusterFollower?.device
+    }
+
+    /// Runs `operation` on the device that coordinates. When it can't be reached and another one took over, it runs
+    /// there once more if that can't do anything twice.
+    func followingLeader<T>(repeats: Bool, _ operation: () async throws -> T) async throws -> T {
+        let generation = configurationGeneration
+        if let clusterFollower, clusterFollower.lost {
+            await clusterFollower.recover()
+            guard generation == configurationGeneration else { throw CancellationError() }
+        }
+        updateRoutes()
+        do { return try await operation() } catch {
+            guard let clusterFollower, clusterFollower.saved?.main == true else { throw error }
+            let unsent = switch error {
+            case CantripRemoteError.notSent, CantripRemoteError.unreached: true
+            default: false
+            }
+            guard unsent || CantripRemoteError.isRouteFailure(error), await clusterFollower.findLeader(), repeats || unsent else { throw error }
+            try Task.checkCancellation()
+            guard generation == configurationGeneration else { throw CancellationError() }
+            updateRoutes()
+            return try await operation()
+        }
+    }
+
+    /// Everything kept to ask "has it changed since?" was another device's: read it whole once.
+    func clusterMoved() {
+        followedDevice = clusterFollower?.device
+        stopSSEStream(clearUnsupported: true)
+        listingInHand = nil
+        hostHomeRevisions = nil
+        syncedHomeRevisions = CantripHomeSectionRevisions()
+        savedCopyHomeRevisions = CantripHomeSectionRevisions()
+        homeTasksFetched = nil
+        homeArtifactsFetched = nil
+        homeViewsFetched = nil
+        homeSpacesFetched = nil
+        homeUpcomingFetched = nil
+        homeGoalsFetched = nil
+        homeLeasesFetched = nil
+        homeDecisionsFetched = nil
+        homeLiveCards = nil
+        agentsRevision = nil
+        rulesRevision = nil
+        forceFullResyncSessionIDs.formUnion(detailCache.keys)
+        for id in detailCache.keys { detailCache[id]?.latestSeq = nil }
+        if selectedSession?.latestSeq != nil { selectedSession?.latestSeq = nil }
+        activeTransport = nil
+        router.clearCooldowns()
+        updateRoutes()
+        refreshCompletionNotificationRegistration(force: true)
+        requestRefresh()
+    }
+}

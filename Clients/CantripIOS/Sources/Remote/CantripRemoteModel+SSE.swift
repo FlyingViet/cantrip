@@ -106,14 +106,17 @@ extension CantripRemoteModel {
                 let lastSeq = max(self.sseLastEventIDBySession[sessionID].flatMap(UInt64.init) ?? 0,
                                   snapshot?.supportsSeqSync == true ? snapshot?.latestSeq ?? 0 : 0)
                 let anchorID = self.deltaAnchorMessageID(for: sessionID)
+                var proof: CantripClusterProof?
                 do {
+                    proof = try await CantripClusterFollower.following(token)?.proof(for: .remote(streamBaseURL))
                     let req = try CantripSSEClient.makeRequest(
                         baseURL: streamBaseURL,
                         path: path,
                         token: token,
                         lastEventID: lastSeq > 0 ? String(lastSeq) : nil,
                         afterMessageID: anchorID,
-                        accessToken: access
+                        accessToken: access,
+                        proof: proof
                     )
                     let stream = CantripSSEClient.stream(request: req, urlSession: self.urlSession) { [weak self] in
                         Task { @MainActor [weak self] in
@@ -150,6 +153,9 @@ extension CantripRemoteModel {
                 } catch {
                     guard !Task.isCancelled else { return }
                     self.sseConnectedSessionID = nil
+                    if case CantripSSEStreamError.unauthorized = error, let proof { self.clusterFollower?.forget(proof) }
+                    // The next poll may be a minute off, and another device may take over well before that.
+                    if self.clusterFollower?.saved?.main == true { self.requestRefresh() }
                 }
 
                 guard !Task.isCancelled, self.appIsActive, generation == self.configurationGeneration else { return }
@@ -163,6 +169,7 @@ extension CantripRemoteModel {
     }
 
     private func sseBaseURL() -> URL? {
+        if clusterFollower?.isAway == true { return currentBaseURL }
         if let active = activeTransport {
             switch active {
             case .remote(let url), .fallbackRemote(let url):

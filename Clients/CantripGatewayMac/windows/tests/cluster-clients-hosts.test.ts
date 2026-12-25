@@ -64,6 +64,12 @@ const post = async (h: TestHost, path: string, body: Json, token = ""): Promise<
   const res = await fetch(`${h.base}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
   return { status: res.status, body: (await res.json()) as Json };
 };
+/** What the tab list says to apps that wait for it before they make a key of their own. */
+const offers = async (h: TestHost): Promise<unknown> => {
+  const res = await fetch(`${h.base}/api/v1/sessions`, { headers: { authorization: `Bearer ${h.server.token}` } });
+  expect(res.status).toBe(200);
+  return ((await res.json()) as Json).clusterClients;
+};
 const remove = (h: TestHost, id: string) => h.request({ action: `cluster.unpair.${id}` }, { local: true });
 
 describe("paired clients of a cluster", () => {
@@ -77,6 +83,7 @@ describe("paired clients of a cluster", () => {
     expect(await app.status()).toBe(200);
     await app.client.settled();
     expect([app.saved, a.cluster]).toEqual([null, null]);
+    expect(await offers(a)).toBeUndefined();
     expect((await post(a, "/api/v1/clients/challenge", {})).status).toBe(404);
     expect((await post(a, "/api/v1/clients", {})).status).toBe(401);
     expect(a.cluster).toBeNull();
@@ -86,6 +93,7 @@ describe("paired clients of a cluster", () => {
     const a = await host("desk-a"), b = await host("desk-b"), c = await host("desk-c");
     await join2(b, a);
     await join2(c, a);
+    expect([await offers(a), await offers(b)]).toEqual([true, undefined]);
     const app = await paired(a, "Laptop"), there = await paired(c, "Kitchen");
     expect([app.saved!.main, there.saved!.main]).toEqual([true, false]);
     expect((await run(a, ["standby", "desk-b"], "desk-b")).text).toContain("keeps a copy");

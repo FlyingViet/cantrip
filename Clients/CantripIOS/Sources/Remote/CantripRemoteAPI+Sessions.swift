@@ -1035,6 +1035,20 @@ extension CantripRemoteAPI {
         revalidating revalidatedPart: String?,
         extraHeaders: [String: String] = [:]
     ) async throws -> CantripFetchedBody {
+        try await proven {
+            try await $0.fetchBodyOnce(path: path, method: method, body: body, includeRecentExchanges: includeRecentExchanges,
+                                       revalidating: revalidatedPart, extraHeaders: extraHeaders)
+        }
+    }
+
+    private func fetchBodyOnce(
+        path: String,
+        method: String,
+        body: Data?,
+        includeRecentExchanges: Bool,
+        revalidating revalidatedPart: String?,
+        extraHeaders: [String: String]
+    ) async throws -> CantripFetchedBody {
         try Task.checkCancellation()
         guard var target = URLComponents(string: path), target.host == nil else {
             throw CantripRemoteError.invalidResponse
@@ -1100,7 +1114,7 @@ extension CantripRemoteAPI {
         )
         request.httpMethod = method
         request.httpBody = body
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let localKey = CantripLocalClientKey.key(for: url) {
             request.setValue(localKey, forHTTPHeaderField: "X-Cantrip-Local-Key")
@@ -1165,12 +1179,13 @@ extension CantripRemoteAPI {
                     try await Task.sleep(nanoseconds: delayNs)
                     continue
                 }
-                throw CantripRemoteError.transport(error.localizedDescription)
+                throw CantripRemoteError.from(error)
             }
 
             guard let http = response as? HTTPURLResponse else {
                 throw CantripRemoteError.invalidResponse
             }
+            await heard(http.value(forHTTPHeaderField: "X-Cantrip-Coordinator"))
             if let accessError = CantripCloudflareAccessDetector.accessError(
                 http: http, data: data, isFallbackOrAccessScoped: isFallbackOrAccessScoped
             ) {
@@ -1232,8 +1247,10 @@ extension CantripRemoteAPI {
             path: path,
             body: body,
             extraHeaders: extraHeaders,
-            networkProfile: networkProfile
+            networkProfile: networkProfile,
+            proof: proof
         ).run()
+        await heard(response.coordinator)
         if response.statusCode == 401 {
             throw CantripRemoteError.authentication
         }

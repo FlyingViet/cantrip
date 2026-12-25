@@ -141,6 +141,7 @@ targets:
       - path: ../CantripIOS/Tests/CantripTabRowContentTests.swift
       - path: ../CantripIOS/Tests/ClusterApprovalTests.swift
       - path: ../CantripIOS/Tests/CantripClusterStreamTests.swift
+      - path: ../CantripIOS/Tests/CantripClusterFollowerTests.swift
       - path: ../CantripIOS/Tests/CantripApprovalsTests.swift
       - path: ../CantripIOS/Tests/CantripTabChecksStateTests.swift
       - path: ../CantripIOS/Tests/CantripHistoryTests.swift

@@ -69,6 +69,8 @@ final class ClusterClientsTwoDevicesXCTests: TwoDevicesTestCase {
         try ClusterHost.shared.withKernel { try $0.requestProbe(self.other) }
         try await wait("its address") { ClusterHost.shared.withKernel { $0.device(self.other).flatMap(Succession.address) } ?? nil != nil }
         let b = try XCTUnwrap(ClusterHost.shared.withKernel { $0.device(self.other).flatMap(Succession.address) } ?? nil)
+        // Apps wait for this before they make a key of their own.
+        try await wait("the offer in the tab list") { try await self.ask(a, "GET", "sessions", bearer: old).json["clusterClients"] as? Bool == true }
         try await enroll(app, a)
         try await enroll(kept, a)
         var onB: String?

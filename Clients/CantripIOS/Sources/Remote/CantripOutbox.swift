@@ -44,6 +44,9 @@ struct CantripOutboxItem: Codable, Equatable, Identifiable, Sendable {
     /// Once set, the item is removed from disk persistence immediately so it can never replay,
     /// and stays visible inline only until the session's transcript catches up.
     var acceptedMessageID: String?
+    /// The cluster's device that may have got it without its answer arriving here. Another device can't tell,
+    /// so it isn't sent there without a look at the tab first.
+    var mayBeAt: String?
     /// Private Local and image-bearing prompts live strictly in memory and are never persisted to disk.
     var isEphemeral: Bool
     /// Attached images kept strictly in memory (never encoded to the persistent outbox plist).
@@ -62,7 +65,7 @@ struct CantripOutboxItem: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, pairingKey, sessionID, text, displayText, mode, replyTo, replyPreview,
-             createdAt, status, attemptCount, nextRetryAt, lastError, acceptedMessageID, isEphemeral
+             createdAt, status, attemptCount, nextRetryAt, lastError, acceptedMessageID, isEphemeral, mayBeAt
     }
 
     var visibleText: String {

@@ -1787,6 +1787,8 @@ struct CantripSessionsResponse: Decodable {
     var supportsTabSections: Bool?
     /// The cluster's Macs a tab can run on; nil with a single one.
     var devices: [CantripClusterDevice]?
+    /// The host keeps a key for each paired app, so that it can follow a new coordinator.
+    var clusterClients: Bool?
     /// Moves whenever one of the Mac's settings changes (`/api/v1/settings`); nil from older Macs.
     var settingsRevision: String?
     var privateMascotRevision: String?

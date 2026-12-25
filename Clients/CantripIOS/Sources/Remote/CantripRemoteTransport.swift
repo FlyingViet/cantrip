@@ -10,6 +10,8 @@ enum CantripRemoteError: LocalizedError {
     case authentication
     case accessAuthentication(String)
     case transport(String)
+    /// Like `transport`, and the request certainly never left this device.
+    case unreached(String)
     case notSent(String)
     case http(Int, String)
     case decoding
@@ -42,12 +44,22 @@ enum CantripRemoteError: LocalizedError {
 
     static func isRouteFailure(_ error: Error) -> Bool {
         switch error {
-        case CantripRemoteError.transport, CantripRemoteError.invalidResponse:
+        case CantripRemoteError.transport, CantripRemoteError.unreached, CantripRemoteError.invalidResponse:
             return true
         case CantripRemoteError.http(let status, _):
             return [502, 503, 504].contains(status)
         default:
             return false
+        }
+    }
+
+    /// No connection was made, so the other side can't have done anything with the request.
+    static func from(_ error: URLError) -> CantripRemoteError {
+        switch error.code {
+        case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet:
+            return .unreached(error.localizedDescription)
+        default:
+            return .transport(error.localizedDescription)
         }
     }
 
@@ -63,7 +75,7 @@ enum CantripRemoteError: LocalizedError {
             return "Cantrip rejected the pairing token. Open Remote settings and enter the current token."
         case .accessAuthentication(let message):
             return message
-        case .transport(let message):
+        case .transport(let message), .unreached(let message):
             return "Could not reach Cantrip. \(message)"
         case .notSent(let message):
             return "\(message) The request was not sent. Check the connection and try again."
@@ -310,9 +322,15 @@ enum CantripLANProtocol {
     static let serviceType = "_cantrip-remote._tcp"
     static let remoteIdentity = "cantrip-remote-v1"
     static let ticketIdentity = "cantrip-ticket-v1"
+    /// Followed by the client's ID: a paired client of a cluster with a key of its own.
+    static let clientIdentityPrefix = "cantrip-client-v1:"
 
     static func parameters(token: String) -> NWParameters {
         parameters(secret: token, identity: remoteIdentity)
+    }
+
+    static func parameters(proof: CantripClusterProof) -> NWParameters {
+        parameters(secret: proof.lanSecret, identity: proof.lanIdentity)
     }
 
     /// Ephemeral TLS-PSK parameters keyed strictly by a single-use pairing ticket (`cantrip-ticket-v1`).
@@ -512,11 +530,13 @@ struct CantripLANResponse {
     let body: Data
     /// The answer's entity tag, for the next read's If-None-Match.
     var etag: String? = nil
+    /// `X-Cantrip-Coordinator`, from a cluster's device.
+    var coordinator: String? = nil
 }
 
 final class CantripLANRequest: @unchecked Sendable {
     let endpoint: NWEndpoint
-    let token: String
+    let proof: CantripClusterProof
     let requestData: Data
     let timeout: TimeInterval
     let connectTimeout: TimeInterval
@@ -531,9 +551,11 @@ final class CantripLANRequest: @unchecked Sendable {
 
     init(endpoint: NWEndpoint, token: String, method: String, path: String, body: Data?,
          extraHeaders: [String: String] = [:],
-         networkProfile: CantripNetworkProfile = CantripNetworkMonitor.shared.currentProfile) {
+         networkProfile: CantripNetworkProfile = CantripNetworkMonitor.shared.currentProfile,
+         proof: CantripClusterProof? = nil, timeout limit: TimeInterval? = nil) {
         self.endpoint = endpoint
-        self.token = token
+        let proof = proof ?? .token(token)
+        self.proof = proof
         let payload = body ?? Data()
         let limits = networkProfile.limits
         // Bonjour peers are `.service` endpoints on this Wi-Fi. A saved direct address (`.hostPort`)
@@ -541,10 +563,10 @@ final class CantripLANRequest: @unchecked Sendable {
         // with the active network profile.
         if case .hostPort = endpoint { isDirect = true } else { isDirect = false }
         connectTimeout = isDirect ? limits.lanDirectConnect : 2
-        timeout = method == "GET"
+        timeout = limit ?? (method == "GET"
             ? (CantripRemoteAPI.isContentRead(method: method, path: path) ? limits.contentStall : isDirect ? limits.lanDirectRead : 2)
             : (payload.count > 256 * 1024 || CantripRemoteAPI.isUploadRoute(path) ? 60
-                : CantripRemoteAPI.isSlowWrite(method: method, path: path) ? 95 : limits.writeStall)
+                : CantripRemoteAPI.isSlowWrite(method: method, path: path) ? 95 : limits.writeStall))
         let reservedHeaders: Set<String> = [
             "host", "authorization", "accept", "accept-encoding", "content-type", "content-length", "connection",
         ]
@@ -562,7 +584,7 @@ final class CantripLANRequest: @unchecked Sendable {
         let header = """
         \(method) \(path) HTTP/1.1\r
         Host: cantrip.local\r
-        Authorization: Bearer \(token)\r
+        Authorization: Bearer \(proof.bearer)\r
         Accept: application/json\r
         Accept-Encoding: gzip\r
         Content-Type: \(method == "PUT" && CantripRemoteAPI.isUploadRoute(path) ? "application/octet-stream" : "application/json")\r
@@ -603,7 +625,7 @@ final class CantripLANRequest: @unchecked Sendable {
     func start() {
         let connection = NWConnection(
             to: endpoint,
-            using: CantripLANProtocol.parameters(token: token)
+            using: CantripLANProtocol.parameters(proof: proof)
         )
         self.connection = connection
         connection.stateUpdateHandler = { [weak self] state in
@@ -725,7 +747,8 @@ final class CantripLANRequest: @unchecked Sendable {
                                           contentEncoding: fields["content-encoding"], limit: limit) else {
             throw CantripRemoteError.invalidResponse
         }
-        return CantripLANResponse(statusCode: statusCode, body: body, etag: fields["etag"])
+        return CantripLANResponse(statusCode: statusCode, body: body, etag: fields["etag"],
+                                  coordinator: fields["x-cantrip-coordinator"])
     }
 
     func finish(_ result: Result<CantripLANResponse, Error>) {

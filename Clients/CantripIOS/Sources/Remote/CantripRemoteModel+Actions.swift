@@ -199,17 +199,18 @@ extension CantripRemoteModel {
     ) async throws -> T {
         guard let token else { throw missingTokenError }
         let generation = configurationGeneration
-        updateRoutes()
-        // Large history downloads must not hold the polling/mutation request gate.
-        let reader = router.independentReader()
-        let saved = savedCopyUse
-        let profile = networkMonitor.currentProfile
-        let access = scopedAccessToken
-        let (transport, result) = try await reader.perform(readOnly: true) { transport in
-            let value = try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession,
-                                                             savedCopy: saved, networkProfile: profile,
-                                                             accessToken: access))
-            return (transport, value)
+        let (transport, result) = try await followingLeader(repeats: true) {
+            // Large history downloads must not hold the polling/mutation request gate.
+            let reader = self.router.independentReader()
+            let saved = self.savedCopyUse
+            let profile = self.networkMonitor.currentProfile
+            let access = self.scopedAccessToken
+            return try await reader.perform(readOnly: true) { transport in
+                let value = try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: self.urlSession,
+                                                                 savedCopy: saved, networkProfile: profile,
+                                                                 accessToken: access))
+                return (transport, value)
+            }
         }
         try Task.checkCancellation()
         guard generation == configurationGeneration else { throw CancellationError() }
@@ -228,14 +229,15 @@ extension CantripRemoteModel {
     ) async throws -> T {
         guard let token else { throw missingTokenError }
         let generation = configurationGeneration
-        updateRoutes()
-        let writer = router.independentReader()
         let session = urlSession
-        let profile = networkMonitor.currentProfile
-        let access = scopedAccessToken
-        let result = try await writer.perform(readOnly: false) { transport in
-            try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: session,
-                                                 networkProfile: profile, accessToken: access))
+        let result = try await followingLeader(repeats: false) {
+            let writer = self.router.independentReader()
+            let profile = self.networkMonitor.currentProfile
+            let access = self.scopedAccessToken
+            return try await writer.perform(readOnly: false) { transport in
+                try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: session,
+                                                     networkProfile: profile, accessToken: access))
+            }
         }
         try Task.checkCancellation()
         guard generation == configurationGeneration else { throw CancellationError() }
@@ -246,7 +248,9 @@ extension CantripRemoteModel {
     func duplexVoiceWebSocketRequest() -> URLRequest? {
         guard let token, !token.isEmpty else { return nil }
         let activeOrigin: URL?
-        if case .fallbackRemote(let url) = activeTransport {
+        if clusterFollower?.isAway == true {
+            activeOrigin = currentBaseURL
+        } else if case .fallbackRemote(let url) = activeTransport {
             activeOrigin = url
         } else {
             activeOrigin = baseURL ?? fallbackBaseURL
@@ -266,8 +270,11 @@ extension CantripRemoteModel {
         components.query = nil
         components.fragment = nil
         guard let url = components.url else { return nil }
+        // Reads keep a pass at hand; the pairing token is only for the device that made it.
+        let proof = clusterFollower?.saved == nil ? nil : clusterFollower?.heldProof(for: .remote(origin))
+        guard proof != nil || clusterFollower?.isAway != true else { return nil }
         var req = URLRequest(url: url)
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(proof?.bearer ?? token)", forHTTPHeaderField: "Authorization")
         if let access = scopedAccessToken {
             for (header, value) in access.headers(for: origin) {
                 req.setValue(value, forHTTPHeaderField: header)
@@ -337,6 +344,7 @@ extension CantripRemoteModel {
                   from: Int?, epoch: String?) async throws -> CantripTerminalSnapshot {
         guard let token else { throw missingTokenError }
         let generation = configurationGeneration
+        await clusterFollower?.recover()
         updateRoutes()
         let writer = router.independentReader()
         let access = scopedAccessToken
@@ -1442,20 +1450,21 @@ extension CantripRemoteModel {
             let generation = configurationGeneration
             let result = try await requestGate.withLock {
                 guard generation == self.configurationGeneration else { throw CancellationError() }
-                self.updateRoutes()
-                let profile = self.networkMonitor.currentProfile
-                let access = self.scopedAccessToken
-                return try await self.router.performMutation(prepare: { transport in
-                    try await prepare(CantripRemoteAPI(
-                        transport: transport, token: token, urlSession: self.urlSession,
-                        networkProfile: profile, accessToken: access
-                    ))
-                }, operation: { transport, prepared in
-                    try await operation(CantripRemoteAPI(
-                        transport: transport, token: token, urlSession: self.urlSession,
-                        networkProfile: profile, accessToken: access
-                    ), prepared)
-                })
+                return try await self.followingLeader(repeats: false) {
+                    let profile = self.networkMonitor.currentProfile
+                    let access = self.scopedAccessToken
+                    return try await self.router.performMutation(prepare: { transport in
+                        try await prepare(CantripRemoteAPI(
+                            transport: transport, token: token, urlSession: self.urlSession,
+                            networkProfile: profile, accessToken: access
+                        ))
+                    }, operation: { transport, prepared in
+                        try await operation(CantripRemoteAPI(
+                            transport: transport, token: token, urlSession: self.urlSession,
+                            networkProfile: profile, accessToken: access
+                        ), prepared)
+                    })
+                }
             }
             try Task.checkCancellation()
             guard generation == configurationGeneration else { throw CancellationError() }

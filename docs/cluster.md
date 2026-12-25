@@ -124,7 +124,13 @@ In a cluster each phone, tablet and computer gets a key of its own the first tim
   Cantrip names the devices that were paired with the same code; remove any you don't know. An app that hasn't been opened since the update has no key yet and has to pair again.
 - A member that hasn't heard from the main device for five minutes answers only the devices paired with it.
 
-So far the hosts and the Windows app do this. The iPhone, iPad, Familiar, Home window and browser still use the pairing token and don't follow a takeover by themselves.
+The iPhone and iPad apps, Familiar, the Home window and the Windows app do this by themselves. What to expect when another device takes over:
+
+- The app keeps its tabs open and goes on with the new main device; its connection line then says *through* that device's name.
+- A change that may already have reached the old device isn't made again. A message in that state stays in the tab with a note: check the tab, then tap Retry.
+- An app only uses a device's HTTPS address, or its encrypted port on the local network.
+
+Not yet: the browser page, widgets, Live Activities and the Watch still use the device they were paired with.
 
 ## Settings scopes
 
