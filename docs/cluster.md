@@ -145,7 +145,9 @@ Not yet, and limits:
   still accept it as a former stand-in. Remove the device if you don't trust it.
 - Every voter, the witness too, holds where alerts go. Without Apple's key, which the witness never gets, that sends nothing.
 - A voter that someone tampered with can't change your records or remove or add a device, but it can stop changes or make
-  another main device take over. Remove it with `cantrip cluster remove ID --lost`.
+  another main device take over. Remove it with `cantrip cluster remove ID --lost`, while the other voters are on: a
+  removal is a change too, and needs most of the votes. If it already broke the store on purpose, even that may be
+  refused, and Cantrip has no repair for it yet.
 - A device that was the main device once still knows the keys your apps use for their connections on the home network. If
   it was stolen and can also redirect traffic there, it could act as such an app. Pair the apps again if you suspect that.
 - A main device that runs Windows sends alerts without a badge count.

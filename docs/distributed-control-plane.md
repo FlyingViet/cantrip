@@ -502,8 +502,9 @@ an owner or holder key and carry monotonic epochs checked by every reader, so a
 compromised store voter can at most withhold data, never forge or roll back
 trust state. The lease row itself is not signed, so such a voter can also force a
 takeover by another eligible host or stop writes. It can't end the voting: closing
-the store takes the coordinator's signature, and without it the coordinator goes
-on. A device that takes over adds every removal it heard of itself, in case a
+the store takes the coordinator's signature. The coordinator undoes a plain forged
+close and goes on, but a voter that writes a later epoch into the lease row leaves
+the store stuck, with no built-in repair yet. A device that takes over adds every removal it heard of itself, in case a
 voter kept one back.
 
 The kernel is reached through one interface, `KernelStore`, with ordered writes,
