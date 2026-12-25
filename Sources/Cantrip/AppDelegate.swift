@@ -238,7 +238,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationWillTerminate(_ notification: Notification) {
         services.stop()
+        #if canImport(CantripCluster)
         ClusterHost.shared.voting.halt()
+        #endif
     }
 
     @objc func stopRequest() {

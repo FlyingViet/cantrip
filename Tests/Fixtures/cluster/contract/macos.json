@@ -27,8 +27,8 @@
           "body" : "{\"changes\":{\"exampleSlots\":3}}",
           "device_id" : "desk-b",
           "expires_at" : 1766300014000,
-          "id" : "6febd35d-cf9c-4491-ad83-b174c878627e",
-          "result" : "{\"result\":{\"saved\":true},\"id\":\"6febd35d-cf9c-4491-ad83-b174c878627e\"}"
+          "id" : "e428fead-9b1d-411c-8e72-8e83661aad7f",
+          "result" : "{\"id\":\"e428fead-9b1d-411c-8e72-8e83661aad7f\",\"result\":{\"saved\":true}}"
         }
       ],
       "device_settings" : [
@@ -62,7 +62,7 @@
           "last_seen" : 1766300008000,
           "name" : "desk-b",
           "owner" : 0,
-          "probe" : "{\"freeRamGB\":8,\"os\":\"macOS\",\"arch\":\"arm64\",\"pendingManualSteps\":[],\"totalRamGB\":16,\"build\":\"v1.0.0\"}",
+          "probe" : "{\"arch\":\"arm64\",\"os\":\"macOS\",\"pendingManualSteps\":[],\"freeRamGB\":8,\"totalRamGB\":16,\"build\":\"v1.0.0\"}",
           "protocol" : 1,
           "public_key" : "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
           "roles" : "[\"executor\",\"runner\",\"service\",\"storage\"]",
@@ -79,7 +79,7 @@
       ],
       "holds" : [
         {
-          "id" : "7596d36d-5398-45cf-bd42-61dfc30f2297",
+          "id" : "e428c0ee-0976-4d6c-a699-aef459751a1d",
           "reason" : "A long run",
           "scope" : "device:desk-b",
           "source" : "owner",
@@ -89,12 +89,12 @@
       "join_requests" : [
         {
           "attempts" : 0,
-          "code" : "529564",
+          "code" : "212606",
           "device_id" : "desk-b",
           "expires_at" : 1766300300000,
-          "id" : "454b41ca-faf4-44b0-bb6e-dfe478aa7b45",
+          "id" : "6a8e8fb2-cb72-4a8f-a58c-928bb3272c5e",
           "name" : "desk-b",
-          "nonce" : "a5941826-e05e-418c-adfb-c9c551854250",
+          "nonce" : "0c45dd63-1b86-4284-ad55-0429abc3b796",
           "protocol" : 1,
           "public_key" : "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
           "requested_roles" : "[\"runner\",\"executor\",\"service\",\"storage\"]",
@@ -110,7 +110,7 @@
         },
         {
           "key" : "cluster_id",
-          "value" : "e7c3ff9e-88f3-4b25-9920-f02789c8449a"
+          "value" : "25ec6471-f6c5-42df-9e76-cf312bd5d4f7"
         },
         {
           "key" : "cluster_name",
@@ -148,7 +148,7 @@
       "used_nonces" : [
         {
           "at" : 1766300001000,
-          "nonce" : "a5941826-e05e-418c-adfb-c9c551854250"
+          "nonce" : "0c45dd63-1b86-4284-ad55-0429abc3b796"
         }
       ]
     },
@@ -158,6 +158,7 @@
       "CREATE TABLE attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL)",
       "CREATE TABLE audit (seq INTEGER PRIMARY KEY, prev TEXT NOT NULL, secret TEXT NOT NULL, version INTEGER NOT NULL,\n  device TEXT NOT NULL, job TEXT NOT NULL, at INTEGER NOT NULL, hash TEXT NOT NULL, signature TEXT NOT NULL)",
       "CREATE TABLE blobs (hash TEXT PRIMARY KEY, body TEXT NOT NULL)",
+      "CREATE TABLE clients (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, via TEXT NOT NULL, main INTEGER NOT NULL, push TEXT,\n  created_at INTEGER NOT NULL, revoked_at INTEGER)",
       "CREATE TABLE device_commands (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, body TEXT NOT NULL, result TEXT, expires_at INTEGER NOT NULL)",
       "CREATE TABLE device_settings (device_id TEXT PRIMARY KEY, manifest TEXT NOT NULL, revision TEXT NOT NULL, at INTEGER NOT NULL)",
       "CREATE TABLE devices (\n  id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, tier TEXT NOT NULL,\n  roles TEXT NOT NULL, state TEXT NOT NULL, owner INTEGER NOT NULL, capabilities TEXT NOT NULL,\n  probe TEXT NOT NULL, signins TEXT NOT NULL, protocol INTEGER NOT NULL, joined_at INTEGER NOT NULL,\n  last_seen INTEGER NOT NULL)",
@@ -188,7 +189,7 @@
   "steps" : [
     {
       "at" : 1766300000000,
-      "body" : "{\"publicKey\":\"gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4\\/Js5Q=\",\"protocol\":1,\"tier\":\"member\",\"deviceId\":\"desk-b\",\"roles\":[\"runner\",\"executor\",\"service\",\"storage\"],\"nonce\":\"a5941826-e05e-418c-adfb-c9c551854250\",\"name\":\"desk-b\"}",
+      "body" : "{\"name\":\"desk-b\",\"roles\":[\"runner\",\"executor\",\"service\",\"storage\"],\"protocol\":1,\"deviceId\":\"desk-b\",\"tier\":\"member\",\"nonce\":\"0c45dd63-1b86-4284-ad55-0429abc3b796\",\"publicKey\":\"gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4\\/Js5Q=\"}",
       "do" : "exchange",
       "headers" : {
 
@@ -196,10 +197,10 @@
       "method" : "POST",
       "path" : "/cluster/v1/join",
       "reply" : {
-        "clusterId" : "e7c3ff9e-88f3-4b25-9920-f02789c8449a",
-        "code" : "529564",
+        "clusterId" : "25ec6471-f6c5-42df-9e76-cf312bd5d4f7",
+        "code" : "212606",
         "expiresAt" : 1766300300000,
-        "requestId" : "454b41ca-faf4-44b0-bb6e-dfe478aa7b45"
+        "requestId" : "6a8e8fb2-cb72-4a8f-a58c-928bb3272c5e"
       },
       "status" : 202
     },
@@ -211,9 +212,9 @@
 
       },
       "method" : "GET",
-      "path" : "/cluster/v1/join/454b41ca-faf4-44b0-bb6e-dfe478aa7b45",
+      "path" : "/cluster/v1/join/6a8e8fb2-cb72-4a8f-a58c-928bb3272c5e",
       "reply" : {
-        "clusterId" : "e7c3ff9e-88f3-4b25-9920-f02789c8449a",
+        "clusterId" : "25ec6471-f6c5-42df-9e76-cf312bd5d4f7",
         "clusterName" : "desk-a",
         "coordinator" : "desk-a",
         "coordinatorKey" : "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
@@ -226,18 +227,18 @@
     },
     {
       "approval" : {
-        "code" : "529564",
+        "code" : "212606",
         "expiresAt" : 1766300300000,
-        "nonce" : "a5941826-e05e-418c-adfb-c9c551854250",
+        "nonce" : "0c45dd63-1b86-4284-ad55-0429abc3b796",
         "publicKey" : "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
-        "requestId" : "454b41ca-faf4-44b0-bb6e-dfe478aa7b45",
+        "requestId" : "6a8e8fb2-cb72-4a8f-a58c-928bb3272c5e",
         "roles" : [
           "executor",
           "runner",
           "service",
           "storage"
         ],
-        "signature" : "zeSOJHInZvb3XzBpgffioaRvYy6Jo4qQG2Q7zqT/qG00laP2WxuBUt1ynrtgPLy+6EaXadlm9aqJcuFGKZbTCw==",
+        "signature" : "mQDtBlYX5SCegH0q0i40RR5Zb56OUHJPkD7CJJ6dt1KQdvxDPMGpfE35yawdOscWAgLeHcZSgReRVBzId2F6BQ==",
         "signerId" : "desk-a",
         "tailnetNode" : "",
         "tier" : "member"
@@ -253,9 +254,9 @@
 
       },
       "method" : "GET",
-      "path" : "/cluster/v1/join/454b41ca-faf4-44b0-bb6e-dfe478aa7b45",
+      "path" : "/cluster/v1/join/6a8e8fb2-cb72-4a8f-a58c-928bb3272c5e",
       "reply" : {
-        "clusterId" : "e7c3ff9e-88f3-4b25-9920-f02789c8449a",
+        "clusterId" : "25ec6471-f6c5-42df-9e76-cf312bd5d4f7",
         "clusterName" : "desk-a",
         "coordinator" : "desk-a",
         "coordinatorKey" : "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
@@ -293,18 +294,21 @@
     },
     {
       "at" : 1766300002000,
-      "body" : "{\"settings\":{\"revision\":\"r1\",\"manifest\":{\"pages\":[{\"id\":\"home\",\"sections\":[],\"title\":\"Home & tabs\"}],\"version\":1}},\"probe\":{\"capabilities\":[\"macos\",\"arch:arm64\"],\"signins\":{\"claude\":\"verified\"},\"protocol\":1,\"details\":{\"freeRamGB\":8,\"build\":\"v1.0.0\",\"os\":\"macOS\",\"arch\":\"arm64\",\"totalRamGB\":16,\"pendingManualSteps\":[]}},\"settingsRevision\":0}",
+      "body" : "{\"settingsRevision\":0,\"clients\":{\"revoked\":[],\"lan\":{}},\"settings\":{\"revision\":\"r1\",\"manifest\":{\"pages\":[{\"sections\":[],\"id\":\"home\",\"title\":\"Home & tabs\"}],\"version\":1}},\"probe\":{\"details\":{\"os\":\"macOS\",\"totalRamGB\":16,\"arch\":\"arm64\",\"pendingManualSteps\":[],\"build\":\"v1.0.0\",\"freeRamGB\":8},\"protocol\":1,\"signins\":{\"claude\":\"verified\"},\"capabilities\":[\"macos\",\"arch:arm64\"]}}",
       "do" : "exchange",
       "headers" : {
         "x-cantrip-device" : "desk-b",
-        "x-cantrip-nonce" : "B9ciVkyQa3Do/GcS/eU0ZA==",
-        "x-cantrip-signature" : "WkWlIKxvXtcKMVnx/PrASP8OuN9T6scCwDc0BT4Pg4auLNMFQbyyEM68Oy0ypmuySGYRqcP+AIGX5MUrTLVrAw==",
+        "x-cantrip-nonce" : "H6RSbqKEBqXdhJ3pNMNNqQ==",
+        "x-cantrip-signature" : "3Pi5GYHBmsQiP8SJuIcoHlqKkdzd8tvpstrXNbrGIuKJW9tW/wSuWjV4sI/AvJ5PdRt1Frqjeg6RuMnzI/atCw==",
         "x-cantrip-ts" : "1766300002000"
       },
       "method" : "POST",
       "path" : "/cluster/v1/heartbeat",
       "reply" : {
         "approvers" : [
+
+        ],
+        "clients" : [
 
         ],
         "clusterName" : "desk-a",
@@ -317,6 +321,24 @@
         "epoch" : 2,
         "holds" : [
 
+        ],
+        "hosts" : [
+          {
+            "direct" : [
+
+            ],
+            "id" : "desk-a",
+            "name" : "desk-a",
+            "url" : ""
+          },
+          {
+            "direct" : [
+
+            ],
+            "id" : "desk-b",
+            "name" : "desk-b",
+            "url" : ""
+          }
         ],
         "members" : [
           {
@@ -371,7 +393,7 @@
     {
       "at" : 1766300004000,
       "do" : "hold",
-      "id" : "7596d36d-5398-45cf-bd42-61dfc30f2297",
+      "id" : "e428c0ee-0976-4d6c-a699-aef459751a1d",
       "reason" : "A long run",
       "scope" : "device:desk-b",
       "source" : "owner"
@@ -381,7 +403,7 @@
       "body" : "{\"changes\":{\"exampleSlots\":3}}",
       "device" : "desk-b",
       "do" : "command",
-      "id" : "6febd35d-cf9c-4491-ad83-b174c878627e"
+      "id" : "e428fead-9b1d-411c-8e72-8e83661aad7f"
     },
     {
       "at" : 1766300004000,
@@ -389,8 +411,8 @@
       "do" : "exchange",
       "headers" : {
         "x-cantrip-device" : "desk-b",
-        "x-cantrip-nonce" : "R0y4mcHzuWCm/KxojbpCwg==",
-        "x-cantrip-signature" : "usFqAIhlWxwK3OigQ5Toex14ugG/ew0ALtFIJ3Y8q/yikU8hsKL8fMfSmahE86p62rQxkZo3lpjbxQnfAqbfBw==",
+        "x-cantrip-nonce" : "Ef+F+97r+bbkWTrdbTR/vg==",
+        "x-cantrip-signature" : "JN0GqAvPgjnGUPuWcHx82ExhyhFvUbDCSYh3kt+VBmzcIM14J0ZU7fAJjT0Hj/GxXXv5jQCKb7qqBy4Shu6mCA==",
         "x-cantrip-ts" : "1766300004000"
       },
       "method" : "POST",
@@ -399,13 +421,16 @@
         "approvers" : [
 
         ],
+        "clients" : [
+
+        ],
         "clusterName" : "desk-a",
         "commands" : [
           {
             "changes" : {
               "exampleSlots" : 3
             },
-            "id" : "6febd35d-cf9c-4491-ad83-b174c878627e"
+            "id" : "e428fead-9b1d-411c-8e72-8e83661aad7f"
           }
         ],
         "coordinator" : "desk-a",
@@ -414,10 +439,28 @@
         "epoch" : 2,
         "holds" : [
           {
-            "id" : "7596d36d-5398-45cf-bd42-61dfc30f2297",
+            "id" : "e428c0ee-0976-4d6c-a699-aef459751a1d",
             "reason" : "A long run",
             "scope" : "device:desk-b",
             "source" : "owner"
+          }
+        ],
+        "hosts" : [
+          {
+            "direct" : [
+
+            ],
+            "id" : "desk-a",
+            "name" : "desk-a",
+            "url" : ""
+          },
+          {
+            "direct" : [
+
+            ],
+            "id" : "desk-b",
+            "name" : "desk-b",
+            "url" : ""
           }
         ],
         "members" : [
@@ -459,18 +502,21 @@
     },
     {
       "at" : 1766300004000,
-      "body" : "{\"results\":[{\"result\":{\"saved\":true},\"id\":\"6febd35d-cf9c-4491-ad83-b174c878627e\"}],\"settingsRevision\":2}",
+      "body" : "{\"settingsRevision\":2,\"results\":[{\"result\":{\"saved\":true},\"id\":\"e428fead-9b1d-411c-8e72-8e83661aad7f\"}]}",
       "do" : "exchange",
       "headers" : {
         "x-cantrip-device" : "desk-b",
-        "x-cantrip-nonce" : "VXOgjY4+cRRWgGVrwxHEDw==",
-        "x-cantrip-signature" : "hGAf1vPukC4uG8iVeAkJXrX9j8rvaCWNpqHupmZS8akhWQRcIEdLi7YwgnKxFJWcPmxHVFHUfMLtrqvefMHPDA==",
+        "x-cantrip-nonce" : "0QmOVKe3oPWWcBo9DtmVYA==",
+        "x-cantrip-signature" : "iznDtaewupfNC1K8+uzaP9VGIg44Y763s9JBJfXnLXxkd142jGaLA38oucFMKEHPoKoxFosjoTA0faNkT4IDCw==",
         "x-cantrip-ts" : "1766300004000"
       },
       "method" : "POST",
       "path" : "/cluster/v1/heartbeat",
       "reply" : {
         "approvers" : [
+
+        ],
+        "clients" : [
 
         ],
         "clusterName" : "desk-a",
@@ -483,10 +529,28 @@
         "epoch" : 2,
         "holds" : [
           {
-            "id" : "7596d36d-5398-45cf-bd42-61dfc30f2297",
+            "id" : "e428c0ee-0976-4d6c-a699-aef459751a1d",
             "reason" : "A long run",
             "scope" : "device:desk-b",
             "source" : "owner"
+          }
+        ],
+        "hosts" : [
+          {
+            "direct" : [
+
+            ],
+            "id" : "desk-a",
+            "name" : "desk-a",
+            "url" : ""
+          },
+          {
+            "direct" : [
+
+            ],
+            "id" : "desk-b",
+            "name" : "desk-b",
+            "url" : ""
           }
         ],
         "members" : [
@@ -538,14 +602,17 @@
       "do" : "exchange",
       "headers" : {
         "x-cantrip-device" : "desk-b",
-        "x-cantrip-nonce" : "r3+0sADeMPDTi9mzo+HBxQ==",
-        "x-cantrip-signature" : "kqTOFzEgeAUwy0PDfy71dQ5z/N1X9DiS1VFvuNIQlE1mxH6vKDGYCaV86czF7ZzpTmFmQICzx8H+4Dr3kzBzBA==",
+        "x-cantrip-nonce" : "1hpCz5VOQPSSPufAuC8+iA==",
+        "x-cantrip-signature" : "y5rQPNUGEX9I+XY2dlhA/YZR/jNg5KfATNxhp9dMs8XscIge4nUJTbEEaZQT1fuhUqJbWwU/qTdLS4H0DiesAw==",
         "x-cantrip-ts" : "1766300006000"
       },
       "method" : "POST",
       "path" : "/cluster/v1/heartbeat",
       "reply" : {
         "approvers" : [
+
+        ],
+        "clients" : [
 
         ],
         "clusterName" : "desk-a",
@@ -558,10 +625,28 @@
         "epoch" : 2,
         "holds" : [
           {
-            "id" : "7596d36d-5398-45cf-bd42-61dfc30f2297",
+            "id" : "e428c0ee-0976-4d6c-a699-aef459751a1d",
             "reason" : "A long run",
             "scope" : "device:desk-b",
             "source" : "owner"
+          }
+        ],
+        "hosts" : [
+          {
+            "direct" : [
+
+            ],
+            "id" : "desk-a",
+            "name" : "desk-a",
+            "url" : ""
+          },
+          {
+            "direct" : [
+
+            ],
+            "id" : "desk-b",
+            "name" : "desk-b",
+            "url" : ""
           }
         ],
         "members" : [
@@ -607,14 +692,17 @@
       "do" : "exchange",
       "headers" : {
         "x-cantrip-device" : "desk-b",
-        "x-cantrip-nonce" : "eGWMvP2wFX/EwD1RSkeDGA==",
-        "x-cantrip-signature" : "PW2A8WZGyYuFT6bVQyRm2FxqXxtTSmUvj/2/NmDJAePGs7YE4UGiuDA6MECR7bFvzIflg1ZN1ZqmiXSZcaEsBg==",
+        "x-cantrip-nonce" : "rXDSd4Mc5VlDFnk4i8v0VA==",
+        "x-cantrip-signature" : "lTu1XqktKPxWEKiu1boQqlLB6NxGHR5fxRtNZ79ABaCDxcnGHnZkXSJ2PLVjgyAo0dm90hrsca+GMPZjnGX2AQ==",
         "x-cantrip-ts" : "1766300008000"
       },
       "method" : "POST",
       "path" : "/cluster/v1/heartbeat",
       "reply" : {
         "approvers" : [
+
+        ],
+        "clients" : [
 
         ],
         "clusterName" : "desk-a",
@@ -627,10 +715,28 @@
         "epoch" : 2,
         "holds" : [
           {
-            "id" : "7596d36d-5398-45cf-bd42-61dfc30f2297",
+            "id" : "e428c0ee-0976-4d6c-a699-aef459751a1d",
             "reason" : "A long run",
             "scope" : "device:desk-b",
             "source" : "owner"
+          }
+        ],
+        "hosts" : [
+          {
+            "direct" : [
+
+            ],
+            "id" : "desk-a",
+            "name" : "desk-a",
+            "url" : ""
+          },
+          {
+            "direct" : [
+
+            ],
+            "id" : "desk-b",
+            "name" : "desk-b",
+            "url" : ""
           }
         ],
         "members" : [
