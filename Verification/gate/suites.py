@@ -33,7 +33,7 @@ SWIFT_FILTER = "|".join([
     "MainThreadWorkXCTests", "GatesApprovalXCTests", "GateBusyLimitXCTests", "GatePackageClonesXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",
     "TabModelCLIXCTests", "TabChecksXCTests",
     "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests", "ReplyCheckpointsXCTests",
-    "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterHostXCTests",
+    "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterKernelLogXCTests", "ClusterHostXCTests",
     "MainThreadWatchXCTests", "ProcessRunnerInputXCTests",
     "ClusterDevicesPageXCTests", "ClusterSettingsXCTests", "SingleDeviceSettingsParityXCTests",
     "VoiceDisplayXCTests", "VoiceDisplayRelayXCTests", "AnswerDisplayXCTests", "VoiceFoodXCTests", "NearMeTextXCTests", "UberEatsCardAddressXCTests",

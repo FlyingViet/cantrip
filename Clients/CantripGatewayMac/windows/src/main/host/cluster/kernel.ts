@@ -213,6 +213,7 @@ export class ClusterKernel {
       CREATE TABLE IF NOT EXISTS device_settings (device_id TEXT PRIMARY KEY, manifest TEXT NOT NULL, revision TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS device_commands (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, body TEXT NOT NULL, result TEXT, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS role_grants (device_id TEXT PRIMARY KEY, public_key TEXT NOT NULL, roles TEXT NOT NULL, epoch INTEGER NOT NULL, signer TEXT NOT NULL, signature TEXT NOT NULL);
     `);
     this.db.exec(SESSION_TABLES);
     this.db.exec(SERVICE_TABLES);

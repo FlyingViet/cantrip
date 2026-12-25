@@ -1,0 +1,173 @@
+[
+ {
+  "copy": {
+   "log": "log-1",
+   "seq": 0,
+   "tables": {
+    "meta": [
+     {
+      "key": "cluster_id",
+      "value": "2db8309f-61c7-4efa-94f1-21c32ad9cc13"
+     },
+     {
+      "key": "cluster_name",
+      "value": "f"
+     },
+     {
+      "key": "membership_epoch",
+      "value": "1"
+     },
+     {
+      "key": "coordinator",
+      "value": "desk-a"
+     }
+    ],
+    "devices": [
+     {
+      "id": "desk-a",
+      "name": "Desk Ä",
+      "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+      "tier": "member",
+      "roles": "[\"coordinator\",\"runner\",\"executor\",\"service\",\"storage\"]",
+      "state": "ready",
+      "owner": 1,
+      "capabilities": "[\"windows\"]",
+      "probe": "{}",
+      "signins": "{}",
+      "protocol": 1,
+      "joined_at": 1,
+      "last_seen": 1
+     },
+     {
+      "id": "desk-b",
+      "name": "desk-b",
+      "public_key": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+      "tier": "member",
+      "roles": "[\"runner\"]",
+      "state": "ready",
+      "owner": 0,
+      "capabilities": "[]",
+      "probe": "{}",
+      "signins": "{}",
+      "protocol": 1,
+      "joined_at": 2,
+      "last_seen": 2
+     }
+    ],
+    "revoked_keys": [],
+    "used_nonces": [],
+    "recovery_keys": [],
+    "leases": [],
+    "lease_generations": [],
+    "holds": [],
+    "jobs": [],
+    "drains": [],
+    "secrets": [],
+    "seen_versions": [],
+    "audit": [],
+    "settings": [],
+    "blobs": [],
+    "approvers": [],
+    "attached_workers": [],
+    "sessions": [],
+    "session_homes": [],
+    "repositories": [],
+    "repository_paths": [],
+    "intents": [],
+    "services": [],
+    "role_grants": []
+   }
+  },
+  "digest": "35c8fb684589d69fddfda9ee6019791510449de6e5a3baf55b2cb28c64dab3dd"
+ },
+ {
+  "copy": {
+   "log": "log-1",
+   "seq": 5,
+   "changes": [
+    {
+     "t": "holds",
+     "o": "put",
+     "r": {
+      "id": "03e24411-1aec-4ccd-93c5-5f275d468072",
+      "scope": "device:desk-b",
+      "source": "person",
+      "reason": "Grund “1” | ~\n",
+      "until": null
+     }
+    },
+    {
+     "t": "sessions",
+     "o": "put",
+     "r": {
+      "id": "tab-1",
+      "device_id": "desk-b",
+      "epoch": 1,
+      "state": "open"
+     }
+    },
+    {
+     "t": "session_homes",
+     "o": "put",
+     "r": {
+      "id": "tab-1",
+      "epoch": 0
+     }
+    },
+    {
+     "t": "repositories",
+     "o": "put",
+     "r": {
+      "key": "example.com/a/b",
+      "remote": "https://example.com/a/b.git"
+     }
+    },
+    {
+     "t": "repository_paths",
+     "o": "put",
+     "r": {
+      "key": "example.com/a/b",
+      "device_id": "desk-b",
+      "path": "/work/b"
+     }
+    }
+   ]
+  },
+  "digest": "da828fb66a6780a1f78970a85034fcef25df52fdf1836f45b520cd76185232d6"
+ },
+ {
+  "copy": {
+   "log": "log-1",
+   "seq": 7,
+   "changes": [
+    {
+     "t": "devices",
+     "o": "put",
+     "r": {
+      "id": "desk-b",
+      "name": "desk-b",
+      "public_key": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+      "tier": "member",
+      "roles": "[\"runner\"]",
+      "state": "cordoned",
+      "owner": 0,
+      "capabilities": "[]",
+      "probe": "{}",
+      "signins": "{}",
+      "protocol": 1,
+      "joined_at": 2,
+      "last_seen": 99
+     }
+    },
+    {
+     "t": "holds",
+     "o": "del",
+     "r": {
+      "id": "03e24411-1aec-4ccd-93c5-5f275d468072"
+     }
+    }
+   ]
+  },
+  "digest": "0232f65c395dd528501e47504dad443c0fa5c3b164591193f20498547759b43b"
+ }
+]

@@ -1274,6 +1274,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "credentials don't, nothing is pushed, a changed folder isn't overwritten, unsafe remotes are refused, a "
               "member's tree can't lead out of its project, move a branch or take commits off the one it left, and a lost "
               "device's work is kept in a commit"),
+        suite("suite-cluster-kernel-log", ["ClusterKernelLogXCTests"],
+              "a copy of the coordinator's kernel equals it after 600 random changes made through two connections, and "
+              "nothing is written without a copy; heartbeats, join codes and commands are never copied; a part of a "
+              "batch or another coordinator's log is refused whole; the Windows host's copies read the same"),
         suite("suite-cluster-tab-rules", ["ClusterTabRulesXCTests"],
               "private tools pin a tab and ordinary ones don't, a benchmark's script counts under another program's "
               "name and an unreadable process list counts as one, a tool server's paths become this Mac's, a run this "
