@@ -2625,6 +2625,8 @@
         "Tests/ClusterKernelTests/ClusterVotersXCTests.swift",
         "Tests/ClusterHostTests/ClusterVotersTwoDevicesXCTests.swift",
         "Tests/ClusterHostTests/ClusterKillLabXCTests.swift",
+        "Clients/CantripGatewayMac/windows/tests/cluster-kill-lab-clients.test.ts",
+        "Clients/CantripIOS/Tests/ClusterKillLabClientTests.swift",
         "Tests/Fixtures/cluster/voters.json"
       ],
       "navigation": "On the main device's console run cantrip cluster voters add <device> <device>. cantrip cluster voters says who votes and whether all of them do.",

@@ -11,6 +11,10 @@ final class ClusterKillLabXCTests: XCTestCase {
     private struct Failure: Error { var what: String }
     private let dir = URL(fileURLWithPath: String(cString: realpath(NSTemporaryDirectory(), nil))).appendingPathComponent("kill-lab-\(UUID().uuidString)")
     private var nodes: [Node] = []
+    /// Real clients follow along (`CANTRIP_KILL_LAB_CLIENTS=<folder>`): each writes "<ms> <device>" for every answer it got.
+    private let clients = ProcessInfo.processInfo.environment["CANTRIP_KILL_LAB_CLIENTS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    private let kinds = (ProcessInfo.processInfo.environment["CANTRIP_KILL_LAB_KINDS"] ?? "").split(separator: " ").map(String.init)
+    private let token = UUID().uuidString
     private let kills = ProcessInfo.processInfo.environment["CANTRIP_KILL_LAB"].flatMap(Int.init) ?? 0
 
     private func folder(_ n: Node) -> URL { dir.appendingPathComponent(n.name) }
@@ -30,7 +34,7 @@ final class ClusterKillLabXCTests: XCTestCase {
             p.environment = env.filter { !$0.key.hasPrefix("XCTest") }.merging([
                 "HOME": home.path, "CFFIXED_USER_HOME": home.path, "CANTRIP_TWO_DEVICES_FOLDER": home.path, "CANTRIP_TWO_DEVICES_PORT": "\(n.port)", "CANTRIP_TWO_DEVICES_NAME": n.name,
                 "CANTRIP_TWO_DEVICES_DEFAULTS": "cantrip-kill-lab-\(n.name)-\(n.port)", "CANTRIP_TWO_DEVICES_COORDINATOR": i == 0 ? "none" : "http://127.0.0.1:\(nodes[0].port)",
-                "CANTRIP_XCTEST_HOME_NAME": n.name, "CANTRIP_STORE_ADDRESS": "127.0.0.1:\(n.port + 1)"]) { $1 }
+                "CANTRIP_XCTEST_HOME_NAME": n.name, "CANTRIP_KILL_LAB_TOKEN": token, "CANTRIP_STORE_ADDRESS": "127.0.0.1:\(n.port + 1)"]) { $1 }
         }
         let file = dir.appendingPathComponent("\(n.name).log")
         if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
@@ -93,6 +97,21 @@ final class ClusterKillLabXCTests: XCTestCase {
         }
     }
 
+    /// When a client got its first answer from that device after `since`; nil while it has none.
+    private func served(_ kind: String, by device: String, since: Double) -> Double? {
+        let all = (try? String(contentsOf: clients!.appendingPathComponent("\(kind).seen"), encoding: .utf8)) ?? ""
+        return all.split(separator: "\n").lazy.map { $0.split(separator: " ") }.first { $0.count == 2 && $0[1] == device && Double($0[0])! / 1_000 > since }.flatMap { Double($0[0])! / 1_000 }
+    }
+    private func startClients() throws {
+        guard let clients else { return }
+        func url(_ n: Node) -> String { "http://127.0.0.1:\(n.port)" }
+        let hosts = nodes.filter { $0.name != "witness" }
+        try JSONSerialization.data(withJSONObject: ["url": url(nodes[0]), "token": token, "home": nodes[0].name, "devices": Dictionary(uniqueKeysWithValues: hosts.map { ($0.name, url($0)) })] as [String: Any])
+            .write(to: clients.appendingPathComponent("cluster.json"), options: .atomic)
+        for kind in kinds { try wait("the \(kind) client", 900) { served(kind, by: nodes[0].name, since: 0) != nil } }
+        usleep(3_000_000) // Each has the list of devices by now, or it would not follow.
+    }
+
     /// Section 5.1's budget, with nothing going on: the shim and its store together, over a minute.
     private func measureWitness() throws {
         let shim = nodes[2].process!.processIdentifier, text = try String(contentsOf: XCTUnwrap(files(nodes[2], "store.pid")), encoding: .utf8)
@@ -125,6 +144,7 @@ final class ClusterKillLabXCTests: XCTestCase {
     }
 
     override func tearDown() {
+        if let clients { try? Data().write(to: clients.appendingPathComponent("finish")) }
         // The witness ends its own store.
         if let w = nodes.first(where: { $0.name == "witness" })?.process, w.isRunning { w.terminate(); w.waitUntilExit() }
         for i in nodes.indices { if nodes[i].process?.isRunning == true { kill(i) } else if let pid = json(files(nodes[i], "running.json"))?["pid"] as? Int32, pid > 1, Darwin.kill(pid, 0) == 0 { Darwin.kill(pid, SIGKILL) } }
@@ -160,7 +180,8 @@ final class ClusterKillLabXCTests: XCTestCase {
         for n in nodes where n.name != "witness" { try Data().write(to: folder(n).appendingPathComponent("writes")) }
         try wait("the first writes", 30) { leader().map { !acknowledged(nodes[$0]).isEmpty } == true }
 
-        var times: [Double] = []
+        try startClients()
+        var times: [Double] = [], waits: [String: [Double]] = [:]
         for round in 1...kills {
             usleep(UInt32.random(in: 500_000...2_500_000))
             let old = leader()!, at = Date()
@@ -176,6 +197,12 @@ final class ClusterKillLabXCTests: XCTestCase {
             times.append(Double(first.at) / 1_000 - at.timeIntervalSince1970)
             XCTAssertGreaterThan(first.number, last.number, "an acknowledged write is lost")
             print("LAB round \(round): \(nodes[old].name) killed after write \(last.number); \(nodes[next].name) wrote \(first.number) in epoch \(first.epoch) after \(String(format: "%.1f", times.last!)) s")
+            for kind in kinds {
+                var again: Double?
+                try wait("the \(kind) client in round \(round)", 90) { again = served(kind, by: nodes[next].name, since: at.timeIntervalSince1970); return again != nil }
+                waits[kind, default: []].append(again! - at.timeIntervalSince1970)
+            }
+            if !kinds.isEmpty { print("LAB round \(round) clients: " + kinds.map { "\($0) \(String(format: "%.1f", waits[$0]!.last!)) s" }.joined(separator: ", ")) }
             try start(old)
             try wait("all three again in round \(round)", 90) { whole(next) }
         }
@@ -186,5 +213,10 @@ final class ClusterKillLabXCTests: XCTestCase {
         let sorted = times.sorted(), p95 = sorted[min(sorted.count - 1, Int((Double(sorted.count) * 0.95).rounded(.up)) - 1)]
         print("LAB \(withWitness ? "two hosts and a witness" : "three hosts"): \(kills) kills, \(all.count) acknowledged writes, median \(String(format: "%.1f", sorted[sorted.count / 2])) s, p95 \(String(format: "%.1f", p95)) s, longest \(String(format: "%.1f", sorted.last!)) s")
         XCTAssertLessThan(p95, 30)
+        for kind in kinds {
+            let all = waits[kind]!.sorted()
+            print("LAB client \(kind): served again after a median of \(String(format: "%.1f", all[all.count / 2])) s and at most \(String(format: "%.1f", all.last!)) s in \(all.count) rounds")
+            XCTAssertLessThan(all.last!, 60, kind)
+        }
     }
 }

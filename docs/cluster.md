@@ -500,7 +500,8 @@ phone Apple vouches for, a main device with no cluster yet and a new device whos
 tabs between them with scripted replies. `ClusterServicesTwoDevicesXCTests` does the same with services.
 `ClusterVotersTwoDevicesXCTests` adds a real witness and loses the main device; it needs
 `eval "$(Scripts/cluster-store --env)"` first. `Scripts/cluster-kill-lab` kills the main device of a throwaway
-cluster 20 times while it writes and measures how long each takeover takes.
+cluster 20 times while it writes and measures how long each takeover takes. With `CANTRIP_KILL_LAB_CLIENTS=<folder>` a
+real browser, the Windows app's router and the apps' test hosts follow along, and it measures when each is served again.
 `ClusterUpgradeRolloutXCTests` upgrades three such
 hosts with real app bundles, good and bad; `CANTRIP_UPGRADE_DEMO=<file> swift test --filter UpgradeDemoHost` keeps an open
 upgrade for `testAnUpgradeIsPausedGoesOnAndIsStopped`. `Scripts/cluster-contract-replay macos` (or `windows`) checks this

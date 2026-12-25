@@ -216,7 +216,7 @@ final class ClusterSecondDevice: XCTestCase {
         // Its tabs come back through the cluster, with the scripted backend.
         CantripPaths.defaults.set([String](), forKey: "openSessionIDs")
         let name = env["CANTRIP_TWO_DEVICES_NAME"] ?? "desk-b"
-        let device = try TestDevice(folder: folder, name: name, port: port, token: UUID().uuidString) {
+        let device = try TestDevice(folder: folder, name: name, port: port, token: env["CANTRIP_KILL_LAB_TOKEN"] ?? UUID().uuidString) {
             FileManager.default.fileExists(atPath: folder.appendingPathComponent("benchmark").path) ? "example-bench" : nil
         }
         defer { device.server.stop() }
