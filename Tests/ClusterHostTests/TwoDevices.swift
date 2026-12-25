@@ -135,8 +135,11 @@ final class TestDevice {
 
     init(folder: URL, name: String, port: Int, token: String, protectedProcess: @escaping () -> String?) throws {
         self.port = port
-        precondition(RemoteTokenFile.inUse && RemoteTokenFile.url.path.contains("cantrip-xctest-home-"), "never this Mac's own pairing token")
+        // In a test process that is its scratch home; the upgrade tests' app bundles have a home of their own, this folder.
+        let ownHome = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath() == folder.resolvingSymlinksInPath()
+        precondition(ownHome || RemoteTokenFile.url.path.contains("/cantrip-xctest-home-"), "never this Mac's own pairing token")
         try RemoteTokenFile.store(token)
+        precondition(RemoteTokenFile.inUse, "the file, never the Keychain")
         SecretRedaction.update([])
         TabAskChild.makeBackend = { ScriptedCopy($0) }
         let s = AppSettings.shared, stub = folder.appendingPathComponent("no-cli.sh"), projects = folder.appendingPathComponent("projects")
