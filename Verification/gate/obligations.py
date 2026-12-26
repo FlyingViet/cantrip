@@ -391,6 +391,24 @@ def differential(swift: Optional[dict]) -> List[Result]:
                 if caught and unseen else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
+    harmless = (artifacts.get("firewall_exit_status.json") or {}).get("rows") or []
+    reaching = (artifacts.get("firewall_exit_status_blocked.json") or {}).get("rows") or []
+    bad = [r for r in harmless + reaching if r["denied"] != r["reaches"]]
+    # Before: the `?` of an unquoted `$?` was a wildcard after an unknown variable, which refuses the command.
+    refused = [r for r in harmless if "$?" in r["command"]]
+    # Reading `$?` as plain text instead would let a path be finished with it.
+    finished = [r for r in reaching if re.search(r"app\$\?", r["command"])]
+    complete = bool(harmless) and bool(reaching)
+    results.append(Result(
+        "diff-firewall-exit-status", "DIFFERENTIAL", complete and not bad,
+        f"{len(harmless)} commands with an exit status that reach no other project run and {len(reaching)} that could reach "
+        f"one, or can't be read, are refused: the real gate decides each as labelled for a personal agent"
+        if complete and not bad else (f"{len(bad)} decisions differ from their label" if complete else "no recording"),
+        Control("the rule before (an unquoted $? is an unknown path), and one that ignores $?", bool(refused) and bool(finished),
+                f"{len(refused)} harmless commands would be refused, and {len(finished)} paths finished with a status would run"
+                if refused and finished else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
     pushes = (artifacts.get("push_scans.json") or {}).get("rows") or []
     bad = [r for r in pushes if r["asks"] != (r["kind"] != "clean")]
     # Before: only the names in the push were looked up, and a branch the same line makes isn't there yet.
@@ -1398,6 +1416,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "the built-in message rule from a saved policy file, through the real gate: AppleScripts that only read, opening "
               "Mail and another program called Mail don't ask; sends by AppleScript (also over several lines), keystroke or click, the Unix mail senders "
               "by any path or link, messages-send and scripts that can't be read whole ask, each time anew"),
+        suite("suite-firewall-exit-status", ["FirewallExitStatusXCTests"],
+              "the personal-agent firewall through the real rule library, agent store and gate: printing or keeping $? runs, "
+              "also after a query, in bash -c and next to other projects; a path into another project, one finished with $?, "
+              "a process ID before a wildcard and an unknown variable stay refused"),
         suite("suite-new-branch-push-scan", ["PublicPushScanXCTests"],
               "a branch's first push through the real gate and real repositories, also when the same command line makes the "
               "branch: clean commits run, a private detail asks and is shown, and a line that commits, builds, merges, "

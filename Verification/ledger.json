@@ -221,6 +221,8 @@
   "suite-cluster-contract": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterContractXCTests: this build serves, follows and opens every recorded release, and the recording is current; Scripts/cluster-contract-replay runs it against the previous release both ways; negative control: a renamed heartbeat field fails both directions"},
   "suite-cluster-workspace": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWorkspaceXCTests: uncommitted work travels between real repositories; ignored files, credentials and unsafe remotes don't, nothing is pushed or overwritten, and a member's tab returns in place only with the commits that were there; a project without a tracked file travels too; seen failing on the code before (git: pathspec '.' did not match any file(s))"},
   "diff-message-rule-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real gate, with a rule saved by an older host, asks for every command labelled as sending and for none labelled as only reading; the rule before asks for the reading ones too"},
+  "diff-firewall-exit-status": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real gate refuses a personal agent every command labelled as able to reach another project and none labelled as only using an exit status; the rule before refuses those too, and one that ignores $? would let a path be finished with it"},
+  "suite-firewall-exit-status": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FirewallExitStatusXCTests, through the real rule library, agent store and gate: printing or keeping $? runs for a personal agent; a path into another project, one finished with $?, $$? and an unknown variable stay refused; negative controls: the code before refuses the harmless ones, and dropping the digits lets app$? through"},
   "suite-message-rule": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MessageRuleXCTests, through the real gate and a policy file saved by an older host: AppleScripts that only read, open -g -a Mail and other programs called Mail don't ask; sends, keystrokes, clicks, the Unix senders by any path or link, messages-send and scripts that can't be read whole ask with a new scope each time; negative controls: excusing nothing or everything fails"},
   "diff-new-branch-push-scans": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real gate on real repositories: first pushes with clean commits run, ones with a private detail or that can't be read ask; the scan before, of only the names in the push, asks for clean ones and clears one with a private detail"},
   "suite-new-branch-push-scan": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "PublicPushScanXCTests, through the real gate: 7 first pushes of a clean branch run, 6 with an address ask and show it, 15 that can't be read before the line runs ask"},
@@ -268,6 +270,21 @@
    "contract-claude-home-context-signals": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for another session goes in full"}
  },
  "entries": [
+  {
+   "id": "firewall-refused-exit-status",
+   "title": "The personal-agent firewall refused any command with an unquoted $? (echo exit=$?), read as a wildcard after an unknown variable, and named the first project on its list, which had nothing to do with the command",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-25: the refused command, replayed through the real gate for an agent like the one refused, gave the same refusal with the same unrelated project; echo exit=$? alone does too and a quoted status doesn't. In the saved runs all three commands with an unquoted exit=$? from personal agents were refused. Negative controls seen: the code before fails testAnExitStatusReachesNoProject on all 10 commands, and without the digits testAProjectReachedWithAnExitStatusStaysBlocked fails on paths finished with $?."
+   },
+   "obligations": ["diff-firewall-exit-status", "suite-firewall-exit-status"]
+  },
   {
    "id": "new-branch-push-asked-without-a-finding",
    "title": "The push check asked for the first push of a branch made by the same command line, since the branch wasn't there to scan; and git switch -c x other && git push origin HEAD was cleared by a scan of the old HEAD",
@@ -1970,6 +1987,7 @@
   }
  ],
  "unresolved_failures": [
+  {"id": "firewall-exit-status-pending-install", "entry": "firewall-refused-exit-status", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "After an install, an unattended run of a personal agent runs a command with an unquoted echo exit=$?, and one inside another project's worktree is still refused."},
   {"id": "cluster-live-hand-over-slow-pending-install", "entry": "cluster-live-hand-over-slow", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "The Macs and PCs of a pair have a build with this change."},
   {"id": "new-branch-push-pending-install", "entry": "new-branch-push-asked-without-a-finding", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, git switch -c x && git push -u origin x of clean commits to a public repository is logged as auto-approved."},
   {"id": "multi-line-sends-pending-install", "entry": "message-rule-missed-multi-line-sends", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},

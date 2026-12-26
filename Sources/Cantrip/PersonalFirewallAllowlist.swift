@@ -749,11 +749,17 @@ enum PersonalAgentFirewall {
             }
 
             for variantAtoms in expandedAtomVariants {
-                let variantText = String(variantAtoms.map(\.char))
-                guard !variantText.isEmpty else { continue }
-                if let mentioned = firstMentionedBlockedRoot(in: variantText) {
+                if let mentioned = firstMentionedBlockedRoot(in: String(variantAtoms.map(\.char))) {
                     return mentioned
                 }
+            }
+            guard let statusVariants = Self.expandExitStatus(expandedAtomVariants, limit: 64) else {
+                return blockedRoots.first
+            }
+
+            for variantAtoms in statusVariants {
+                let variantText = String(variantAtoms.map(\.char))
+                guard !variantText.isEmpty else { continue }
                 if let canonical = PersonalAgentFirewall.canonicalRealPath(
                     variantText, cwd: cwd, home: home, homeUsers: homeUsers
                 ), let root = blockedRootContaining(canonical) {
@@ -842,6 +848,41 @@ enum PersonalAgentFirewall {
                 }
             }
             return nil
+        }
+
+        /// `$?` is the last command's exit status, a number from 0 to 255: not a wildcard, and not a
+        /// variable that could hold a path. Each one becomes one to three digits, so `echo exit=$?`
+        /// matches nothing and `~/repos/app$?` still matches a project called app1. The text as
+        /// written stays a variant too, for a quoted `$` before a real `?`. `$$?` is the process ID
+        /// before a wildcard and stays unresolved. Returns nil with more variants than `limit`.
+        private static func expandExitStatus(_ variants: [[ShellAtom]], limit: Int) -> [[ShellAtom]]? {
+            let digit = "[0-9]".map { ShellAtom(char: $0, quote: .unquoted) }
+            var expanded: [[ShellAtom]] = []
+            for atoms in variants {
+                var results: [[ShellAtom]] = [[]]
+                var index = 0
+                while index < atoms.count {
+                    let atom = atoms[index]
+                    let next = index + 1 < atoms.count ? atoms[index + 1] : nil
+                    guard atom.char == "$", atom.allowsParameterExpansion, let next, next.allowsParameterExpansion,
+                          next.char == "?" || next.char == "$" else {
+                        for i in results.indices { results[i].append(atom) }
+                        index += 1
+                        continue
+                    }
+                    if next.char == "$" {
+                        for i in results.indices { results[i] += [atom, next] }
+                    } else {
+                        let written = [ShellAtom(char: "$", quote: .singleOrEscaped), next]
+                        let options = [written, digit, digit + digit, digit + digit + digit]
+                        results = results.flatMap { result in options.map { result + $0 } }
+                        if expanded.count + results.count > limit { return nil }
+                    }
+                    index += 2
+                }
+                expanded += results
+            }
+            return expanded
         }
 
         private static func escapeForFnmatch(_ literal: String) -> String {
