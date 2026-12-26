@@ -91,14 +91,20 @@ function jsonLines(path: string): Array<Record<string, unknown>> {
  * it read the note, and too few were left for a second checkpoint. `afterTool` keeps the real
  * order. The tool of a call at the ceiling ends once the note is in; a note that never comes is
  * logged as `noteMissing` and fails the turn's checks.
+ *
+ * Each CLI process names itself with an ID of its own. Its process ID can't tell it from an
+ * earlier one: the host waits for a CLI to exit before it starts the next, and a busy Windows PC
+ * sometimes gives a freed process ID out again. So here they all have the same one, the worst case.
  */
 function preamble(dir: string, name: string, total: number): string {
   return `
+Object.defineProperty(process, "pid", { value: 4242 });
+const RUN = require("node:crypto").randomUUID();
 const fs = require("node:fs");
 const readline = require("node:readline");
 const STATE = ${JSON.stringify(join(dir, `${name}-steps`))}, LOG = ${JSON.stringify(join(dir, `${name}.jsonl`))};
 const TOTAL = ${total}, CHECKPOINT = ${JSON.stringify(CHECKPOINT)};
-const log = (entry) => fs.appendFileSync(LOG, JSON.stringify({ process: process.pid, ...entry }) + "\\n");
+const log = (entry) => fs.appendFileSync(LOG, JSON.stringify({ run: RUN, ...entry }) + "\\n");
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
 const done = () => { try { return parseInt(fs.readFileSync(STATE, "utf8"), 10) || 0; } catch { return 0; } };
 let characters = 0, results = 0, asked = false;
@@ -120,7 +126,7 @@ function afterTool(context, next) {
 function fakeClaude(dir: string, total: number): string {
   const path = join(dir, "fake-claude.cjs");
   writeFileSync(path, `${preamble(dir, "claude", total)}
-const session = "claude-session-" + process.pid;
+const session = "claude-session-" + RUN;
 log({ event: "start", argv: process.argv.slice(2) });
 let running = false;
 function finish(text) {
@@ -184,7 +190,7 @@ const note = (method, params) => send({ jsonrpc: "2.0", method, params });
 function finish(text) {
   running = false;
   note("item/agentMessage/delta", { itemId: "msg-" + turn, delta: text });
-  note("turn/completed", { threadId: "thread-" + process.pid, turn: { id: "turn-" + turn, status: "completed", error: null } });
+  note("turn/completed", { threadId: "thread-" + RUN, turn: { id: "turn-" + turn, status: "completed", error: null } });
 }
 function step() {
   if (!running) return;
@@ -208,7 +214,7 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line
   const message = JSON.parse(line);
   const reply = (result) => send({ jsonrpc: "2.0", id: message.id, result });
   if (message.method === "initialize") reply({ userAgent: "fake/0.166.0" });
-  else if (message.method === "thread/start") { log({ event: "thread/start" }); reply({ thread: { id: "thread-" + process.pid } }); }
+  else if (message.method === "thread/start") { log({ event: "thread/start" }); reply({ thread: { id: "thread-" + RUN } }); }
   else if (message.method === "thread/resume") { log({ event: "thread/resume", thread: message.params.threadId }); reply({ thread: { id: message.params.threadId } }); }
   else if (message.method === "turn/start") {
     const text = message.params.input[0].text;
@@ -293,12 +299,12 @@ function expectCheckpointed(detail: Detail, steps: number, log: Array<Record<str
   expect(segments.some((s) => s.estimated)).toBe(false);
 
   // Each CLI session's own sizes: reported per call, and small again after every checkpoint.
-  const contexts = new Map<number, number[]>();
+  const contexts = new Map<string, number[]>();
   for (const entry of log) {
     if (entry.event !== "call") continue;
-    const list = contexts.get(entry.process as number) ?? [];
+    const list = contexts.get(entry.run as string) ?? [];
     list.push(entry.context as number);
-    contexts.set(entry.process as number, list);
+    contexts.set(entry.run as string, list);
   }
   const sessions = [...contexts.values()];
   expect(sessions).toHaveLength(markers.length + 1);
@@ -390,7 +396,7 @@ describe("context checkpoints on the Windows host", () => {
     // The steer names the running turn of this thread.
     for (const steer of log.filter((e) => e.event === "midTurn")) {
       expect(steer.expectedTurnId).toBe("turn-1");
-      expect(steer.thread).toBe(`thread-${steer.process}`);
+      expect(steer.thread).toBe(`thread-${steer.run}`);
     }
     // Native reset: a new thread per segment, never a resumed one.
     expect(log.filter((e) => e.event === "thread/start")).toHaveLength(checkpoints + 1);
