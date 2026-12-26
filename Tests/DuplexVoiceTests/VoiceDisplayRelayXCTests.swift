@@ -327,7 +327,12 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
         let blocks = try XCTUnwrap(last["blocks"] as? [[String: Any]])
         XCTAssertEqual(blocks.compactMap { $0["title"] as? String }, ["Saturday, December 26", "Sunday, December 27", "Either day"])
         XCTAssertEqual((blocks[1]["items"] as? [[String: Any]])?.first?["link"] as? String, "https://www.thedistillerywintervillage.com")
-        _ = try await events(ws, until: isListening)
+        // The map comes on its own, so the call may have gone back to listening before it: then nothing more is to come.
+        let settled: ([[String: Any]]) -> Bool = { all in
+            guard let told = all.lastIndex(where: { ($0["text"] as? String)?.contains("Start with the Distillery market.") == true }) else { return false }
+            return all[told...].contains { self.isListening([$0]) }
+        }
+        if !settled(seen) { _ = try await events(ws) { settled(seen + $0) } }
         XCTAssertTrue(spoken(worker).contains("Start with the Distillery market."), "\(spoken(worker))")
         XCTAssertTrue(try XCTUnwrap(brain.summaries.first).hasPrefix(VoiceDisplayCatalog.answerIsShown))
         XCTAssertFalse(seen.contains { $0["reply"] != nil })
