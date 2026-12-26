@@ -240,7 +240,7 @@ final class ClusterSecondDevice: XCTestCase {
         let deadline = Date().addingTimeInterval(1_800)
         var state = "pending"
         // Killed while it coordinated: it asks the other device first, and is a member once that one has taken over.
-        while coordinated, env["CANTRIP_KILL_LAB"] == nil, ClusterSettings.member.membership == nil, Date() < deadline {
+        while coordinated, env["CANTRIP_KILL_LAB"] == nil || env["CANTRIP_KILL_LAB_PAIR"] == "1", ClusterSettings.member.membership == nil, Date() < deadline {
             try await Task.sleep(for: .milliseconds(20)) // check:allow-timer: it steps down within its first question
         }
         // One of the kill lab's devices coordinates from the start, or since it took over from one that was killed.
@@ -291,6 +291,16 @@ final class ClusterSecondDevice: XCTestCase {
         if let code = what["approve"] as? String {
             guard let action = TestCluster.fields(SettingsManifest.manifest(local: true)).keys.first(where: { $0.hasPrefix("cluster.approve.") }) else { return } // Asked again.
             _ = try await SettingsManifest.handle(["action": action, "approval": ["code": code]], local: true)
+            return try FileManager.default.removeItem(at: file)
+        }
+        // `cantrip cluster standby <device>`, once its probe said that it can and where it is.
+        if let id = what["standby"] as? String {
+            let host = ClusterHost.shared
+            guard host.withKernel({ k in k.device(id).map { $0.capabilities.contains(StandbyFeed.capability) && Succession.address($0) != nil } == true }) == true else { return }
+            await ClusterSettings.probeSelf()
+            let key = try host.deviceKey()
+            _ = try host.withKernel { k in try ClusterCLI.standby(k, id, now: ClusterSettings.now()) { (k.device(k.coordinatorId ?? "")!, key) } }
+            ClusterSettings.refresh()
             return try FileManager.default.removeItem(at: file)
         }
         if let ids = what["voters"] as? [String] {

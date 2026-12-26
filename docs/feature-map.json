@@ -2550,7 +2550,9 @@
         "Tests/ClusterHostTests/ClusterStandbyTwoDevicesXCTests.swift",
         "Tests/ClusterKernelTests/ClusterStandbyXCTests.swift",
         "Sources/Cantrip/Cluster/ClusterTakeover.swift",
-        "Tests/ClusterHostTests/ClusterTakeoverXCTests.swift"
+        "Tests/ClusterHostTests/ClusterTakeoverXCTests.swift",
+        "Tests/ClusterHostTests/ClusterKillLabXCTests.swift",
+        "Scripts/cluster-kill-lab"
       ],
       "navigation": "On the main device's console run cantrip cluster standby <device>. When the main device is lost, run cantrip cluster promote on that device's console, or tap the takeover in Cantrip Agent on a paired iPhone.",
       "driver": "shell-test",

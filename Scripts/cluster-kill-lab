@@ -1,11 +1,13 @@
 #!/bin/bash
-# Phase 3 item 1, measured: kills the coordinator of a throwaway cluster again and again while it writes, once with
-# three hosts and once with two hosts and a witness, both at the same time, each device a process of its own.
+# Phase 3 items 1 and 8, measured: kills the coordinator of a throwaway cluster again and again while it writes: with
+# three hosts, with two hosts and a witness, and with a pair whose standby is then promoted by hand. All at the same time,
+# each device a process of its own. CANTRIP_KILL_LAB_LAYOUTS="pair" (or three-hosts, witness) runs only those.
 #   Scripts/cluster-kill-lab [kills, default 20]     about 15 minutes for 20; one line a round, then the summary
 # Fails unless a new coordinator writes within 30 s (p95), no acknowledged write is lost and none is numbered twice.
+# A pair goes on from the last change that reached its standby, so there only the times count.
 # CANTRIP_KILL_LAB_CLIENTS=<folder> has real clients follow along: the browser page and the Windows app's router start
-# here, for each layout in <folder>/three-hosts and <folder>/witness. CANTRIP_KILL_LAB_APPS_THREE / _WITNESS name the apps
-# ("mac", "iphone", "ipad") that ClusterKillLabClientTests runs beside it. Each must be served again within 60 s of a kill.
+# here, for each layout in <folder>/<layout>. CANTRIP_KILL_LAB_APPS_THREE / _WITNESS / _PAIR name the apps
+# ("mac", "iphone", "ipad") that ClusterKillLabClientTests runs beside it. Each must be served again within 60 s of a kill, or of the promotion.
 # It touches no real cluster: every device has its own folder, port and key, deleted afterwards.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,31 +24,35 @@ logs="$PWD/.build/cluster-kill-lab"
 rm -rf "$logs"
 mkdir -p "$logs"
 export CANTRIP_KILL_LAB="$kills"
-lab() { xcrun xctest -XCTest ClusterHostTests.ClusterKillLabXCTests "$bundle" >"$logs/$1.log" 2>&1; }
 clients="${CANTRIP_KILL_LAB_CLIENTS:-}"
 unset CANTRIP_KILL_LAB_CLIENTS
-followers=()
-if [ -n "$clients" ]; then
-  export CANTRIP_LAB_BROWSER="${CANTRIP_LAB_BROWSER:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
-  for layout in three-hosts witness; do
+layouts="${CANTRIP_KILL_LAB_LAYOUTS:-three-hosts witness pair}"
+followers=() labs=() reports=()
+[ -z "$clients" ] || export CANTRIP_LAB_BROWSER="${CANTRIP_LAB_BROWSER:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+for layout in $layouts; do
+  apps="" how=()
+  case "$layout" in
+    three-hosts) apps="${CANTRIP_KILL_LAB_APPS_THREE:-}" ;;
+    witness) apps="${CANTRIP_KILL_LAB_APPS_WITNESS:-}" how=(CANTRIP_KILL_LAB_WITNESS=1) ;;
+    pair) apps="${CANTRIP_KILL_LAB_APPS_PAIR:-}" how=(CANTRIP_KILL_LAB_PAIR=1) ;;
+    *) echo "No such layout: $layout" >&2; exit 2 ;;
+  esac
+  if [ -n "$clients" ]; then
     mkdir -p "$clients/$layout"
     rm -f "$clients/$layout"/{cluster.json,finish,web.seen,windows.seen}
     (cd Clients/CantripGatewayMac/windows && CANTRIP_KILL_LAB_CLIENTS="$clients/$layout" npx vitest run --maxWorkers 1 tests/cluster-kill-lab-clients.test.ts >"$logs/clients-$layout.log" 2>&1) &
     followers+=($!)
-  done
-fi
-with() { # layout, its apps, then the lab
-  [ -z "$clients" ] || export CANTRIP_KILL_LAB_CLIENTS="$clients/$1" CANTRIP_KILL_LAB_KINDS="web windows${2:+ $2}"
-  CANTRIP_KILL_LAB_LOGS="$logs/$1" lab "$1"
-}
-with three-hosts "${CANTRIP_KILL_LAB_APPS_THREE:-}" & hosts=$!
-CANTRIP_KILL_LAB_WITNESS=1 with witness "${CANTRIP_KILL_LAB_APPS_WITNESS:-}" & witness=$!
+    how+=("CANTRIP_KILL_LAB_CLIENTS=$clients/$layout" "CANTRIP_KILL_LAB_KINDS=web windows${apps:+ $apps}")
+  fi
+  env ${how[@]+"${how[@]}"} "CANTRIP_KILL_LAB_LOGS=$logs/$layout" xcrun xctest -XCTest ClusterHostTests.ClusterKillLabXCTests "$bundle" >"$logs/$layout.log" 2>&1 &
+  labs+=($!)
+  reports+=("$logs/$layout.log")
+done
 failed=0
-wait "$hosts" || failed=1
-wait "$witness" || failed=1
+for one in "${labs[@]}"; do wait "$one" || failed=1; done
 for one in ${followers[@]+"${followers[@]}"}; do wait "$one" || { failed=1; echo "A client's own run failed: $logs/clients-*.log"; }; done
-grep -hE '^LAB|error:' "$logs/three-hosts.log" "$logs/witness.log" || true
+grep -hE '^LAB|error:' "${reports[@]}" || true
 # A run that was skipped or never got to its summary proves nothing.
-[ "$(grep -hcE '^LAB .*: [0-9]+ kills' "$logs/three-hosts.log" "$logs/witness.log" | paste -sd+ - | bc)" = 2 ] || failed=1
+[ "$(cat "${reports[@]}" | grep -cE '^LAB .*: [0-9]+ kills')" = "${#labs[@]}" ] || failed=1
 echo "Logs: $logs"
 exit $failed

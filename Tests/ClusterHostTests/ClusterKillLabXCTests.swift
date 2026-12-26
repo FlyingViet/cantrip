@@ -4,6 +4,7 @@ import XCTest
 
 /// Phase 3 item 1, measured: three voters, each a process of its own, whose coordinator is killed again and again while it
 /// writes. `CANTRIP_KILL_LAB=<kills>` runs it (`Scripts/cluster-kill-lab`); `CANTRIP_KILL_LAB_WITNESS=1` with two hosts and a witness.
+/// `CANTRIP_KILL_LAB_PAIR=1` is item 8: a main device and its standby, which the owner promotes by hand after each kill.
 final class ClusterKillLabXCTests: XCTestCase {
     private struct Node {
         var name: String, port: Int, process: Process? = nil
@@ -15,6 +16,7 @@ final class ClusterKillLabXCTests: XCTestCase {
     private let clients = ProcessInfo.processInfo.environment["CANTRIP_KILL_LAB_CLIENTS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
     private let kinds = (ProcessInfo.processInfo.environment["CANTRIP_KILL_LAB_KINDS"] ?? "").split(separator: " ").map(String.init)
     private let token = UUID().uuidString
+    private let pair = ProcessInfo.processInfo.environment["CANTRIP_KILL_LAB_PAIR"] == "1"
     private let kills = ProcessInfo.processInfo.environment["CANTRIP_KILL_LAB"].flatMap(Int.init) ?? 0
 
     private func folder(_ n: Node) -> URL { dir.appendingPathComponent(n.name) }
@@ -117,6 +119,18 @@ final class ClusterKillLabXCTests: XCTestCase {
         usleep(3_000_000) // Each has the list of devices by now, or it would not follow.
     }
 
+    /// A device's own records, or the copy it keeps as the standby.
+    private func records(_ i: Int, _ name: String) -> ClusterKernel? {
+        guard let file = files(nodes[i], "device-key.json")?.deletingLastPathComponent().appendingPathComponent(name).path, ClusterKernel.exists(file) else { return nil }
+        return try? ClusterKernel(path: file)
+    }
+    /// The other device keeps a copy of what this one records, no more than a second or so behind.
+    private func copied(from i: Int) -> Bool {
+        guard let main = records(i, "kernel.sqlite"), main.standbyId != nil, records(1 - i, "kernel.sqlite") == nil,
+              let head = main.logHead?.seq, let copy = records(1 - i, "standby.sqlite")?.copied, copy.log == main.logHead?.log else { return false }
+        return head - copy.seq < 20
+    }
+
     /// Section 5.1's budget, with nothing going on: the shim and its store together, over a minute.
     private func measureWitness() throws {
         let shim = nodes[2].process!.processIdentifier, text = try String(contentsOf: XCTUnwrap(files(nodes[2], "store.pid")), encoding: .utf8)
@@ -161,10 +175,10 @@ final class ClusterKillLabXCTests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         guard kills > 0, env["CANTRIP_STORE_BINARY"] != nil, env["CANTRIP_WITNESS_BINARY"] != nil else { throw XCTSkip("Scripts/cluster-kill-lab runs this.") }
         let withWitness = env["CANTRIP_KILL_LAB_WITNESS"] == "1", port = Int.random(in: 22_000...43_000)
-        nodes = [Node(name: "desk-a", port: port), Node(name: "desk-b", port: port + 10), Node(name: withWitness ? "witness" : "desk-c", port: port + 20)]
+        nodes = [Node(name: "desk-a", port: port), Node(name: "desk-b", port: port + 10)] + (pair ? [] : [Node(name: withWitness ? "witness" : "desk-c", port: port + 20)])
         try start(0)
         usleep(3_000_000)
-        for i in 1...2 {
+        for i in nodes.indices.dropFirst() {
             try start(i)
             var code = ""
             try wait("a code from \(nodes[i].name)", 60) {
@@ -173,24 +187,32 @@ final class ClusterKillLabXCTests: XCTestCase {
             }
             try tell(0, ["approve": code])
         }
-        try tell(0, ["voters": [nodes[1].name, nodes[2].name]])
+        try tell(0, pair ? ["standby": nodes[1].name] : ["voters": nodes.dropFirst().map(\.name)])
         func whole(_ i: Int) -> Bool {
+            if pair { return copied(from: i) }
             guard let file = files(nodes[i], "status.json"), let at = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date, Date().timeIntervalSince(at) < 15 else { return false }
             let s = json(file)
             return s?["replicated"] as? Bool == true && s?["leads"] as? Bool == true && (s?["ready"] as? [String])?.count == 3
         }
         func leader() -> Int? { nodes.indices.filter { nodes[$0].process?.isRunning == true }.max { (acknowledged(nodes[$0]).last?.epoch ?? 0) < (acknowledged(nodes[$1]).last?.epoch ?? 0) } }
-        try wait("three voters", 90) { whole(0) }
+        try wait(pair ? "the standby's copy" : "three voters", 90) { whole(0) }
         if withWitness { try measureWitness() }
         for n in nodes where n.name != "witness" { try Data().write(to: folder(n).appendingPathComponent("writes")) }
         try wait("the first writes", 30) { leader().map { !acknowledged(nodes[$0]).isEmpty } == true }
 
         try startClients()
-        var times: [Double] = [], waits: [String: [Double]] = [:]
+        var times: [Double] = [], waits: [String: [Double]] = [:], behind: [Int] = []
         for round in 1...kills {
             usleep(UInt32.random(in: 500_000...2_500_000))
-            let old = leader()!, at = Date()
+            let old = leader()!
+            var at = Date()
             kill(old)
+            if pair {
+                usleep(UInt32.random(in: 1_000_000...6_000_000)) // The owner notices, and nothing took over by itself.
+                XCTAssertNil(records(1 - old, "kernel.sqlite"), "a pair never promotes itself")
+                at = Date() // From here on it is the owner's promotion that is measured.
+                try tell(1 - old, ["promote": true])
+            }
             let last = acknowledged(nodes[old]).last!
             var next = old
             try wait("a new coordinator in round \(round)", 60) {
@@ -200,7 +222,8 @@ final class ClusterKillLabXCTests: XCTestCase {
             }
             let first = acknowledged(nodes[next]).first { $0.epoch > last.epoch }!
             times.append(Double(first.at) / 1_000 - at.timeIntervalSince1970)
-            XCTAssertGreaterThan(first.number, last.number, "an acknowledged write is lost")
+            // A pair goes on from the last change that reached the standby; what came after it is kept for review.
+            if pair { behind.append(max(0, last.number + 1 - first.number)); XCTAssertEqual(first.epoch, last.epoch + 1) } else { XCTAssertGreaterThan(first.number, last.number, "an acknowledged write is lost") }
             print("LAB round \(round): \(nodes[old].name) killed after write \(last.number); \(nodes[next].name) wrote \(first.number) in epoch \(first.epoch) after \(String(format: "%.1f", times.last!)) s")
             for kind in kinds {
                 var again: Double?
@@ -209,14 +232,17 @@ final class ClusterKillLabXCTests: XCTestCase {
             }
             if !kinds.isEmpty { print("LAB round \(round) clients: " + kinds.map { "\($0) \(String(format: "%.1f", waits[$0]!.last!)) s" }.joined(separator: ", ")) }
             try start(old)
-            try wait("all three again in round \(round)", 90) { whole(next) }
+            try wait("all of them again in round \(round)", 90) { whole(next) }
         }
         // Over the whole run: each number was given once, and a later epoch only has later ones.
         let all = nodes.flatMap(acknowledged).sorted { $0.number < $1.number }
-        XCTAssertEqual(Set(all.map(\.number)).count, all.count, "a number was acknowledged twice")
-        XCTAssertEqual(all.map(\.epoch), all.map(\.epoch).sorted(), "an old epoch wrote after a new one")
+        if !pair {
+            XCTAssertEqual(Set(all.map(\.number)).count, all.count, "a number was acknowledged twice")
+            XCTAssertEqual(all.map(\.epoch), all.map(\.epoch).sorted(), "an old epoch wrote after a new one")
+        }
         let sorted = times.sorted(), p95 = sorted[min(sorted.count - 1, Int((Double(sorted.count) * 0.95).rounded(.up)) - 1)]
-        print("LAB \(withWitness ? "two hosts and a witness" : "three hosts"): \(kills) kills, \(all.count) acknowledged writes, median \(String(format: "%.1f", sorted[sorted.count / 2])) s, p95 \(String(format: "%.1f", p95)) s, longest \(String(format: "%.1f", sorted.last!)) s")
+        if pair { print("LAB pair: at most \(behind.max()!) of the last writes hadn't reached the standby, in \(behind.filter { $0 > 0 }.count) of \(kills) rounds") }
+        print("LAB \(pair ? "a pair, promoted by hand" : withWitness ? "two hosts and a witness" : "three hosts"): \(kills) kills, \(all.count) acknowledged writes, median \(String(format: "%.1f", sorted[sorted.count / 2])) s, p95 \(String(format: "%.1f", p95)) s, longest \(String(format: "%.1f", sorted.last!)) s")
         XCTAssertLessThan(p95, 30)
         for kind in kinds {
             let all = waits[kind]!.sorted()
