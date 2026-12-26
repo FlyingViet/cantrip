@@ -149,10 +149,12 @@ final class ClusterVotersTwoDevicesXCTests: TwoDevicesTestCase {
         // The main device loses its network and its store at once.
         device.server.stop()
         host.voting.halt()
+        ClusterSettings.refresh() // Something always changes at that moment: it must not start the vote again.
         let lost = Date()
         Self.shared!.limit(4)
         try await wait("steps while nobody coordinates") { self.steps(folder) == 4 }
         XCTAssertNil(kernelOfB(), "control: desk-b hasn't taken over yet")
+        XCTAssertEqual(stores().filter { $0.contains(host.folder.appendingPathComponent("voter").path) }, [], "a halted store stays halted")
         try await wait("desk-b to take over", seconds: 40) { self.kernelOfB()?.coordinatorId == self.other }
         let took = Date().timeIntervalSince(lost)
         print("VOTERS: a new coordinator after \(Int(took * 1000)) ms")
@@ -163,6 +165,7 @@ final class ClusterVotersTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertNil(kernelOfB()?.voterPlan.flatMap { $0.nodes.count == 3 ? nil : "not three" })
 
         // Back again: it can't write under its old epoch, and joins the new one.
+        host.voting.resume()
         ClusterSettings.refresh()
         device.server.start(port: device.port, token: device.token, servesLAN: false)
         XCTAssertThrowsError(try hold("late"))

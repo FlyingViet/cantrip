@@ -238,6 +238,7 @@
   "suite-cluster-takeover": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTakeoverXCTests: a phone that may approve, or the owner at the standby, lets it take over, only after two missed answers of the main device; a device without a copy offers nothing; an approval that is unsigned, changed, late, older, for another device, by another phone or by the standby itself is refused; a removal only the phone knew of comes along; an app that knew only the old main device believes the new one by the grant it shows; a phone removed that way gets no more alerts; a standby that hangs up no longer counts as heard; a voter reports for itself only. Seen failing with the takeover allowed while the main device answers, for any phone, or from another device's page, with the hang-up ignored, with alerts kept for a removed phone, and with a voter believed about another"},
   "suite-cluster-clients-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterClientsTwoDevicesXCTests, two real hosts over HTTP: a client signs in on both with its own key; its removal ends its open stream and its passes on both, while another client's stream goes on; its request for a tab on the other host is taken there with its name, and refused without one, with an unknown one and after its removal"},
   "suite-lan-port-token": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteLANTokenXCTests, a real TLS-PSK connection: after the pairing token was replaced while Remote Control runs, the LAN port takes the new one on the same port and refuses the old one"},
+  "contract-a-halted-voter-stays-halted": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a host that quits halts its vote for good on both hosts: no step under way and no later refresh starts its store again"},
   "contract-a-pin-removes-the-copy-at-once": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a tab that is pinned to its device tells the copier at once, also while a copy is on its way; the two-device test puts the next copy a minute away and waits ten seconds"},
   "contract-store-asks-again-only-what-wrote-nothing": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "both hosts ask the store again after the same three refusals of a hand-over, which wrote nothing, and never after one that may have; both tests check that"},
   "contract-tests-never-touch-the-live-token": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a test process keeps its pairing token in its own scratch home, never in the Keychain item of the live host"},
@@ -1519,6 +1520,24 @@
    ]
   },
   {
+   "id": "halted-voter-starts-again",
+   "title": "A Mac that votes could start the cluster's store again right after Cantrip stopped it to quit: a step under way, or any later change, didn't know about the stop",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-25: GitHub run 51905884398: the main device's store ended at 06:16:44.300 and ran again at 06:16:44.422, its vote went on, so it kept its lease and the other device rightly didn't take over within 40 s. The Windows host already remembered that it was halted. ClusterVotersTwoDevicesXCTests now has something change right after the halt and looks for the store's process: with the fix it passes (2 of 2), and with only the mark taken away it finds the store running again."
+   },
+   "obligations": [
+    "suite-cluster-voters-two-devices",
+    "contract-a-halted-voter-stays-halted"
+   ]
+  },
+  {
    "id": "pinned-tab-copy-stays-until-next-copy",
    "title": "When a tab on another device read private data and had to stay there, its earlier copy on the main device went only when the next copy was due: up to a minute, or ten times as long as the last copy took",
    "refs": {
@@ -2012,6 +2031,7 @@
   {"id": "queue-wait-limit-pending-install", "entry": "queue-starved-by-back-to-back-waits", "kind": "external wait", "summary": "The installed host still holds independent queued handoffs for as long as a tab has a wait running.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a handoff that depends on no running wait leaves the queue of a tab with back-to-back waits within about half an hour (host log: 'was held by this tab's waits')."},
   {"id": "steering-notes-pending-install", "entry": "steering-notes-lost-at-checkpoint", "kind": "external wait", "summary": "The installed host still drops a steering note that arrives while a checkpoint is being written.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a real steering note shows in cantrip tab read with whether it was read, and in the next checkpoint's context."},
   {"id": "cluster-coordinator-failover-not-built", "entry": "cluster-coordinator-failover", "kind": "open gap", "summary": "Built and tested in both hosts, with every kind of client served again after a takeover. Not shown yet: the witness's container image, a takeover approved with Face ID on a real phone, and any of it on an installed cluster. The clients followed on simulators and on the Mac that ran the hosts.", "evidence": "2026-12-25: see the entry.", "closes_when": "The witness's image runs as a voter, and an installed cluster has moved its coordinator once, approved from a phone."},
+  {"id": "halted-voter-starts-again-pending-install", "entry": "halted-voter-starts-again", "kind": "external wait", "summary": "No installed host votes in a cluster or has the change.", "evidence": "2026-12-26: tested with two hosts, a witness and three real stores on one Mac.", "closes_when": "A host with this change is installed."},
   {"id": "pinned-tab-copy-stays-pending-install", "entry": "pinned-tab-copy-stays-until-next-copy", "kind": "external wait", "summary": "The installed host still waits for the next copy.", "evidence": "2026-12-25: tested with two devices in two processes on one Mac.", "closes_when": "A host with this change is installed."},
   {"id": "store-hand-over-refused-a-write-pending-install", "entry": "store-hand-over-refused-a-write", "kind": "external wait", "summary": "No installed host votes in a cluster or has the change.", "evidence": "2026-12-25: tested with stand-in stores on both hosts and with three real stores on the Windows host's client.", "closes_when": "A host with this change is installed."},
   {"id": "lan-port-keeps-old-token-pending-install", "entry": "lan-port-keeps-old-token", "kind": "external wait", "summary": "The installed host's LAN port still keeps the old token's key after a replacement.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "After an install, a client paired after a token replacement connects on the LAN without a restart."},

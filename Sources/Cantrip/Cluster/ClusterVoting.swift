@@ -14,6 +14,8 @@ final class ClusterVoting: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var changed: (@Sendable () -> Void)?
     private var made: VoterStore?
+    /// Cantrip quits: a step under way, or a change that is still told, must not start the store again.
+    private var halted = false
 
     // Shared with the routes and the heartbeat, under `lock`.
     private var seatNow: CoordinatorSeat?
@@ -79,7 +81,7 @@ final class ClusterVoting: @unchecked Sendable {
         lock.withLock { (self.member, self.changed) = (member, changed) }
         guard needed else { return }
         lock.withLock {
-            guard timer == nil else { return }
+            guard !halted, timer == nil else { return }
             let t = DispatchSource.makeTimerSource(queue: queue)
             t.schedule(deadline: .now(), repeating: 1, leeway: .milliseconds(100))
             t.setEventHandler { [weak self] in self?.tick() }
@@ -98,8 +100,18 @@ final class ClusterVoting: @unchecked Sendable {
 
     /// Cantrip quits: the vote pauses with it. The files stay.
     func halt() {
-        guard let made = lock.withLock({ () -> VoterStore? in timer?.cancel(); timer = nil; return made }) else { return }
-        made.halt()
+        lock.withLock {
+            halted = true
+            timer?.cancel()
+            timer = nil
+        }
+        if folderExists { store.halt() }
+    }
+
+    /// Undoes `halt`, for a test whose device comes back in the same process. `refresh` starts the vote again.
+    func resume() {
+        lock.withLock { halted = false }
+        store.resume()
     }
 
     /// This device votes no more, or left its cluster.

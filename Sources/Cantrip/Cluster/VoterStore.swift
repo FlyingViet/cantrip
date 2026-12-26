@@ -70,11 +70,13 @@ final class VoterStore: @unchecked Sendable {
 
     // MARK: The process
 
+    private var halted = false
     private var running: Running? { (try? PrivateFile.read(Running.self, from: file("running.json"))) ?? nil }
 
     /// Called every second while this device votes: starts the store, and again when it ended or the list is another one.
     func run(_ p: VoterPlan, me: String) throws {
         try lock.withLock {
+            guard !halted else { return }
             let now = running
             if let process, process.isRunning, now?.generation == p.generation {
                 if Date().timeIntervalSince(started) > 60 { pause = 1 }
@@ -132,8 +134,9 @@ final class VoterStore: @unchecked Sendable {
         return URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath().lastPathComponent == binary.resolvingSymlinksInPath().lastPathComponent
     }
 
-    /// Cantrip quits: the vote pauses with it.
-    func halt() { lock.withLock { end() } }
+    /// Cantrip quits: the vote pauses with it, and nothing starts the store again.
+    func halt() { lock.withLock { halted = true; end() } }
+    func resume() { lock.withLock { halted = false } }
 
     /// This device votes no more: the store ends, and everything it held goes.
     func erase() {

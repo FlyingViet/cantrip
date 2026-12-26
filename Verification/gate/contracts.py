@@ -798,6 +798,18 @@ CONTRACTS = [
          '"store not ready"])', '"store not ready", "leadership lost while committing log"])'),
     ),
     Contract(
+        "contract-a-halted-voter-stays-halted",
+        "once a host halts its vote to quit, neither a step under way nor a later refresh starts the store again, on both "
+        "hosts; the test with a real witness refreshes right after the halt and looks for the process",
+        [("Sources/Cantrip/Cluster/ClusterVoting.swift", ["guard !halted, timer == nil else { return }", "            halted = true\n"]),
+         ("Sources/Cantrip/Cluster/VoterStore.swift", ["try lock.withLock {\n            guard !halted else { return }", "halted = true; end()"]),
+         ("Clients/CantripGatewayMac/windows/src/main/host/cluster/voting.ts", ["if (this.halted || this.timer || !this.needed) return;"]),
+         ("Clients/CantripGatewayMac/windows/src/main/host/cluster/voterStore.ts", ["if (this.halts !== halts) return;"]),
+         ("Tests/ClusterHostTests/ClusterVotersTwoDevicesXCTests.swift",
+          ["host.voting.halt()\n        ClusterSettings.refresh()", '[], "a halted store stays halted")'])],
+        ("Sources/Cantrip/Cluster/VoterStore.swift", "guard !halted else { return }", ""),
+    ),
+    Contract(
         "contract-a-pin-removes-the-copy-at-once",
         "a tab that may not leave its device any more tells the copier at once, also while a copy is on its way, so an "
         "earlier copy doesn't wait for the time of the next one; the two-device test sets that a minute away and waits ten seconds",
