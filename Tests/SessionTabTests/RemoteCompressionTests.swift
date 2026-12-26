@@ -147,12 +147,19 @@ extension SessionTabTests {
         let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         let start = source.range(of: "    // GET answers the Mac tagged")!
         let end = source.range(of: "    function pair(show)", range: start.upperBound..<source.endIndex)!
+        // Every request goes through the cluster's part of the page, which changes nothing without a cluster.
+        let insertion = #"\(RemoteControlServer.webAppClusterScript)"#
+        let slice = source[start.lowerBound..<end.lowerBound]
+        precondition(slice.contains(insertion), "the page's reads go through the cluster's part")
+        let page = slice.replacingOccurrences(of: insertion, with: RemoteControlServer.webAppClusterScript)
         let context = JSContext()!
         context.exceptionHandler = { _, error in fatalError(error!.toString()) }
         context.evaluateScript("""
         let token="fixture",uiNavigating=false,sidebarLayout=false,uiActiveWrites=0,uiMutationWarning="";
         function scheduleUIReload(){}
         function setTimeout(){return 1} function clearTimeout(){}
+        const location={origin:"https://desk.example"},window={},navigator={userAgent:""},indexedDB={open(){throw Error("nothing kept")}};
+        class TextEncoder{encode(){return []}}
         class AbortController{constructor(){this.signal={aborted:false,addEventListener(){},removeEventListener(){}}}abort(){}}
         let body='{"sessions":[{"id":"tab-1","title":"Garden"}]}',failNext=false;const sent=[],statuses=[],results=[],errors=[];
         const tag=text=>'W/"'+text.length+'"';
@@ -161,7 +168,7 @@ extension SessionTabTests {
           failNext=false;statuses.push(answer.status);
           return Promise.resolve({status:answer.status,ok:answer.status>=200&&answer.status<300,
             headers:{get:name=>name.toLowerCase()==="etag"?answer.etag:null},text:()=>Promise.resolve(answer.text)})}
-        \(source[start.lowerBound..<end.lowerBound])
+        \(page)
         async function run(){
           const read=async()=>{try{results.push((await api("/api/v1/sessions")).sessions[0].title)}catch(e){errors.push(e.message)}};
           await read();await read();
