@@ -298,12 +298,16 @@ describe("the packaged cantrip-member", () => {
     child.stderr.on("data", (d) => (output += d));
     cleanups.push(() => void child.kill("SIGKILL"));
     const epoch = () => (JSON.parse(readFileSync(join(state, "membership.json"), "utf8")) as Membership).epoch;
+    const states = () => [...output.matchAll(/ state (\S+)/g)].map((m) => m[1]);
+    // It saves the answer first and prints its state after that, so the file alone doesn't mean the line is out.
     await vi.waitFor(() => {
-      if (child.exitCode === null) expect(epoch(), output).toBe(7);
+      if (child.exitCode !== null) return;
+      expect(epoch(), output).toBe(7);
+      expect(states(), output).toContain("ready");
     }, { timeout: 25_000, interval: 100 });
     expect(child.exitCode, output).toBeNull();
     expect(asked).toBeGreaterThan(answers.length);
-    expect([...output.matchAll(/ state (\S+)/g)].map((m) => m[1])).toEqual(["unreachable", "ready"]);
+    expect(states()).toEqual(["unreachable", "ready"]);
     expect((JSON.parse(sent) as { probe: ProbeReport }).probe.details.build).toBe(BUILD);
   });
 
