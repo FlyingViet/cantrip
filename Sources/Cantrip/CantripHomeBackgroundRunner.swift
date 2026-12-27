@@ -586,15 +586,18 @@ final class CantripHomeBackgroundRunner {
             text = session.messages.last { $0.role == .error }?.text ?? "The run failed."
         }
         Log.write("home: background run \(jobID.uuidString) finished: \(status)")
+        let unsaved = session.cantripHomeUnsavedSummary
+        if let unsaved { Log.write("home: background run \(jobID.uuidString): \(unsaved.prefix(300))") }
         let cards = session.messages.last { $0.role == .assistant }?.cardDocuments(linkPreviews: false) ?? []
         MainThreadWork.step("home-run.complete") {
-            store.complete(runID: jobID, status: status, summary: text, cards: cards)
+            store.complete(runID: jobID, status: status, summary: text, unsaved: unsaved, cards: cards)
         }
         if let owner = session.ownerAgentID, session.isFamiliarBot, let taskID,
            store.tasks.contains(where: { $0.id == taskID && $0.ownerAgentID == owner }),
            let agent = SpecialistAgentStore.shared.agent(id: owner) {
             manager?.ensureAgentSession(for: agent).deliverBotResult(
-                jobID: jobID, title: finishedJob?.label ?? "Routine", status: status, summary: text
+                jobID: jobID, title: finishedJob?.label ?? "Routine", status: status,
+                summary: [unsaved, text].compactMap { $0 }.joined(separator: "\n\n")
             )
         }
         if let taskID {

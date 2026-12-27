@@ -645,7 +645,8 @@ so they hold whichever backend runs Home. Cantrip validates every task, record,
 handoff and artifact block (tolerating common JSON slips). When a block is
 invalid, or a task or handoff prompt leans on the conversation instead of
 standing alone, it asks the same model once, inside the same reply, for a
-corrected block. Handoffs are briefs (goal, context, constraints, done-when)
+corrected block. What still isn't saved after that is named, with the reason, in
+front of a background run's saved result. Handoffs are briefs (goal, context, constraints, done-when)
 that Cantrip turns into a standalone tab prompt with the user's own message.
 
 Before each tool runs in Home (Copilot, Claude Code or a local

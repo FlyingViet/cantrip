@@ -136,6 +136,8 @@
   "suite-smart-tier-classifier-cost": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierClassifierCostXCTests: the real classifier takes a small part of the character search's CPU time on a prompt of a million characters, with the same decision for over 1,000 prompts"},
   "suite-watch-internet-route": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "WatchInternetRouteXCTests: turning off the watch's internet route on a running server also closes the connections that came in on it"},
   "suite-pairing-token-replacement": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "PairingTokenReplacementXCTests: a running server answers the request that replaces the pairing token before the old token's connections close"},
+  "contract-home-run-result-names-unsaved": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a finished Home run hands what it did not save to both saved results, apart from the model's own summary"},
+  "suite-home-unsaved-records": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeUnsavedRecordsXCTests: on the real Home store, runner and session, a background task run whose record changes were refused twice, whose correction failed, or whose correction left changes out says so with the reason in both of its saved results; a corrected block is saved; a refused block changes nothing; every missing record ID is named"},
   "suite-failover-summary": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FailoverSummaryXCTests: a resumed run that fails again on its only backend shows that backend's error, not that every backend failed"},
   "suite-muse-demo-send": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MuseDemoXCTests: Muse's demo script takes the arguments the real bridge passes to send"},
   "suite-maintenance-command-exit": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MaintenanceCommandExitXCTests: 40 commands that exit after their output was handed on all end, and a failed one reports its status and output"},
@@ -2086,6 +2088,24 @@
    ]
   },
   {
+   "id": "home-run-refused-records-reported-as-saved",
+   "title": "A Home background task run whose record changes were refused, and refused again after its one correction, was saved as succeeded with a summary that said the records were updated; the refusal didn't name the wrong record ID",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-26, Mac mini. The CLI's own transcript of the run shows that the first block had one record ID put together from three real ones; the correction came 41 s later with the same 7 changes and another ID wrong by one digit, and Cantrip refused it whole with the same nameless message. That refusal was added to the reply, but a reply with a Summary: section is saved without Cantrip's notices. Negative control: with the runner not passing on what was unsaved and the old message, 5 of the 6 tests fail; the sixth, a corrected block that is saved, passed before too."
+   },
+   "obligations": [
+    "suite-home-unsaved-records",
+    "contract-home-run-result-names-unsaved"
+   ]
+  },
+  {
    "id": "refused-wait-notice-still-in-delivery",
    "title": "A waiter notice the running turn refused went back in the queue but still counted as being delivered until the run history was saved: a later notice with the same title didn't replace it, and a step that read its result didn't drop it, so the tab could handle one result twice",
    "refs": {
@@ -2761,6 +2781,14 @@
    "summary": "No installed host cuts long turns earlier yet, and the saving on live project turns is not measured.",
    "evidence": "2026-12-23: replayed on three recorded turns only; the replay counts the extra checkpoints but not files the agent reads again after one.",
    "closes_when": "48 hours after a host with this change is installed, `cantrip telemetry` shows cached tokens per project turn below 2,422,733 (median) and 48,039,749 (p95) with no fewer turns completed per day."
+  },
+  {
+   "id": "home-unsaved-records-pending-install",
+   "entry": "home-run-refused-records-reported-as-saved",
+   "kind": "external wait",
+   "summary": "No installed host reports a run's refused record changes in its saved result yet.",
+   "evidence": "2026-12-26: not in an installed build.",
+   "closes_when": "A host with this change is installed."
   },
   {
    "id": "telemetry-cost-window-pending-install",

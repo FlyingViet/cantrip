@@ -1201,6 +1201,16 @@ CONTRACTS = [
         ("Tests/SessionTabTests/CopilotSteeringTests.swift", "manager.adopt(chat)", "manager.sessions = [chat]"),
     ),
     Contract(
+        "contract-home-run-result-names-unsaved",
+        "a finished Home run hands what it did not save to both saved results, apart from the model's own summary",
+        [("Sources/Cantrip/CantripHomeBackgroundRunner.swift",
+          ["let unsaved = session.cantripHomeUnsavedSummary",
+           "store.complete(runID: jobID, status: status, summary: text, unsaved: unsaved, cards: cards)"]),
+         ("Sources/Cantrip/CantripHome.swift",
+          ["[modelNote, unsaved, result].compactMap { $0 }", "[modelNote, unsaved, clipped].compactMap { $0 }"])],
+        ("Sources/Cantrip/CantripHomeBackgroundRunner.swift", "unsaved: unsaved, cards: cards", "cards: cards"),
+    ),
+    Contract(
         "contract-refused-notice-requeued-at-once",
         "a message the turn refused stops counting as being delivered when it goes back in the queue, not after the save that follows",
         [("Sources/Cantrip/ChatSession.swift",

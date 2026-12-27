@@ -1593,6 +1593,9 @@ final class CantripHomeStore: ObservableObject {
               var workspace = tasks[taskIndex].workspace else {
             throw CantripHomeError(404, "Task workspace not found.")
         }
+        let missing = batch.changes.compactMap(\.id).filter { id in !workspace.records.contains { $0.id == id } }
+        guard missing.isEmpty else { throw workspace.recordsNotFound(missing) }
+        let previous = tasks[taskIndex]
         for change in batch.changes {
             switch change.operation {
             case .upsert:
@@ -1600,7 +1603,7 @@ final class CantripHomeStore: ObservableObject {
                     guard let recordIndex = workspace.records.firstIndex(where: {
                         $0.id == recordID
                     }) else {
-                        throw CantripHomeError(404, "Task record not found.")
+                        throw workspace.recordsNotFound([recordID])
                     }
                     var merged = workspace.records[recordIndex].values
                     for (key, value) in change.values ?? [:] { merged[key] = value }
@@ -1632,7 +1635,7 @@ final class CantripHomeStore: ObservableObject {
         }
         tasks[taskIndex].workspace = workspace
         tasks[taskIndex].updatedAt = Date()
-        try persistTasks()
+        do { try persistTasks() } catch { tasks[taskIndex] = previous; throw error }
         return (tasks[taskIndex], batch.changes.count)
     }
 
@@ -1646,7 +1649,7 @@ final class CantripHomeStore: ObservableObject {
         }
         if let recordID {
             guard let recordIndex = workspace.records.firstIndex(where: { $0.id == recordID }) else {
-                throw CantripHomeError(404, "Task record not found.")
+                throw workspace.recordsNotFound([recordID])
             }
             var merged = workspace.records[recordIndex].values
             for (key, value) in values { merged[key] = value }
@@ -1687,7 +1690,7 @@ final class CantripHomeStore: ObservableObject {
             throw CantripHomeError(404, "Task workspace not found.")
         }
         guard let recordIndex = workspace.records.firstIndex(where: { $0.id == recordID }) else {
-            throw CantripHomeError(404, "Task record not found.")
+            throw workspace.recordsNotFound([recordID])
         }
         workspace.records.remove(at: recordIndex)
         tasks[taskIndex].workspace = workspace
@@ -2108,7 +2111,7 @@ final class CantripHomeStore: ObservableObject {
         }
     }
 
-    func complete(runID: UUID, status: String, summary: String, cards: [CardDocument] = []) {
+    func complete(runID: UUID, status: String, summary: String, unsaved: String? = nil, cards: [CardDocument] = []) {
         var model: String?
         var modelNote: String?
         if let run = backgroundRuns.firstIndex(where: { $0.id == runID }) {
@@ -2122,7 +2125,7 @@ final class CantripHomeStore: ObservableObject {
             let result = CantripHomeDelegations.summarySection(summary)
                 ?? summary.trimmingCharacters(in: .whitespacesAndNewlines)
             backgroundRuns[run].summary = String(
-                (modelNote.map { "\($0)\n\n\(result)" } ?? result).prefix(4_000)
+                [modelNote, unsaved, result].compactMap { $0 }.joined(separator: "\n\n").prefix(4_000)
             )
             persistBackgroundRuns()
         }
@@ -2141,7 +2144,7 @@ final class CantripHomeStore: ObservableObject {
         tasks[index].runs.insert(.init(
             id: runID, startedAt: tasks[index].lastRunAt ?? finished,
             finishedAt: finished, status: status,
-            summary: modelNote.map { "\($0)\n\(clipped)" } ?? clipped, model: model,
+            summary: [modelNote, unsaved, clipped].compactMap { $0 }.joined(separator: "\n"), model: model,
             cards: cards.isEmpty ? nil : cards
         ), at: 0)
         if tasks[index].runs.count > 20 { tasks[index].runs.removeLast(tasks[index].runs.count - 20) }
@@ -2663,11 +2666,10 @@ extension ChatSession {
             if let index = messages.firstIndex(where: { $0.id == correction.messageID }) {
                 messages[index].text = correction.prefix
             }
-            cantripHomeNotices += cantripHomeHeldFailures
+            reportUnsavedHomeBlocks(cantripHomeHeldFailures)
             cantripHomeHeldFailures = []
         }
-        let failures = runCantripHomeBlockPass(lintBlocking: false)
-        cantripHomeNotices += failures.map(\.notice)
+        reportUnsavedHomeBlocks(runCantripHomeBlockPass(lintBlocking: false))
         guard let index = messages.lastIndex(where: { $0.role == .assistant }) else { return nil }
         let text = messages[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cantripHomeNotices.isEmpty else { return text }
@@ -2730,12 +2732,15 @@ extension ChatSession {
                 notices.append(try saveCantripHomeBlock(block, lintBlocking: lintBlocking, messageIndex: index))
             } catch {
                 let message = CantripHomeProtocol.describe(error)
-                let item = [.artifact, .muse, .view, .space, .suggestion, .goal, .queue, .restart].contains(block.kind) ? block.kind.item : "task"
+                let item = [.artifact, .muse, .view, .space, .suggestion, .goal, .queue, .restart, .records].contains(block.kind) ? block.kind.item : "task"
                 let notice = "Could not save \(item): \(message)"
+                let failure = CantripHomeBlockFailure(kind: block.kind, payload: block.payload, message: message, notice: notice)
                 if CantripHomeProtocol.isCorrectable(error) {
-                    failures.append(.init(kind: block.kind, payload: block.payload, message: message, notice: notice))
+                    failures.append(failure)
                 } else {
                     notices.append(notice)
+                    // Something this run may never do is not a change it lost.
+                    if (error as? CantripHomeError)?.status != 403 { cantripHomeUnsaved.append(failure) }
                 }
             }
         }
@@ -2755,7 +2760,7 @@ extension ChatSession {
             } else if let original = messages.firstIndex(where: { $0.id == correction.messageID }) {
                 messages[original].text = correction.prefix
             }
-            if blocks.isEmpty { cantripHomeNotices += cantripHomeHeldFailures }
+            reportUnsavedHomeBlocks(CantripHomeUnsavedBlocks.unanswered(cantripHomeHeldFailures, by: blocks, refused: failures))
             cantripHomeHeldFailures = []
         }
         if text != messages[index].text { messages[index].text = text }

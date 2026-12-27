@@ -1101,11 +1101,11 @@ extension ChatSession {
         let failures = runCantripHomeBlockPass(lintBlocking: canCorrect)
         guard canCorrect, !failures.isEmpty, let kind = runningBackendKind,
               let index = messages.lastIndex(where: { $0.role == .assistant }) else {
-            cantripHomeNotices += failures.map(\.notice)
+            reportUnsavedHomeBlocks(failures)
             return false
         }
         cantripHomeCorrectionSpent = true
-        cantripHomeHeldFailures = failures.map(\.notice)
+        cantripHomeHeldFailures = failures
         cantripHomeCorrection = (messages[index].id, messages[index].text)
         messages[index].text += "\n\n"
         Log.write("home: asking \(kind.rawValue) to correct \(failures.count) block(s): "

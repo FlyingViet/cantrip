@@ -336,8 +336,10 @@ final class ChatSession: ObservableObject {
     var cantripHomeShadowTools: CantripHomeShadowTools?
     /// Home confirmations and refusals waiting to be appended to this run's reply.
     var cantripHomeNotices: [String] = []
-    /// Refusals held while Home corrects its blocks; replaced if the correction saves blocks.
-    var cantripHomeHeldFailures: [String] = []
+    /// Refusals held while Home corrects its blocks; each stands unless the correction answers it.
+    var cantripHomeHeldFailures: [CantripHomeBlockFailure] = []
+    /// Blocks of this run that Cantrip refused for good; a background run's result says so.
+    var cantripHomeUnsaved: [CantripHomeBlockFailure] = []
     /// The reply as it stood before Cantrip asked for corrected blocks.
     var cantripHomeCorrection: (messageID: UUID, prefix: String)?
     /// Each run gets one correction turn.
@@ -1712,6 +1714,7 @@ final class ChatSession: ObservableObject {
             cantripHomeCorrectionSpent = false
             cantripHomeCorrection = nil
             cantripHomeHeldFailures = []
+            cantripHomeUnsaved = []
         }
         runningBackendKind = backendKind
         currentRunFallback = target

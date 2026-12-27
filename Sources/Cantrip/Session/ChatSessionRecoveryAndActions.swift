@@ -972,6 +972,7 @@ extension ChatSession {
         let isShadow = cantripHomeShadow != nil
         let runCards = isCantripHomeBackground && !isShadow ? beginRunCards() : nil
         let reply = processCantripHomeBlocks()
+        markCompletionUnsaved()
         let hasPendingRichCard = !isLocalPrivate && !isShadow && !isLocalOnlyConsolidation ? processRichCards() : false
         if let completion = pendingTurnCompletion {
             var visibleSummary = messages.last(where: { $0.role == .assistant })?.text
