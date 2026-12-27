@@ -206,7 +206,8 @@ enum PendingUpdate {
         return identity(of: path) != launchedExecutable
     }
 
-    private static func notNewerProblem(pending: URL, installed: URL) -> String? {
+    /// Why the next launch would discard `pending` as no newer than `installed`; nil when it would take it.
+    static func notNewerProblem(pending: URL, installed: URL) -> String? {
         guard let pendingDate = buildDate(of: pending),
               let installedDate = buildDate(of: installed),
               pendingDate <= installedDate else { return nil }

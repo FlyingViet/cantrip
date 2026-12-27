@@ -203,11 +203,13 @@ final class UpgradeKeeper {
     }
 
     /// This device still has the build before (stopped, or another device was the only one asked for): the update
-    /// that was staged here is staged again. Not one that failed somewhere.
+    /// that was staged here is staged again. Not one that failed somewhere, nor one this device has moved past
+    /// meanwhile: it would be offered as an update to a lower version.
     private func putBack(_ u: ClusterUpgrade) {
         let kept = UpgradePackage.app(u.build.digest), pending = PendingUpdate.pendingURL(for: agent.app)
         guard agent.build != u.build.id, !u.devices.values.contains(where: { $0.step == .failed || ($0.attempt > 1 && $0.step != .done) }),
               FileManager.default.fileExists(atPath: kept.path), !FileManager.default.fileExists(atPath: pending.path) else { return }
+        if let problem = PendingUpdate.notNewerProblem(pending: kept, installed: agent.app) { return Log.write("upgrade: \(u.build.id) isn't staged here again: \(problem)") }
         do {
             try FileManager.default.moveItem(at: kept, to: pending)
             Log.write("upgrade: \(u.build.id) is staged here again")

@@ -336,6 +336,29 @@ final class ClusterUpgradeRolloutXCTests: XCTestCase {
         try await ready()
     }
 
+    /// The coordinator got a newer build while the rollout was open: when it ends, the older one isn't staged there again.
+    func testHARolloutThatEndsLeavesNoOlderBuildStagedOnADeviceThatMovedOn() async throws {
+        for d in [b, c] { try hold(d, true) }
+        let build = try stage(), pending = PendingUpdate.pendingURL(for: a.app)
+        try await begin(build)
+        try await wait("the rollout to keep the build") { !self.packages().isEmpty && !FileManager.default.fileExists(atPath: pending.path) && self.step(self.b)?.step == .held && self.step(self.c)?.step == .held }
+        let newer = try stage()
+        try Self.run("/usr/bin/pkill", ["-KILL", "-f", "\(Self.dir.lastPathComponent)/\(a.name)/"])
+        try Self.launch(a)
+        try await wait("the coordinator to run the newer build") { self.a.launches.last?.hasSuffix(newer) == true }
+        try await wait("it to serve") { await self.get(self.a) == 200 }
+        XCTAssertEqual(a.installed, newer)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pending.path))
+        for d in [b, c] { try hold(d, false) }
+        try await wait("the rollout to end", seconds: 120) { self.upgrade?.state == .done }
+        XCTAssertEqual(step(a)?.step, .separate)
+        XCTAssertEqual([b.installed, c.installed], [build, build])
+        try await wait("the rollout's files to be cleared") { self.packages().isEmpty }
+        XCTAssertNil(PendingUpdate.buildIdentity(of: pending), "a build older than the running one is staged")
+        XCTAssertEqual(a.installed, newer)
+        try await ready()
+    }
+
     /// The update the owner had staged is back beside the coordinator's app, and nothing else of the rollout is left.
     func offeredAgain(_ build: String) async throws {
         try await wait("the rollout's files to be cleared") { self.packages().isEmpty }
