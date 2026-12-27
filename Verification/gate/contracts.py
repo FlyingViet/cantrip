@@ -891,6 +891,20 @@ CONTRACTS = [
          "                simulators: StorageUpkeep.findSimctl() ? simulators : nil,\n"),
     ),
     Contract(
+        "contract-simulator-pool-own-launchd",
+        "the pool's one test for a simulator in use leaves out the simulator's own launchd, matched whole, and "
+        "acquire and the cleanup both ask it",
+        [("Sources/Cantrip/SimulatorPool.swift",
+          ["commandLines.contains { $0.contains(udid) && !isOwnLaunchd($0, of: udid) }",
+           'line.hasPrefix("launchd_sim /")',
+           'line.hasSuffix("/CoreSimulator/Devices/\\(udid)/data/var/run/launchd_bootstrap.plist")',
+           "func inUse(_ udid: String) -> Bool { isUsed(udid, by: lines) }",
+           "inUse: { isUsed($0, by: lines) }",
+           "!isUsed(device.udid, by: lines) else { continue }"])],
+        ("Sources/Cantrip/SimulatorPool.swift",
+         "$0.contains(udid) && !isOwnLaunchd($0, of: udid)", "$0.contains(udid)"),
+    ),
+    Contract(
         "contract-remote-snapshot-home-list-off-main",
         "a snapshot publish encodes no Home task list itself: RemoteHomeTasksPublisher reuses the encoded lists or "
         "encodes them on its queue, and sends homeRevisions only with a snapshot that has the list",

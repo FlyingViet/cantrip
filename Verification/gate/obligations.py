@@ -1593,6 +1593,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "the host's real 5-minute free-space check looks for simctl zero times on the main thread, and each "
               "cleanup looks once, off it: Xcode missing skips the simulator step, installed since sweeps, removed "
               "since skips again"),
+        suite("suite-simulator-pool-idle", ["SimulatorPoolIdleXCTests"],
+              "the real pool over a scripted simctl: a booted simulator with no lease whose only process is its own "
+              "launchd is shut down past the idle time and handed out by acquire; xcodebuild, Maestro, simctl, an app "
+              "running in it, near misses of that launchd line and a live lease each still protect it"),
         suite("suite-main-thread-work-named", ["MainThreadWorkXCTests"],
               "a step of a quarter second or longer on the main thread is reported by name, a quick one or one off "
               "the main thread isn't, and a real Home run retired while the database is held names the step that "

@@ -368,7 +368,7 @@ enum SimulatorPool {
         var store = Store.standard
         var simctl = Simctl.system
         /// Every running process's command line: one naming a simulator's UDID (xcodebuild,
-        /// Maestro, simctl) is using it.
+        /// Maestro, simctl) is using it (`isUsed`).
         var commandLines: () -> [String] = { StorageUpkeep.ProcessSnapshot.current().commandLines }
         var now: () -> Date = Date.init
         var policy = Policy.standard()
@@ -622,6 +622,20 @@ enum SimulatorPool {
         }
     }
 
+    /// Whether a running process uses the simulator: its command line names the UDID, and it isn't
+    /// the simulator's own launchd, which names it for as long as the simulator is booted.
+    static func isUsed(_ udid: String, by commandLines: [String]) -> Bool {
+        commandLines.contains { $0.contains(udid) && !isOwnLaunchd($0, of: udid) }
+    }
+
+    /// Exactly `launchd_sim /…/CoreSimulator/Devices/<UDID>/data/var/run/launchd_bootstrap.plist`,
+    /// the one process CoreSimulator itself starts with the UDID in its arguments.
+    private static func isOwnLaunchd(_ line: String, of udid: String) -> Bool {
+        line.hasPrefix("launchd_sim /")
+            && line.hasSuffix("/CoreSimulator/Devices/\(udid)/data/var/run/launchd_bootstrap.plist")
+            && line.components(separatedBy: udid).count == 2
+    }
+
     private static func duration(_ seconds: TimeInterval) -> String {
         seconds < 90 ? "\(Int(seconds)) seconds" : "\(Int((seconds / 60).rounded())) minutes"
     }
@@ -636,7 +650,7 @@ enum SimulatorPool {
         let now = c.now()
         var devices = try c.simctl.devices()
         let lines = c.commandLines()
-        func inUse(_ udid: String) -> Bool { lines.contains { $0.contains(udid) } }
+        func inUse(_ udid: String) -> Bool { isUsed(udid, by: lines) }
         reap(&state, now: now, simctl: c.simctl, inUse: inUse)
         let lifetime = (hours ?? (tab == nil ? defaultLeaseHours : tabLeaseHours)) * 3_600
         func done(_ acquired: Acquired) -> Attempt {
@@ -1016,7 +1030,7 @@ enum SimulatorPool {
             let lines = c.commandLines()
             let now = c.now()
             func work(_ state: inout State) {
-                if !dryRun { reap(&state, now: now, simctl: c.simctl, inUse: { udid in lines.contains { $0.contains(udid) } }) }
+                if !dryRun { reap(&state, now: now, simctl: c.simctl, inUse: { isUsed($0, by: lines) }) }
                 let live = Set(state.leases.filter { $0.expiresAt > now }.map(\.udid))
                 report.leased = live.count
                 report.simulators = devices.count
@@ -1026,7 +1040,7 @@ enum SimulatorPool {
                 let leavingMembers = leaving(state, devices: devices, phoneKey: canonicalPhone)
                 let idle = Double(o.idleBootMinutes) * 60
                 for device in devices {
-                    guard !live.contains(device.udid), !lines.contains(where: { $0.contains(device.udid) }) else { continue }
+                    guard !live.contains(device.udid), !isUsed(device.udid, by: lines) else { continue }
                     let age = now.timeIntervalSince(device.lastUsed ?? .distantPast)
                     if state.isTemporary(device) {
                         let made = state.temporaries[device.udid] ?? device.lastUsed ?? .distantPast

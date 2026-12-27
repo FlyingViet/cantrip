@@ -123,6 +123,8 @@
   "suite-gate-package-clones": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GatePackageClonesXCTests: the real cleanup keeps a SwiftPM folder that a gate snapshot points into, or that a snapshot or worktree has a used copy of, and removes an unused one; a real gate run restores missing package files before it builds, puts a gate off as this Mac's problem when nobody has the package, and still fails a code error"},
   "contract-cleanup-asks-who-uses-package-clones": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the cleanup asks who uses a checkout's SwiftPM folder before removing it, clones are repaired to use their own files, and gate runs restore packages first"},
   "suite-storage-upkeep-xcrun-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StorageUpkeepMainThreadXCTests: the real free-space check (StorageUpkeepStatus.checkFreeSpace) looks for simctl zero times on the main thread, and each real cleanup looks once off it, so Xcode being installed or removed is still noticed"},
+  "suite-simulator-pool-idle": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SimulatorPoolIdleXCTests: the real pool over a scripted simctl shuts down, and hands out, a booted simulator with no lease whose only process is its own launchd; xcodebuild, Maestro, simctl, an app running in it, near misses of that launchd line and a live lease each still protect it; negative control: counting the simulator's own launchd as a user again fails the tidy, acquire and expired-lease tests"},
+  "contract-simulator-pool-own-launchd": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "The pool's one test for a simulator in use leaves out the simulator's own launchd, matched whole, and acquire and the cleanup both ask it"},
   "contract-storage-upkeep-xcrun-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "StorageUpkeep.Configuration.standard() runs no command; run() asks for simctl when it reaches the simulator step"},
   "suite-session-tab-runner": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-session-tabs-runner: the runner of make test-session-tabs names a stand-in test that fails, hangs, exits or throws, and still runs the ones after it"},
   "contract-session-tabs-use-the-runner": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "make test-session-tabs runs its tests through SuiteRunner and exits with an error when one failed"},
@@ -2199,9 +2201,28 @@
    "obligations": [
     "suite-mail-refresh-relaunch"
    ]
+  },
+  {
+   "id": "simulator-pool-booted-always-busy",
+   "title": "A pool simulator left booted without a lease was never shut down, and acquire called it busy and made a copy: its own launchd names its UDID, which counted as someone using it",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-27: a pool iPhone Duo had been booted for four and a half days with no lease while cantrip sim tidy --dry-run said 'Nothing to tidy'; the only process naming it was its own launchd_sim. Broken implementation, caught: with the own-launchd check taken out, the tidy, acquire and expired-lease tests fail."
+   },
+   "obligations": [
+    "suite-simulator-pool-idle",
+    "contract-simulator-pool-own-launchd"
+   ]
   }
  ],
  "unresolved_failures": [
+  {"id": "simulator-pool-idle-pending-install", "entry": "simulator-pool-booted-always-busy", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-27: not in an installed build.", "closes_when": "A host with this change is installed, and no pool simulator stays booted without a lease past the idle time."},
   {"id": "firewall-exit-status-pending-install", "entry": "firewall-refused-exit-status", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "After an install, an unattended run of a personal agent runs a command with an unquoted echo exit=$?, and one inside another project's worktree is still refused."},
   {"id": "cluster-live-hand-over-slow-pending-install", "entry": "cluster-live-hand-over-slow", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "The Macs and PCs of a pair have a build with this change."},
   {"id": "new-branch-push-pending-install", "entry": "new-branch-push-asked-without-a-finding", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, git switch -c x && git push -u origin x of clean commits to a public repository is logged as auto-approved."},

@@ -537,7 +537,9 @@ watch or TV) is listed under **Leaving the pool** in `cantrip sim list` and
 deleted by the pool's upkeep once no lease or running process uses it; a booted
 one goes after the idle time. `cantrip sim list` also shows how many are
 booted and who waits in line. `cantrip sim tidy` runs the upkeep now and
-prints the space it freed (`--dry-run` to preview).
+prints the space it freed (`--dry-run` to preview). A process that names a
+simulator's UDID (`xcodebuild`, Maestro, `simctl`) or an installed app open in it
+counts as using it; the simulator's own launchd doesn't.
 
 ## Heavy builds take turns
 
