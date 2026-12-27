@@ -1276,6 +1276,9 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "Uber Eats by voice shows the tools' dishes, fees and total as returned, adds only what was asked for, "
               "and has no way to place an order; it searches only at the place said in the call or the phone's, asks "
               "when it knows neither, and shows no restaurants when the address didn't take"),
+        suite("suite-home-calendar", ["HomeCalendarXCTests"],
+              "GET /api/v1/home/calendar lists the Mac's events once each without canceled or declined ones, all-day "
+              "ones as plain dates, read off the main thread and never by asking for access; missing access is said"),
         suite("suite-near-me-place", ["NearMeTextXCTests", "UberEatsCardAddressXCTests"],
               "a typed near-me ask from a phone that shares no location tells the model to ask or offer sharing and "
               "doesn't contain the Mac's city, a stated place is told to win over the phone's, and an Uber Eats card "

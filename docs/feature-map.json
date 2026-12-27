@@ -1163,7 +1163,7 @@
         "Clients/CantripFamiliar/Sources/FamiliarHostClient.swift",
         "Clients/CantripFamiliar/UITests/FamiliarSectionsUITests.swift"
       ],
-      "navigation": "Open Familiar -> Suggestions (Approve, Edit, Later, Dismiss on each card; approved cards show their outcome), Home (This week: a 7-day strip with a now line and bills, trips and one-off reminders by day; Talk to <the mascot name set in Cantrip>), Dashboard (Coming up: one-off Home tasks with Home's own Pause/Cancel; tiles from the Home trackers; tap a tile for detail or Ask Familiar), Companion (chat and voice; back by button or a swipe from the left edge).",
+      "navigation": "Open Familiar -> Suggestions (Approve, Edit, Later, Dismiss on each card; approved cards show their outcome), Home (This week: a 7-day strip with a now line and calendar events, bills, trips and one-off reminders by day; Talk to <the mascot name set in Cantrip>), Dashboard (Coming up: one-off Home tasks with Home's own Pause/Cancel; tiles from the Home trackers; tap a tile for detail or Ask Familiar), Companion (chat and voice; back by button or a swipe from the left edge).",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
@@ -1181,6 +1181,106 @@
         "assertions": [
           "FamiliarSectionsUITests passes with TEST_RUNNER_FAMILIAR_QA_URL/_TOKEN set to a loopback paired host (it skips without them), and its screenshots show Home, Suggestions, Dashboard (with This week and Coming up) and Companion filled from that host",
           "Run by hand with testApproveSuggestion against Tests/DuplexVoiceTests/FamiliarSuggestionSimulatorHost.swift: a card with a long request is approved, the whole request reaches the model, and Show all on the approved card opens the whole result"
+        ]
+      }
+    },
+    {
+      "id": "familiar-week",
+      "platform": "familiar",
+      "title": "Familiar This Week with Calendar Events · iPhone",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarWeekAhead.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarCalendar.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarDashboard.swift",
+        "Clients/CantripFamiliar/UITests/FamiliarWeekUITests.swift",
+        "Sources/Cantrip/HomeCalendar.swift",
+        "Tests/DuplexVoiceTests/FamiliarWeekSimulatorHost.swift"
+      ],
+      "navigation": "Open Familiar -> Home (unfolded: the left pane's Dashboard) -> This week. Events from the Mac's calendar sit on each day they cover beside bills, trips and reminders, with their place and time; tap a day in the strip to see only it.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliarUITests",
+        "onlyTesting": [
+          "CantripFamiliarUITests/FamiliarWeekUITests"
+        ],
+        "hostFixture": "FamiliarWeekSimulatorHost",
+        "screenshots": true
+      },
+      "proof": {
+        "assertions": [
+          "FamiliarWeekUITests passes against the real server with a made-up calendar and bill: a two-day event shows on both days as Day 1 of 2 and Day 2 of 2, an event has its place, a flight and a holiday kept in two calendars show once, a canceled event doesn't show, and the bill stays",
+          "Its light and dark screenshots are saved as familiar-week-week-*.png"
+        ]
+      }
+    },
+    {
+      "id": "familiar-week-folded",
+      "platform": "familiar",
+      "title": "Familiar This Week with Calendar Events · folded Duo",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarWeekAhead.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarCalendar.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarDashboard.swift",
+        "Clients/CantripFamiliar/UITests/FamiliarWeekUITests.swift",
+        "Sources/Cantrip/HomeCalendar.swift",
+        "Tests/DuplexVoiceTests/FamiliarWeekSimulatorHost.swift"
+      ],
+      "navigation": "Open Familiar -> Home (unfolded: the left pane's Dashboard) -> This week. Events from the Mac's calendar sit on each day they cover beside bills, trips and reminders, with their place and time; tap a day in the strip to see only it.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.2",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliarUITests",
+        "onlyTesting": [
+          "CantripFamiliarUITests/FamiliarWeekUITests"
+        ],
+        "hostFixture": "FamiliarWeekSimulatorHost",
+        "screenshots": true,
+        "pose": "folded"
+      },
+      "proof": {
+        "assertions": [
+          "FamiliarWeekUITests passes against the real server with a made-up calendar and bill: a two-day event shows on both days as Day 1 of 2 and Day 2 of 2, an event has its place, a flight and a holiday kept in two calendars show once, a canceled event doesn't show, and the bill stays",
+          "Its light and dark screenshots are saved as familiar-week-folded-week-*.png"
+        ]
+      }
+    },
+    {
+      "id": "familiar-week-unfolded",
+      "platform": "familiar",
+      "title": "Familiar This Week with Calendar Events · unfolded Duo",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarWeekAhead.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarCalendar.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarDashboard.swift",
+        "Clients/CantripFamiliar/UITests/FamiliarWeekUITests.swift",
+        "Sources/Cantrip/HomeCalendar.swift",
+        "Tests/DuplexVoiceTests/FamiliarWeekSimulatorHost.swift"
+      ],
+      "navigation": "Open Familiar -> Home (unfolded: the left pane's Dashboard) -> This week. Events from the Mac's calendar sit on each day they cover beside bills, trips and reminders, with their place and time; tap a day in the strip to see only it.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.2",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliarUITests",
+        "onlyTesting": [
+          "CantripFamiliarUITests/FamiliarWeekUITests"
+        ],
+        "hostFixture": "FamiliarWeekSimulatorHost",
+        "screenshots": true,
+        "pose": "unfolded"
+      },
+      "proof": {
+        "assertions": [
+          "FamiliarWeekUITests passes against the real server with a made-up calendar and bill: a two-day event shows on both days as Day 1 of 2 and Day 2 of 2, an event has its place, a flight and a holiday kept in two calendars show once, a canceled event doesn't show, and the bill stays",
+          "Its light and dark screenshots are saved as familiar-week-unfolded-week-*.png"
         ]
       }
     },

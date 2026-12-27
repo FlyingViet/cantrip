@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The week ahead: seven days as a strip (today marked, a dot per dated item), then the days' items
 /// in order with a "Now" line through today. Tapping a day shows only that day; tapping it again
-/// shows the week. Items come from the tracker records and Coming up; nothing here is invented.
+/// shows the week. Items come from the Mac's calendar, the tracker records and Coming up; nothing
+/// here is invented.
 struct FamiliarWeekAhead: View {
     @ObservedObject var store: FamiliarStore
     @State private var selectedDay: Date?
@@ -15,7 +16,7 @@ struct FamiliarWeekAhead: View {
         let start = calendar.startOfDay(for: now)
         return (0..<days).compactMap { offset in
             guard let day = calendar.date(byAdding: .day, value: offset, to: start) else { return nil }
-            return (day, items.filter { calendar.isDate($0.date, inSameDayAs: day) })
+            return (day, items.filter { $0.falls(on: day, now: now, calendar: calendar) })
         }
     }
 
@@ -44,6 +45,12 @@ struct FamiliarWeekAhead: View {
                 }
                 strip(days, p)
                 agenda(days, now: context.date, p)
+                if let note = store.calendarNote {
+                    Label(note, systemImage: "calendar.badge.exclamationmark")
+                        .font(FamiliarType.rounded(13)).foregroundStyle(p.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("familiar.week.calendarNote")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .familiarGlass()
@@ -107,7 +114,7 @@ struct FamiliarWeekAhead: View {
         case .bills?: return p.attention
         case .trips?: return p.calm
         case .interviews?: return p.good
-        case nil: return p.accent
+        case nil: return item.isFlight ? p.calm : p.accent
         default: return p.secondary
         }
     }
@@ -133,13 +140,13 @@ struct FamiliarWeekAhead: View {
                             .accessibilityAddTraits(.isHeader)
                         if index == 0 {
                             let cut = Self.nowIndex(entry.items, now: now)
-                            ForEach(entry.items.prefix(cut)) { row($0, p) }
+                            ForEach(entry.items.prefix(cut)) { row($0, on: entry.day, now: now, p) }
                             nowLine(now, p)
-                            ForEach(entry.items.dropFirst(cut)) { row($0, p) }
+                            ForEach(entry.items.dropFirst(cut)) { row($0, on: entry.day, now: now, p) }
                         } else if entry.items.isEmpty {
                             Text("Nothing dated.").font(FamiliarType.rounded(15)).foregroundStyle(p.secondary)
                         } else {
-                            ForEach(entry.items) { row($0, p) }
+                            ForEach(entry.items) { row($0, on: entry.day, now: now, p) }
                         }
                     }
                 }
@@ -159,29 +166,36 @@ struct FamiliarWeekAhead: View {
         .accessibilityIdentifier("familiar.week.now")
     }
 
-    /// A tracker's item opens its tile's detail; a reminder is just shown (Coming up has its actions).
+    /// A tracker's item opens its tile's detail; an event or a reminder is just shown (Coming up has
+    /// the reminders' actions).
     @ViewBuilder
-    private func row(_ item: FamiliarWeekItem, _ p: FamiliarPalette) -> some View {
+    private func row(_ item: FamiliarWeekItem, on day: Date, now: Date, _ p: FamiliarPalette) -> some View {
         if let kind = item.kind {
-            Button { store.openedTile = kind } label: { rowContent(item, p).contentShape(Rectangle()) }
+            Button { store.openedTile = kind } label: { rowContent(item, on: day, now: now, p).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("familiar.week.item")
         } else {
-            rowContent(item, p)
+            rowContent(item, on: day, now: now, p)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("familiar.week.item")
         }
     }
 
-    private func rowContent(_ item: FamiliarWeekItem, _ p: FamiliarPalette) -> some View {
+    private func rowContent(_ item: FamiliarWeekItem, on day: Date, now: Date, _ p: FamiliarPalette) -> some View {
         HStack(spacing: 10) {
             FamiliarGlyph(symbol: item.symbol, tint: dotColor(item, p, onAccent: false), size: 30)
-            Text(item.label).font(FamiliarType.rounded(15, .medium)).foregroundStyle(p.ink)
-                .lineLimit(2).multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.label).font(FamiliarType.rounded(15, .medium)).foregroundStyle(p.ink)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                if let place = item.place {
+                    Text(place).font(FamiliarType.rounded(13)).foregroundStyle(p.secondary).lineLimit(1)
+                }
+            }
             Spacer(minLength: 6)
-            Text(item.hasTime ? item.date.formatted(date: .omitted, time: .shortened) : "All day")
+            Text(item.timeText(on: day, now: now))
                 .font(FamiliarType.rounded(13)).foregroundStyle(p.secondary)
+                .lineLimit(1).fixedSize()
         }
         .frame(minHeight: 36)
     }

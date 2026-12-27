@@ -132,7 +132,7 @@ REQUIREMENTS = [
                 {"familiar-tests": ("FamiliarVoiceDisplayTests/testAPlacesMapFramesItsPinsAfterItsSizeChanges",)}),
     Requirement("recorded-familiar-companion", "approval outcomes, redaction, dashboard tiles and the Home status line",
                 {"familiar-tests": ("FamiliarCompanionTests",)}),
-    Requirement("recorded-familiar-week-ahead", "Coming up keeps only one-off tasks and the week places its reminders",
+    Requirement("recorded-familiar-week-ahead", "Coming up keeps only one-off tasks, and the week places its reminders and calendar events on each day they cover",
                 {"familiar-tests": ("FamiliarWeekAheadTests",)}),
     Requirement("recorded-familiar-root-stack", "no Familiar view body in a Release archive has an oversized stack frame",
                 {"familiar-stack-audit": ("release-stack-audit", "release-stack-audit-control")}),

@@ -865,6 +865,8 @@ extension RemoteControlServer {
             handleHomeSuggestions(request, json: json, parts: parts, manager: manager, on: connection)
         case "upcoming":
             handleHomeUpcoming(request, json: json, parts: parts, on: connection)
+        case "calendar":
+            handleHomeCalendar(request, parts: parts, on: connection)
         case "goals":
             handleHomeGoals(request, json: json, parts: parts, on: connection)
         case "decisions":

@@ -54,6 +54,10 @@ final class FamiliarStore: ObservableObject {
     @Published private(set) var dashboardError: String?
     @Published var openedTile: FamiliarDashboardTile.Kind?
     /// Home's Upcoming list as the Mac sent it; nil until read, or on a Mac without it.
+    /// The Mac calendar's events for the week; nil until read. `calendarNote` says why there are none.
+    @Published private(set) var calendarEvents: [FamiliarCalendarEvent]?
+    @Published private(set) var calendarNote: String?
+    private var calendarRevision: String?
     @Published private(set) var upcoming: [CantripHomeUpcomingItem]?
     @Published private(set) var upcomingError: String?
     /// The Upcoming item a cancel is being sent for.
@@ -147,6 +151,9 @@ final class FamiliarStore: ObservableObject {
         upcoming = nil
         upcomingError = nil
         upcomingRevision = nil
+        calendarEvents = nil
+        calendarNote = nil
+        calendarRevision = nil
     }
 
     func refreshAll(silent: Bool = false) async {
@@ -158,7 +165,8 @@ final class FamiliarStore: ObservableObject {
         async let tasksFetch: Void = refreshDashboard(remote: remote, force: !silent)
         async let connectFetch: Void = remote.refreshFamiliarConnect()
         async let upcomingFetch: Void = refreshUpcoming(remote: remote, force: !silent)
-        _ = await (suggestionsFetch, tasksFetch, connectFetch, upcomingFetch)
+        async let calendarFetch: Void = refreshCalendar(remote: remote, force: !silent)
+        _ = await (suggestionsFetch, tasksFetch, connectFetch, upcomingFetch, calendarFetch)
         resolveApprovals(session: remote.selectedSession)
     }
 
@@ -212,6 +220,32 @@ final class FamiliarStore: ObservableObject {
         }
     }
 
+    private func refreshCalendar(remote: CantripRemoteModel, force: Bool) async {
+        do {
+            let answer = try await remote.familiarCalendar(ifChangedFrom: force ? nil : calendarRevision)
+            if answer.unchanged != true {
+                calendarRevision = answer.revision
+                if calendarEvents != answer.items { calendarEvents = answer.items }
+                setCalendarNote(answer.note)
+            } else if calendarNote == FamiliarCalendarResponse.unreadNote {
+                setCalendarNote(nil)
+            }
+        } catch CantripRemoteError.http(404, _) {
+            calendarEvents = nil
+            calendarRevision = nil
+            setCalendarNote(FamiliarCalendarResponse.olderMacNote)
+        } catch is CancellationError {
+            return
+        } catch {
+            // Events already shown stay; an empty week must not look like a free one.
+            if calendarEvents == nil { setCalendarNote(FamiliarCalendarResponse.unreadNote) }
+        }
+    }
+
+    private func setCalendarNote(_ note: String?) {
+        if calendarNote != note { calendarNote = note }
+    }
+
     /// One-off things set up for you (a reminder Familiar created, a Home task that runs once), from
     /// Upcoming: a Home task whose schedule is `once`, not paused. The Mac's own repeating jobs,
     /// trackers and coding-tab steps stay out.
@@ -240,8 +274,10 @@ final class FamiliarStore: ObservableObject {
         }
     }
 
-    /// The week ahead: dated tracker records and Coming up, soonest first.
-    var weekItems: [FamiliarWeekItem] { FamiliarWeekItem.build(dashboardTiles, reminders: comingUp) }
+    /// The week ahead: calendar events, dated tracker records and Coming up, soonest first.
+    var weekItems: [FamiliarWeekItem] {
+        FamiliarWeekItem.build(dashboardTiles, reminders: comingUp, events: calendarEvents ?? [])
+    }
 
     /// The next thing in the week that hasn't passed (all-day items count for their whole day).
     var nextWeekItem: FamiliarWeekItem? {

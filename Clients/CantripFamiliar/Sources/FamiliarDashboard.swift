@@ -289,22 +289,30 @@ private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
-/// Dated items for the week ahead, read from the same tracker records the tiles use.
+/// Dated items for the week ahead: the Mac's calendar events, and the same tracker records the tiles use.
 struct FamiliarWeekItem: Identifiable, Equatable {
     let id: String
-    /// The tile it came from; nil for a one-off item from Upcoming (a reminder).
+    /// The tile it came from; nil for a calendar event or a one-off item from Upcoming (a reminder).
     let kind: FamiliarDashboardTile.Kind?
     let date: Date
     let label: String
     let hasTime: Bool
+    /// The moment a calendar event ends before; nil for everything else.
+    var end: Date?
+    var place: String?
+    var isFlight = false
 
-    /// Dated tracker records, plus `reminders` (Coming up), from the start of today through `days`
-    /// days after it, soonest first.
+    var isEvent: Bool { end != nil }
+
+    /// Calendar `events` and dated tracker records, plus `reminders` (Coming up), from the start of
+    /// today through `days` days after it, soonest first. An event a tracker already lists is left out.
     static func build(_ tiles: [FamiliarDashboardTile], reminders: [CantripHomeUpcomingItem] = [],
+                      events: [FamiliarCalendarEvent] = [],
                       now: Date = Date(), days: Int = 7, calendar: Calendar = .current) -> [FamiliarWeekItem] {
         let start = calendar.startOfDay(for: now)
         guard let end = calendar.date(byAdding: .day, value: days + 1, to: start) else { return [] }
         var items: [FamiliarWeekItem] = []
+        var tracked: [(at: Date, kind: FamiliarDashboardTile.Kind?, names: [String])] = []
         for tile in tiles {
             guard case .ready = tile.availability else { continue }
             for record in tile.records.prefix(20) {
@@ -335,18 +343,69 @@ struct FamiliarWeekItem: Identifiable, Equatable {
                 guard let when, let label, when >= start, when < end else { continue }
                 items.append(.init(id: "\(tile.kind.rawValue).\(record.id)", kind: tile.kind, date: when,
                                    label: FamiliarRedaction.redact(label), hasTime: timed))
+                if timed {
+                    let names = tile.kind == .interviews ? [v["company"]] : [v["flightNumber"], v["route"], v["title"]]
+                    tracked.append((when, tile.kind, names.compactMap { $0.flatMap(FamiliarDashboard.nonEmpty) }))
+                }
             }
         }
         for reminder in reminders {
             guard let when = reminder.nextRunAt, when >= start, when < end else { continue }
             items.append(.init(id: "reminder.\(reminder.id)", kind: nil, date: when,
                                label: FamiliarRedaction.redact(reminder.title), hasTime: true))
+            tracked.append((when, nil, [reminder.title]))
+        }
+        for event in events {
+            guard let span = event.span(calendar), span.start < end, span.end > start || span.start >= start else { continue }
+            let isListed = !event.allDay && tracked.contains { known in
+                abs(known.at.timeIntervalSince(span.start)) <= 15 * 60
+                    && ((known.kind == .trips && event.isFlight)
+                        || (known.kind == .interviews && event.title.localizedCaseInsensitiveContains("interview"))
+                        || known.names.contains { event.title.localizedCaseInsensitiveContains($0) })
+            }
+            guard !isListed else { continue }
+            items.append(.init(id: "event.\(event.id)", kind: nil, date: span.start, label: FamiliarRedaction.redact(event.title),
+                               hasTime: !event.allDay, end: span.end,
+                               place: event.location.flatMap(FamiliarDashboard.nonEmpty).map(FamiliarRedaction.redact),
+                               isFlight: event.isFlight))
         }
         return items.sorted { $0.date < $1.date }
     }
 
+    /// How far into a day a late night still belongs to the evening before.
+    private static let lateNight: TimeInterval = 4 * 3600
+
+    /// Whether the week lists it on `day`: the day it starts, and every later day a calendar event
+    /// covers. A night out that ends after midnight stays on its evening, unless it's still going on.
+    func falls(on day: Date, now: Date, calendar: Calendar) -> Bool {
+        if calendar.isDate(date, inSameDayAs: day) { return true }
+        let start = calendar.startOfDay(for: day)
+        guard let end, date < start, end > start else { return false }
+        return !hasTime || end > start.addingTimeInterval(Self.lateNight) || (date <= now && now < end)
+    }
+
+    /// Its time on `day`: when it starts, when one already under way ends, or which day of several it is.
+    func timeText(on day: Date, now: Date, calendar: Calendar = .current) -> String {
+        func clock(_ moment: Date) -> String {
+            var style = Date.FormatStyle(date: .omitted, time: .shortened)
+            style.timeZone = calendar.timeZone
+            return moment.formatted(style)
+        }
+        let today = calendar.startOfDay(for: day)
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        guard let end else { return hasTime ? clock(date) : kind == .bills ? "Due" : "All day" }
+        if !hasTime {
+            let count = calendar.dateComponents([.day], from: date, to: end).day ?? 1
+            let index = calendar.dateComponents([.day], from: date, to: today).day ?? 0
+            return count > 1 ? "Day \(index + 1) of \(count)" : "All day"
+        }
+        if date < today, end >= tomorrow { return "All day" }
+        if date < today || (date <= now && now < end && end <= tomorrow) { return "Until \(clock(end))" }
+        return clock(date)
+    }
+
     var symbol: String {
-        guard let kind else { return "bell" }
+        guard let kind else { return !isEvent ? "bell" : isFlight ? "airplane" : "calendar" }
         switch kind {
         case .bills: return "creditcard"
         case .trips: return "airplane"

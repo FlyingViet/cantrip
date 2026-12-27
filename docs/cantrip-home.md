@@ -494,6 +494,18 @@ use these commands rather than detached `sleep` scripts. Steps, waits and Mac jo
 question to ask), and `canResume`. `POST /api/v1/home/upcoming/cancel` or `/resume` with `{"id"}`
 answers the new list with a `message` saying what happened.
 
+## Calendar
+
+`GET /api/v1/home/calendar` lists the Mac calendar's events from yesterday through the next eight days,
+for Familiar's This week. It is read-only and answers `{access, items, revision}` (or
+`{"unchanged": true}` for `?revision=` with the current one). `access` is `granted`, `notAsked` or
+`off`; Cantrip never asks for Calendar access here, and without it there are no items. Each item has
+`id`, `title`, `calendar`, `allDay`, an optional `location` (the place's first line; meeting links are
+left out), and either `startDay` and `endDay` (plain dates, the last one included) for an all-day
+event or `startAt` and `endAt` (Unix seconds). Canceled and declined events are left out, and an event
+kept in two calendars is listed once. The calendar is read at most once a minute, and nothing from it
+is saved. Only Familiar shows this list; Cantrip Agent, the web page and Windows have no week view.
+
 ## Tabs' background tasks
 
 Background agents a tab starts (watchers such as `watch-testflight`, parallel

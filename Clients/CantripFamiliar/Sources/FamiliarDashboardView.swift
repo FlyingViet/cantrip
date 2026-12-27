@@ -64,7 +64,8 @@ struct FamiliarDaylightSentence: View {
         let p = palette
         let nextText: Text = {
             guard let next else { return Text(" Nothing dated this week.").foregroundStyle(p.secondary) }
-            let day = Calendar.current.isDateInToday(next.date) ? "today"
+            // An event of several days may have started before today.
+            let day = next.date < Calendar.current.startOfDay(for: Date()) || Calendar.current.isDateInToday(next.date) ? "today"
                 : Calendar.current.isDateInTomorrow(next.date) ? "tomorrow"
                 : next.date.formatted(.dateTime.weekday(.wide))
             switch next.kind {
