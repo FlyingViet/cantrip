@@ -1,11 +1,28 @@
 import Foundation
 
+/// Whether to ask the store once more after a refusal. The host stands still meanwhile and must renew its lease in time,
+/// so the questions of one outage share three seconds: later ones are given up at once, until the store answers again or
+/// ten seconds are over.
+struct StorePatience {
+    private var since = -Double.infinity
+    mutating func again(refused: Bool, answered: Bool, now: Double) -> Bool {
+        guard refused else {
+            if answered { since = -.infinity }
+            return false
+        }
+        if now - since >= 10 { since = now }
+        return now - since < 3
+    }
+}
+
 /// This device's own voter, asked over loopback (design section 6.3). Calls wait for the answer: a change of the
 /// kernel counts only with it.
 public final class RqliteDatabase: StoreDatabase, @unchecked Sendable {
     public let port: Int
     private let auth: String
     private let session: URLSession
+    private let lock = NSLock()
+    private var patience = StorePatience()
 
     public init(port: Int, password: String) {
         self.port = port
@@ -41,10 +58,19 @@ public final class RqliteDatabase: StoreDatabase, @unchecked Sendable {
         return try box.answer.get()
     }
 
-    /// While one voter hands the lead to another, the store refuses writes: for about 50 ms, or up to a second on a slow
-    /// computer. These refusals come before a write is in its log, so asking again can't write twice. Any other error,
-    /// such as "leadership lost while committing log", may have written.
+    /// While one voter hands the lead to another, the store refuses writes and agreed reads: for about 50 ms, or up to
+    /// three seconds where the disk is slow (each hand-over saves votes). These refusals, and "leader not found", come before a write is in its log, so asking
+    /// again can't write twice. `lost` may have written, so only a read is asked again after it.
     private static let refusals: Set<String> = ["leadership transfer in progress", "not leader", "store not ready"]
+    private static let lost = "leadership lost while committing log"
+
+    private func again(_ data: Data, _ status: Int, reading: Bool) -> Bool {
+        let small = data.count <= 1_000
+        let error = status == 200 && small ? ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String : nil
+        let leaderless = status == 503 && small && String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "leader not found"
+        let refused = leaderless || error.map { e in Self.refusals.contains(e) || (reading && e == Self.lost) } == true
+        return lock.withLock { patience.again(refused: refused, answered: status == 200 && error == nil, now: ProcessInfo.processInfo.systemUptime) }
+    }
 
     private func results(_ path: String, _ statements: [StoreStatement]) throws -> [[String: Any]] {
         let body = try JSONSerialization.data(withJSONObject: statements.map { s in
@@ -59,20 +85,9 @@ public final class RqliteDatabase: StoreDatabase, @unchecked Sendable {
         // A whole kernel takes longer than one entry.
         let seconds = body.count > 262_144 ? 15.0 : 2.5
         func ask() throws -> (Data, Int) { try send("POST", "\(path)&timeout=\(Int(seconds * 1000) - 300)ms", body, seconds: seconds) }
-        let until = DispatchTime.now() + 1.5
-        var (data, status) = try ask(), leaderless = 5
-        // Without a leader at all it is soon given up. The host stands still meanwhile, so the rest is limited by time:
-        // on a slow computer each question takes longer.
-        func again() -> Bool {
-            guard path.hasPrefix("/db/execute"), data.count <= 1_000 else { return false }
-            if status == 503, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "leader not found" {
-                leaderless -= 1
-                return leaderless >= 0
-            }
-            guard status == 200, let e = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String else { return false }
-            return Self.refusals.contains(e) && DispatchTime.now() < until
-        }
-        while again() {
+        var (data, status) = try ask()
+        // A read of this voter's own copy needs no leader, so it says nothing about one either.
+        while !path.hasSuffix("level=none"), again(data, status, reading: path.hasPrefix("/db/query")) {
             Thread.sleep(forTimeInterval: 0.05)
             (data, status) = try ask()
         }

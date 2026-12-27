@@ -47,14 +47,14 @@ final class MemoryStore: StoreDatabase, @unchecked Sendable {
 /// A voter that gives one answer to everything.
 private final class StubVoter: @unchecked Sendable {
     private let listener: NWListener, queue = DispatchQueue(label: "stub-voter")
-    private let status: Int, body: String, first: (body: String, times: Int), delay: Double
+    private let status: Int, body: String, first: (body: String, times: Int), firstStatus: Int, delay: Double
     private var count = 0
     /// How often it was asked.
     var asked: Int { queue.sync { count } }
 
     /// It says `first` that many times before it says `body`.
-    init(_ status: Int, _ body: String, first: (String, Int) = ("", 0), delay: Double = 0) throws {
-        (self.status, self.body, self.first, self.delay) = (status, body, first, delay)
+    init(_ status: Int, _ body: String, first: (String, Int) = ("", 0), firstStatus: Int = 200, delay: Double = 0) throws {
+        (self.status, self.body, self.first, self.firstStatus, self.delay) = (status, body, first, firstStatus, delay)
         let p = NWParameters.tcp
         p.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         listener = try NWListener(using: p)
@@ -75,7 +75,7 @@ private final class StubVoter: @unchecked Sendable {
             let length = parts[0].lowercased().components(separatedBy: "content-length: ").dropFirst().first.flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
             guard parts.count > 1, parts[1].utf8.count >= length else { return done || error != nil ? c.cancel() : read(c, all) }
             count += 1
-            let body = count <= first.times ? first.body : self.body
+            let (status, body) = count <= first.times ? (firstStatus, first.body) : (self.status, self.body)
             let reply = "HTTP/1.1 \(status) X\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
             queue.asyncAfter(deadline: .now() + delay) { c.send(content: Data(reply.utf8), completion: .contentProcessed { _ in c.cancel() }) } // check:allow-timer: a slow store
         }
@@ -429,6 +429,48 @@ final class ClusterStoreXCTests: XCTestCase {
         defer { never.stop() }
         XCTAssertThrowsError(try stuck.execute([write]))
         XCTAssertLessThan(Date().timeIntervalSince(from), 4)
+    }
+
+    /// A slow computer takes longer than five tries to find the next leader; without one the host doesn't wait for ever.
+    func testAWriteWaitsForTheNextLeaderAndThenGivesUp() throws {
+        let write = StoreStatement("UPDATE base SET seq = ?", [.int(1)])
+        let voter = try StubVoter(200, #"{"results":[{"rows_affected":1}]}"#, first: ("leader not found\n", 10), firstStatus: 503), db = try voter.start()
+        defer { voter.stop() }
+        XCTAssertEqual(try db.execute([write]), [1])
+        XCTAssertEqual(voter.asked, 11)
+        let never = try StubVoter(503, "leader not found"), stuck = try never.start(), from = Date()
+        defer { never.stop() }
+        XCTAssertThrowsError(try stuck.execute([write]))
+        let waited = Date().timeIntervalSince(from)
+        XCTAssertGreaterThan(waited, 2.5)
+        // One outage: the host stood still for it once, and not again for each question.
+        for _ in 1...3 { XCTAssertThrowsError(try stuck.query(write, agreed: true)) }
+        XCTAssertLessThan(Date().timeIntervalSince(from) - waited, 1)
+        XCTAssertLessThan(waited, 4.5)
+    }
+
+    /// An outage that lasts takes the host's time once in ten seconds, and never makes it impatient for good.
+    func testOutagesShareTheHostsPatienceAndItComesBack() {
+        var p = StorePatience()
+        func refused(_ now: Double) -> Bool { p.again(refused: true, answered: false, now: now) }
+        XCTAssertEqual([100, 102.9, 103, 109.9, 110, 112.9, 113].map(refused), [true, true, false, false, true, true, false])
+        XCTAssertFalse(p.again(refused: false, answered: false, now: 114), "no answer at all")
+        XCTAssertFalse(refused(114.1))
+        XCTAssertFalse(p.again(refused: false, answered: true, now: 115))
+        XCTAssertTrue(refused(115.1), "it had answered, so this is another outage")
+    }
+
+    /// The first thing a coordinator that takes over does is an agreed read, often in the middle of a hand-over. A read
+    /// writes nothing, so it is asked again also where a write may have counted.
+    func testAnAgreedReadDuringAHandOverIsAskedAgain() throws {
+        let read = StoreStatement("SELECT seq FROM base", [])
+        for (status, text) in [(503, "leader not found"), (200, "leadership transfer in progress"), (200, "not leader"), (200, "store not ready"), (200, "leadership lost while committing log")] {
+            let said = status == 503 ? text : #"{"results":[],"error":"\#(text)"}"#
+            let voter = try StubVoter(200, #"{"results":[{"columns":["seq"],"types":["integer"],"values":[[7]]}]}"#, first: (said, 3), firstStatus: status), db = try voter.start()
+            defer { voter.stop() }
+            XCTAssertEqual(try db.query(read, agreed: true).first?.first?.int, 7, text)
+            XCTAssertEqual(voter.asked, 4)
+        }
     }
 
     /// A lost voter is replaced: its successor votes before the store forgets the old one, though that one never answers.

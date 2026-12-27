@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { RqliteDatabase, Waiter } from "../src/main/host/cluster/rqlite";
+import { Patience, RqliteDatabase, Waiter } from "../src/main/host/cluster/rqlite";
 import { VoterStore } from "../src/main/host/cluster/voterStore";
 
 // In a thread of its own: this one stands still while it waits.
@@ -27,9 +27,10 @@ const server = require("node:http").createServer((req, res) => {
     if (sql === "handing" && handing++ % 3 < 2) return say(503, "leader not found\\n");
     if (sql === "asked") return say(200, { results: [{ rows_affected: asked[all[0][1]] ?? 0 }] });
     if (sql === "refused") {
-      const [, text, times] = all[0];
-      asked[text] = (asked[text] ?? 0) + 1;
-      return asked[text] <= times ? say(200, { results: [], error: text }) : say(200, { results: [{ rows_affected: 1 }] });
+      const [, text, times, name = text] = all[0];
+      asked[name] = (asked[name] ?? 0) + 1;
+      if (asked[name] > times) return say(200, { results: [{ rows_affected: 1, values: [[1]] }] });
+      return text === "leader not found" ? say(503, text + "\\n") : say(200, { results: [], error: text });
     }
     if (sql === "slow") return say(200, { results: [], error: all[0][1] }, 200);
     if (sql === "lost") return say(200, { results: [], error: "dial tcp: connection refused" });
@@ -67,7 +68,7 @@ describe("the store's client", () => {
   });
 
   it("takes nothing but a full answer for one", async () => {
-    for (const [text, why] of [["bad", "syntax error"], ["broken", "200"], ["leaderless", "503"], ["short", "something else"], ["lost", "connection refused"]]) {
+    for (const [text, why] of [["bad", "syntax error"], ["broken", "200"], ["short", "something else"], ["lost", "connection refused"]]) {
       expect(() => db.execute([sql(text)]), text).toThrow(why);
       await expect(db.lease.execute([sql(text)]), text).rejects.toThrow(why);
     }
@@ -96,10 +97,46 @@ describe("the store's client", () => {
     expect(() => db.execute([sql("refused", unsure, 9)])).toThrow(unsure);
     await expect(db.lease.execute([sql("refused", unsure, 9)])).rejects.toThrow(unsure);
     expect(asked(unsure)).toBe(2);
-    // Each answer takes 200 ms here: the host stands still, so the time counts and not the number of tries.
-    const from = Date.now();
+  });
+
+  it("waits for the next leader as long as for a hand-over", async () => {
+    // A slow computer without a leader for half a second: more than five tries.
+    expect(db.execute([sql("refused", "leader not found", 10, "sync")])).toEqual([1]);
+    expect(await db.lease.execute([sql("refused", "leader not found", 10, "lease")])).toEqual([1]);
+  });
+
+  it("stands still once in an outage and not for each question", async () => {
+    // Each answer takes 200 ms here, so the time counts and not the number of tries.
+    let from = Date.now();
     expect(() => db.execute([sql("slow", "not leader")])).toThrow("not leader");
-    expect(Date.now() - from).toBeLessThan(4_000);
+    expect(Date.now() - from).toBeGreaterThan(2_500);
+    expect(Date.now() - from).toBeLessThan(4_500);
+    from = Date.now();
+    db.query(sql("q", 1), false); // Its own copy has no part in it.
+    for (let i = 0; i < 3; i++) expect(() => db.execute([sql("leaderless")])).toThrow("503");
+    await expect(db.lease.execute([sql("leaderless")])).rejects.toThrow("503");
+    expect(Date.now() - from).toBeLessThan(1_000);
+    // It answered again, so the next hand-over is waited for.
+    expect(db.execute([sql("x")])).toEqual([1]);
+    expect(db.execute([sql("refused", "not leader", 3, "after the outage")])).toEqual([1]);
+  });
+
+  it("has its patience back after an answer, or ten seconds after an outage began", () => {
+    let now = 0;
+    const p = new Patience(() => now), no = { status: 503, text: "leader not found" };
+    const at = (ms: number, a = no) => ((now = ms), p.write(a));
+    expect([100, 3_000, 3_100, 10_000, 10_100, 13_000, 13_100].map((ms) => at(ms))).toEqual([true, true, false, false, true, true, false]);
+    expect(at(14_000, { status: 0, text: "no answer" })).toBe(false);
+    expect(at(14_100)).toBe(false);
+    expect(at(15_000, { status: 200, text: '{"results":[{}]}' })).toBe(false);
+    expect(at(15_100)).toBe(true);
+  });
+
+  it("asks an agreed read again too, also where a write may have counted", async () => {
+    for (const text of ["leader not found", "leadership transfer in progress", "not leader", "store not ready", "leadership lost while committing log"]) {
+      expect(db.query(sql("refused", text, 2, `read ${text}`), true), text).toEqual([[1]]);
+      expect(await db.lease.query(sql("refused", text, 5, `read ${text}`), true), text).toEqual([[1]]);
+    }
   });
 
   it("hands the lead over only when it has it", async () => {
@@ -151,23 +188,58 @@ describe.skipIf(!STORE)("three real stores", () => {
       for (const from = Date.now(); !(await Promise.all(stores.map((s) => s.isReady()))).every(Boolean); await new Promise((r) => setTimeout(r, 200))) expect(Date.now() - from).toBeLessThan(30_000);
       stores[0].execute([{ sql: "CREATE TABLE n (v INTEGER)", args: [] }, { sql: "INSERT INTO n VALUES (0)", args: [] }]);
       let taken = 0, moves = 0;
-      const refused: string[] = [];
+      const answers = (s: RqliteDatabase) => {
+        try {
+          return s.query({ sql: "SELECT v FROM n", args: [] }, true).length === 1;
+        } catch {
+          return false;
+        }
+      };
+      const refused: string[] = [], unknown: string[] = [];
+      // On a computer that stands still for seconds a change may get no answer. It isn't refused: it may count. And
+      // where the next leader takes longer than the client's three seconds, it is right to give up; never before.
+      let began = 0, failures = 0;
+      const failed = (e: unknown, to: string[]) => {
+        const text = (e as Error).message;
+        failures++;
+        if (/no answer|timeout|leadership lost/.test(text)) to.push(text);
+        else if (Date.now() - began < 2_900) refused.push(`${text.trim()} after ${Date.now() - began} ms`);
+      };
       for (let i = 0; i < 40; i++) {
+        began = Date.now();
+        const earlier = failures;
         const moving = Promise.all(stores.map((s) => s.handOver(ids[i % 3]).catch(() => false)));
         await new Promise((r) => setTimeout(r, i % 8));
-        const writes = stores.map((s) => s.lease.execute([add]).then(() => void taken++, (e: Error) => void refused.push(e.message)));
+        const writes = stores.map((s) => s.lease.execute([add]).then(() => void taken++, (e) => failed(e, unknown)));
         try {
           stores[i % 3].execute([add]);
           taken++;
         } catch (e) {
-          refused.push((e as Error).message);
+          failed(e, unknown);
         }
+        // What a coordinator that takes over asks first. It can't miss a write that was already confirmed.
+        const before = taken;
+        let read = Infinity;
+        try {
+          read = Number(stores[i % 3].query({ sql: "SELECT v FROM n", args: [] }, true)[0][0]);
+        } catch (e) {
+          failed(e, []);
+        }
+        expect(read).toBeGreaterThanOrEqual(before);
         await Promise.all(writes);
         moves += (await moving).filter(Boolean).length;
+        // The next round begins with a leader, and not in the rest of this one's outage.
+        for (const from = Date.now(); failures > earlier; await new Promise((r) => setTimeout(r, 100))) {
+          expect(Date.now() - from).toBeLessThan(30_000);
+          if (stores.every((s) => answers(s))) break;
+        }
       }
       expect(refused).toEqual([]);
       expect(moves).toBeGreaterThan(20);
-      expect(stores[0].query({ sql: "SELECT v FROM n", args: [] }, true)).toEqual([[taken]]);
+      expect(taken).toBeGreaterThan(120);
+      const counted = Number(stores[0].query({ sql: "SELECT v FROM n", args: [] }, true)[0][0]);
+      expect(counted).toBeGreaterThanOrEqual(taken);
+      expect(counted).toBeLessThanOrEqual(taken + unknown.length);
     } finally {
       await Promise.all(children.map((c) => new Promise((r) => (c.once("exit", r), c.kill("SIGKILL")))));
       rmSync(folder, { recursive: true, force: true, maxRetries: 5 });

@@ -87,6 +87,7 @@ export class Waiter {
 
 export class RqliteDatabase implements StoreDatabase {
   private readonly auth: string;
+  private readonly patience = new Patience();
   /** The same questions without waiting for them. */
   readonly lease: LeaseDatabase;
 
@@ -95,26 +96,24 @@ export class RqliteDatabase implements StoreDatabase {
     password: string,
   ) {
     this.auth = `Basic ${Buffer.from(`cantrip:${password}`).toString("base64")}`;
+    const patiently = async (q: Question, again: (a: Answer) => boolean): Promise<Answer> => {
+      for (; ; await new Promise((r) => setTimeout(r, AGAIN_MS))) {
+        const a = await this.send(q);
+        if (!again(a)) return a;
+      }
+    };
     this.lease = {
-      execute: async (s) => {
-        for (const again = patience(); ; await new Promise((r) => setTimeout(r, AGAIN_MS))) {
-          const a = await this.send(executing(s));
-          if (!again(a)) return rowsChanged(s.length, a);
-        }
-      },
-      query: async (s, agreed) => values(await this.send(querying(s, agreed))),
+      execute: async (s) => rowsChanged(s.length, await patiently(executing(s), this.patience.write)),
+      query: async (s, agreed) => values(await patiently(querying(s, agreed), agreed ? this.patience.read : never)),
     };
   }
 
   execute(statements: StoreStatement[]): number[] {
-    for (const again = patience(); ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, AGAIN_MS)) {
-      const a = this.wait(executing(statements));
-      if (!again(a)) return rowsChanged(statements.length, a);
-    }
+    return rowsChanged(statements.length, this.wait(executing(statements), this.patience.write));
   }
 
   query(statement: StoreStatement, agreed: boolean): StoreValue[][] {
-    return values(this.wait(querying(statement, agreed)));
+    return values(this.wait(querying(statement, agreed), agreed ? this.patience.read : never));
   }
 
   /** Whether it has joined the others and knows a leader. */
@@ -153,16 +152,20 @@ export class RqliteDatabase implements StoreDatabase {
     if (a.status !== 200) throw new Error(`the store answered ${a.status}`);
   }
 
-  private wait(a: Pick<Ask, "method" | "path" | "body" | "ms">): Answer {
-    return Waiter.ask({ ...a, port: this.port, auth: this.auth });
+  private wait(q: Question, again: (a: Answer) => boolean): Answer {
+    for (; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, AGAIN_MS)) {
+      const a = Waiter.ask({ ...q, port: this.port, auth: this.auth });
+      if (!again(a)) return a;
+    }
   }
 
-  private send(a: Pick<Ask, "method" | "path" | "body" | "ms">): Promise<Answer> {
+  private send(a: Question): Promise<Answer> {
     return new Promise((resolve) => ask({ request }, { ...a, port: this.port, auth: this.auth }, resolve));
   }
 }
 
-function posting(path: string, statements: StoreStatement[]): Pick<Ask, "method" | "path" | "body" | "ms"> {
+type Question = Pick<Ask, "method" | "path" | "body" | "ms">;
+function posting(path: string, statements: StoreStatement[]): Question {
   const body = JSON.stringify(statements.map((s) => [s.sql, ...s.args]));
   // A whole kernel takes longer than one entry.
   const ms = body.length > 262_144 ? 15_000 : 2_500;
@@ -171,26 +174,40 @@ function posting(path: string, statements: StoreStatement[]): Pick<Ask, "method"
 const executing = (s: StoreStatement[]) => posting("/db/execute?transaction", s);
 const querying = (s: StoreStatement, agreed: boolean) => posting(`/db/query?level=${agreed ? "linearizable" : "none"}`, [s]);
 
-/** While one voter hands the lead to another, the store refuses writes: for about 50 ms, or up to a second on a slow
- *  computer. These refusals come before a write is in its log, so asking again can't write twice. Any other error, such as
- *  "leadership lost while committing log", may have written. */
+/** While one voter hands the lead to another, the store refuses writes and agreed reads: for about 50 ms, or up to
+ *  three seconds where the disk is slow (each hand-over saves votes). These refusals, and "leader not found", come before
+ *  a write is in its log, so asking again can't write twice. LOST may have written, so only a read is asked again. */
 const REFUSED = new Set(["leadership transfer in progress", "not leader", "store not ready"]);
-const AGAIN_MS = 50, REFUSED_MS = 1_500;
+const LOST = "leadership lost while committing log";
+const AGAIN_MS = 50, REFUSED_MS = 3_000, OUTAGE_MS = 10_000;
+const never = (): boolean => false;
 const isLeaderless = (a: Answer): boolean => a.status === 503 && a.text.trim() === "leader not found";
-function isRefused(a: Answer): boolean {
-  if (a.status !== 200 || a.text.length > 1_000) return false;
+function errorOf(a: Answer): string | null {
+  if (a.status !== 200 || a.text.length > 1_000) return null;
   try {
-    return REFUSED.has((JSON.parse(a.text) as { error?: string }).error ?? "");
+    return (JSON.parse(a.text) as { error?: string }).error ?? null;
   } catch {
-    return false;
+    return null;
   }
 }
-/** Whether to ask once more after this answer. Without a leader at all it is soon given up. The host stands still
- *  meanwhile, so the rest is limited by time: on a slow computer each question takes longer. */
-function patience(): (a: Answer) => boolean {
-  const until = performance.now() + REFUSED_MS;
-  let leaderless = 5;
-  return (a) => (isLeaderless(a) ? leaderless-- > 0 : isRefused(a) && performance.now() < until);
+/** Whether to ask once more after an answer. The host stands still meanwhile and must renew its lease in time, so the
+ *  questions of one outage share the time: later ones are given up at once, until the store answers again or OUTAGE_MS
+ *  is over. */
+export class Patience {
+  private since = -Infinity;
+  readonly write = (a: Answer): boolean => this.again(a, false);
+  readonly read = (a: Answer): boolean => this.again(a, true);
+  constructor(private readonly clock = () => performance.now()) {}
+
+  private again(a: Answer, reading: boolean): boolean {
+    const now = this.clock(), error = errorOf(a);
+    if (isLeaderless(a) || (error !== null && (REFUSED.has(error) || (reading && error === LOST)))) {
+      if (now - this.since >= OUTAGE_MS) this.since = now;
+      return now - this.since < REFUSED_MS;
+    }
+    if (a.status === 200 && error === null) this.since = -Infinity;
+    return false;
+  }
 }
 
 type Rows = Array<{ error?: string; rows_affected?: number; values?: StoreValue[][] }>;

@@ -176,16 +176,17 @@ describe.skipIf(!STORE)("three voters with Windows hosts", () => {
     // one is lost: the witness is gone, and the very next change counts.
     const leads = (id: string) => async () => (await leaderOf(a)) === id;
     await within(leads("desk-a"), "the coordinator to lead the store");
-    expect(await handTo(a, "witness")).toBe(200);
+    // The store may refuse to move the lead while a disk stands still; the hosts ask for it again too.
+    await within(async () => (await handTo(a, "witness")) === 200, "the store to pass the lead to the witness");
     await within(leads("witness"), "the witness to lead the store");
     await within(leads("desk-a"), "the witness to hand it back", 20_000);
-    expect(await handTo(a, "desk-b")).toBe(200);
+    await within(async () => (await handTo(a, "desk-b")) === 200, "the store to pass the lead to desk-b");
     await within(leads("desk-b"), "desk-b to lead the store");
     await within(leads("desk-a"), "desk-b to hand it back", 20_000);
     lose(w);
     hold(a, "right after");
     // Everything goes on and says so. Then the owner replaces it.
-    await within(() => a.cluster.voting.status && !isWhole(a.cluster.voting.status), "the degraded state");
+    await within(() => a.cluster.voting.status && votingLine(a.cluster.voting.status).endsWith("missing witness"), "the degraded state");
     hold(a, "without a witness");
     expect((await run(a, ["status"])).text).toContain("degraded, 2 of 3 voters · missing witness");
     await witness("witness-2", a);

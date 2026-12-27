@@ -74,7 +74,7 @@ jobs:
           (cd "$GITHUB_WORKSPACE" && Scripts/cluster-store --witness windows-amd64)
           built="$(cygpath -m "$GITHUB_WORKSPACE")/.build/cluster-store"
           CANTRIP_STORE_BINARY="$built/cantrip-store.exe" CANTRIP_WITNESS_BINARY="$built/witness/windows-amd64/cantrip-witness.exe" \
-            npx vitest run tests/cluster-voters-hosts.test.ts tests/cluster-rqlite.test.ts
+            npx vitest run --no-file-parallelism tests/cluster-voters-hosts.test.ts tests/cluster-rqlite.test.ts
       - name: Build the installer
         run: npx electron-builder --win nsis --x64 --publish never
         env:
