@@ -409,6 +409,10 @@ extension RemoteControlServer {
                     self?.scheduleMVCCPublish()
                 }
                 .store(in: &self.mvccCancellables)
+            // A child tab's card is in the waiting prompts (`approvalsRevision`), its tab open or not.
+            ChildTabStore.shared.objectWillChange
+                .sink { [weak self] _ in self?.scheduleMVCCPublish() }
+                .store(in: &self.mvccCancellables)
             SpecialistAgentStore.shared.objectWillChange
                 .sink { [weak self] _ in
                     self?.mvccHub.invalidateListing()
@@ -666,7 +670,7 @@ extension RemoteControlServer {
     /// and multiplexed SSE `homeRevisions` events so clients skip unchanged/off-screen Home polls.
     @MainActor
     func homeSectionRevisions() -> [String: String] {
-        let approvals = ["approvalsRevision": AwayTabs.approvalsRevision(ActionBroker.shared.revision)]
+        let approvals = ["approvalsRevision": WaitingPrompts.revision(AwayTabs.approvalsRevision(ActionBroker.shared.revision), waitingPrompts())]
         // Action cards are raised in ordinary tabs too, so they're listed with Home turned off.
         guard AppSettings.shared.cantripHomeEnabled else { return approvals }
         let store = CantripHomeStore.shared

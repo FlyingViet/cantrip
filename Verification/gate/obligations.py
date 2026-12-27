@@ -1497,6 +1497,11 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "value, not even for the Mac's own window; a private tab's cards stay on that Mac, also after it closes; only a merge-check "
               "card says Cancel means never asked again; a card raised notifies once, naming the card; a child tab "
               "says when it waits for one"),
+        suite("suite-waiting-prompts-in-live", ["OpenApprovalsXCTests", "WaitingPromptsWebXCTests"],
+              "everything that waits for the user besides action cards is listed first in Live, over HTTP and in the real "
+              "browser page: a question, a permission ask and a child tab's action with the chat's own card, a handoff "
+              "waiting on the user, each gone once answered here or elsewhere; the browser's Live answer sends what the chat "
+              "sends; a private tab's prompts are in no list; a child Cantrip retries by itself isn't listed"),
         suite("single-device-settings-parity", ["SingleDeviceSettingsParityXCTests"],
               "a Mac with one device answers with exactly the Settings manifest recorded from the release before the "
               "Devices page (fresh and upgraded, this Mac and remote) plus one pinned section, Add a device; an added "

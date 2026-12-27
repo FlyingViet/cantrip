@@ -858,7 +858,7 @@ final class ChildTabCoordinator {
             queueMerge(childID, option: action == "keepParent" ? "ours" : "theirs")
         case "leave":
             record.state = .unmerged
-            record.note = "Left unmerged on \(record.branch ?? "its branch")."
+            record.note = "\(ChildTab.leftUnmergedPrefix)\(record.branch ?? "its branch")."
             save(record)
         case "retry", "merge":
             record.state = .finished

@@ -135,6 +135,15 @@ export function QuestionPanel(props: { session: RemoteSessionSummary; question: 
   );
 }
 
+/** Opens the sheet a password is typed in; the chat and the Live pane never take one themselves. */
+export function SecureInputButton(props: { sessionID: string }): JSX.Element {
+  return (
+    <button type="button" class="btn large secure-input" onClick={() => { nav.sheet.value = { kind: "inputRequests", sessionID: props.sessionID }; }}>
+      <Icon name="lock.shield.fill" />Enter password or passphrase securely
+    </button>
+  );
+}
+
 /** Approvals, sign-ins and local actions in the transcript; passwords open the secure sheet. */
 export function InputTranscript(props: { session: RemoteSessionSummary }): JSX.Element | null {
   const requests = pendingInputs(props.session).filter((request) => request.kind !== "question");
@@ -142,10 +151,7 @@ export function InputTranscript(props: { session: RemoteSessionSummary }): JSX.E
   return (
     <div class="input-transcript" data-id="cantrip.input.inline">
       {requests.map((request) => request.kind === "secret" ? (
-        <button key={request.id} type="button" class="btn large secure-input"
-          onClick={() => { nav.sheet.value = { kind: "inputRequests", sessionID: props.session.id }; }}>
-          <Icon name="lock.shield.fill" />Enter password or passphrase securely
-        </button>
+        <SecureInputButton key={request.id} sessionID={props.session.id} />
       ) : <InputCard key={request.id} request={request} sessionID={props.session.id} busy={remote.isMutating.value} />)}
     </div>
   );

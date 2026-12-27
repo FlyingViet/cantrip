@@ -707,9 +707,14 @@ extension CantripRemoteAPI {
         return reply.action
     }
 
-    struct OpenActionCards: Decodable { let actions: [CantripRemoteActionCard]; let revision: String }
+    struct OpenActionCards: Decodable {
+        let actions: [CantripRemoteActionCard]
+        let revision: String
+        /// Nil from an older Mac.
+        let prompts: CantripWaitingPrompt.List?
+    }
 
-    /// Every action card still waiting for its owner, newest first.
+    /// Every action card still waiting for its owner, newest first, and what else waits for the user.
     func openActionCards() async throws -> OpenActionCards {
         try await request(path: "/api/v1/actions/open")
     }

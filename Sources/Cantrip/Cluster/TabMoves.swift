@@ -95,6 +95,7 @@ final class TabMoves {
                     TabMoves.shared.publish()
                 }
             }
+            relay.onPrompts = { device, prompts in Task { @MainActor in AwayTabs.setPrompts(prompts, of: device); TabMoves.shared.publish() } }
             relay.onNotice = { device, notice in Task { @MainActor in TabMoves.shared.notice(device, notice) } }
             relay.onOnline = { Task { @MainActor in TabMoves.shared.onlineChanged() } }
             restorePlaced()

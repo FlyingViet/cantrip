@@ -66,12 +66,35 @@ enum AwayTabs {
     nonisolated(unsafe) private static var cards: [String: [[String: Any]]] = [:]
     nonisolated(unsafe) private static var revision: UUID?
 
+    /// Their other waiting prompts (`WaitingPrompts`), the same way.
+    nonisolated(unsafe) private static var prompts: [String: [[String: Any]]] = [:]
+
     static func setCards(_ list: [[String: Any]], of device: String) {
         lock.withLock {
             guard !(list.isEmpty && cards[device] == nil) else { return }
             cards[device] = list.isEmpty ? nil : list
             // With no card left the list is this device's own again, and so is its revision.
             revision = cards.isEmpty ? nil : UUID()
+        }
+    }
+
+    /// No revision of their own: `WaitingPrompts.revision` covers the merged list.
+    static func setPrompts(_ list: [[String: Any]], of device: String) {
+        lock.withLock { prompts[device] = list.isEmpty ? nil : list }
+    }
+
+    /// The tab's device answers it at the tab's own routes, which this device passes on.
+    static func mergePrompts(into own: [[String: Any]]) -> [[String: Any]] {
+        let sent = lock.withLock { prompts }
+        guard !sent.isEmpty else { return own }
+        return own + sent.sorted { $0.key < $1.key }.flatMap { device, list in
+            list.compactMap { prompt in
+                guard ["input", "child"].contains(prompt["type"] as? String), let id = (prompt["sessionID"] as? String).flatMap(UUID.init(uuidString:)),
+                      let away = TabPlacements.away(id), away.deviceID == device, away.online else { return nil }
+                var prompt = prompt
+                prompt["originTitle"] = "\(tab(id, away).title) on \(away.deviceName)"
+                return prompt
+            }
         }
     }
 

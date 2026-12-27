@@ -363,6 +363,20 @@ struct CantripInputChoiceStyle: ButtonStyle {
     }
 }
 
+/// Opens the form a password is typed in; the chat and the Live pane never take one themselves.
+struct CantripSecureInputButton: View {
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            Label("Enter password or passphrase securely", systemImage: "lock.shield")
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.roundedRectangle(radius: 8))
+    }
+}
+
 struct CantripInputTranscript: View {
     @ObservedObject var model: CantripRemoteModel
 
@@ -371,14 +385,7 @@ struct CantripInputTranscript: View {
             if let session = model.selectedSession {
                 ForEach(model.pendingInputRequests.filter { $0.kind != "question" }) { request in
                     if request.kind == "secret" {
-                        Button {
-                            model.inputRequestsSession = session
-                        } label: {
-                            Label("Enter password or passphrase securely", systemImage: "lock.shield")
-                                .frame(minHeight: 44)
-                        }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.roundedRectangle(radius: 8))
+                        CantripSecureInputButton { model.inputRequestsSession = session }
                     } else {
                         CantripInputCard(request: request, busy: model.isMutating,
                                          sessionID: session.id, remote: model) { answer in
@@ -400,7 +407,8 @@ struct CantripInputTranscript: View {
 
 struct CantripInputRequestsView: View {
     @ObservedObject var model: CantripRemoteModel
-    let session: CantripRemoteSession
+    let sessionID: String
+    let title: String
     @State private var identity: UUID
     @State private var requests: [CantripInputRequest] = []
     @State private var error: String?
@@ -409,8 +417,13 @@ struct CantripInputRequestsView: View {
     @Environment(\.dismiss) private var dismiss
 
     init(model: CantripRemoteModel, session: CantripRemoteSession) {
+        self.init(model: model, sessionID: session.id, title: session.title)
+    }
+
+    init(model: CantripRemoteModel, sessionID: String, title: String) {
         self.model = model
-        self.session = session
+        self.sessionID = sessionID
+        self.title = title
         _identity = State(initialValue: model.usageIdentity)
     }
 
@@ -418,7 +431,7 @@ struct CantripInputRequestsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(session.title).font(.headline)
+                    Text(title).font(.headline)
                     Text("Use this secure form only for passwords and passphrases. Questions and approvals appear in chat.")
                         .font(.footnote).foregroundStyle(.secondary)
                     NavigationLink(CantripMacAccessView.title) { CantripMacAccessView(remote: model) }
@@ -431,7 +444,7 @@ struct CantripInputRequestsView: View {
                         CantripInputCard(request: request, busy: submitting) { answer in
                             submitting = true
                             Task {
-                                let success = await model.respondToInput(sessionID: session.id, id: request.id,
+                                let success = await model.respondToInput(sessionID: sessionID, id: request.id,
                                                                          answer: answer, identity: identity)
                                 submitting = false
                                 if success { requests.removeAll { $0.id == request.id }; error = nil }
@@ -463,7 +476,7 @@ struct CantripInputRequestsView: View {
 
     private func load() async {
         do {
-            let value = try await model.inputRequests(sessionID: session.id)
+            let value = try await model.inputRequests(sessionID: sessionID)
             guard identity == model.usageIdentity else { return }
             requests = value.filter { $0.kind == "secret" }
         } catch is CancellationError {

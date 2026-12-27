@@ -63,6 +63,43 @@ final class CantripActionCardUITests: XCTestCase {
         save("live")
     }
 
+    /// Home asks a question and for permission, and a finished child tab waits there: each is answered in Live, from another tab.
+    func testAQuestionAPermissionAskAndAChildActionAreAnsweredInLive() async throws {
+        try await open(proves: false, lane: "tab", prompts: true)
+        let toggle = app.buttons["Show Inspector"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 30))
+        XCTAssertTrue(waits { toggle.value as? String == "5 waiting for you" }, "the count: \(String(describing: toggle.value))")
+        toggle.tap()
+        let blue = app.buttons["Blue"].firstMatch, deny = app.buttons["Deny"].firstMatch
+        XCTAssertTrue(blue.waitForExistence(timeout: 10))
+        XCTAssertTrue(waits { blue.isHittable }, "what stops work is first, reached without scrolling")
+        XCTAssertLessThan(blue.frame.minY, app.buttons["action.broker.approve.\(card)"].firstMatch.frame.minY)
+        save("live-prompts")
+        blue.tap()
+        XCTAssertTrue(waits { !blue.exists }, "the answered question is gone")
+        XCTAssertTrue(waits { deny.isHittable && deny.isEnabled })
+        deny.tap()
+        XCTAssertTrue(waits { !deny.exists }, "the answered ask is gone")
+        let discard = app.buttons["Discard"].firstMatch
+        for _ in 0..<8 where !(discard.exists && discard.isHittable) {
+            // By the pane's edge, so no button is pressed.
+            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.7))
+            edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.4)))
+        }
+        save("live-child-prompt")
+        discard.tap()
+        let confirm = app.alerts.buttons["Discard"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(waits { !app.buttons["Discard"].firstMatch.exists }, "the discarded child tab is gone")
+        save("live-prompts-answered")
+        let (data, _) = try await URLSession.shared.data(from: XCTUnwrap(URL(string: try url() + "/api/v1/qa/answers")))
+        let answers = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["answers"] as? [String])
+        XCTAssertEqual(answers.map { $0.lowercased().components(separatedBy: "/").dropFirst().joined(separator: "/") }, [
+            "input/2f6b8c31-4d7e-4a95-b1c0-9e3d5a7f1b24 submit blue", "input/8a4e1d93-6c2b-4f70-a5d8-3b9c7e0f2a61 deny",
+            "children/c3d7f2a5-1e84-4b69-9f3c-7a6e0d5b8c12/discard"], "each at its chat card's own route")
+    }
+
     func testAChildTabsWaitingLabelOpensItsCard() async throws {
         try await open(proves: false, lane: "tab")
         let label = app.buttons["cantrip-child-approval-\(child)"].firstMatch
@@ -98,14 +135,22 @@ final class CantripActionCardUITests: XCTestCase {
         confirm.tap()
     }
 
-    private func open(proves: Bool, lane: String = "home", more: [String] = []) async throws {
+    private func url() throws -> String {
         guard let url = ProcessInfo.processInfo.environment["CANTRIP_UITEST_CARD_URL"] else {
             throw XCTSkip("Start Scripts/action-card-fixture-host.py and set CANTRIP_UITEST_CARD_URL")
         }
+        return url
+    }
+
+    private func open(proves: Bool, lane: String = "home", more: [String] = [], prompts: Bool = false) async throws {
+        let url = try url()
         continueAfterFailure = false
-        var reset = URLRequest(url: try XCTUnwrap(URL(string: "\(url)/api/v1/qa/reset")))
-        reset.httpMethod = "POST"
-        _ = try await URLSession.shared.data(for: reset)
+        for step in ["reset"] + (prompts ? ["prompts"] : []) {
+            var request = URLRequest(url: try XCTUnwrap(URL(string: "\(url)/api/v1/qa/\(step)")))
+            request.httpMethod = "POST"
+            request.setValue("Bearer card-qa-token", forHTTPHeaderField: "Authorization")
+            _ = try await URLSession.shared.data(for: request)
+        }
         app = XCUIApplication()
         app.launchArguments = ["-CantripUITestRemoteURL", url, "-CantripUITestRemoteToken", "card-qa-token", "-CantripUITestLane", "home"] + more
         // A tab's own notification opens it, wherever the app was left.

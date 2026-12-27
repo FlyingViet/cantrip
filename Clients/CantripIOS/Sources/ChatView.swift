@@ -771,7 +771,8 @@ struct ChatView: View {
             sessions: remote.sessions,
             homeSummary: remote.currentHomeSummary,
             background: remote.homeBackground,
-            approvals: remote.openApprovals.count
+            approvals: remote.openApprovals.count,
+            prompts: remote.openPrompts
         )
         return AnyView(
             Button {

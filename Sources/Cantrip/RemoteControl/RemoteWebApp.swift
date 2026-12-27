@@ -485,7 +485,7 @@ extension RemoteControlServer {
     }
     function canReloadUI(){return Boolean(token&&!document.hidden&&!uiRestoreFailed&&!uiNavigating&&!uiComposing&&!uiActiveWrites&&!refreshTask&&!loadingHistory
       &&!movingTab&&!draggedTabID&&!chatInputSaving&&!$("send").disabled&&!document.querySelector("dialog[open]")
-      &&Date.now()-uiLastInteraction>=2000&&followOutput&&document.documentElement.dataset.cantripConnected==="true")}
+      &&!Array.from(document.querySelectorAll(".insp-approval input")).some(field=>field.value)&&Date.now()-uiLastInteraction>=2000&&followOutput&&document.documentElement.dataset.cantripConnected==="true")}
     async function uiStateOwner(value){const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
       return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,"0")).join("")}
     function captureUIState(owner,revision){const drafts=new Map(tabDrafts);if(selected)drafts.set(selected,$("draft").value);
@@ -1228,7 +1228,7 @@ extension RemoteControlServer {
       finally{if(privateEditorState===state){state.saving=false;privateBusy(false)}}};
     let inputState=null;
     function closeInputs(){if(inputState?.saving)return;if(inputState?.timer)clearTimeout(inputState.timer);inputState=null;$("inputCards").replaceChildren();$("inputEditor").close()}
-    function showInputs(){if(!selected)return;inputState={id:selected,token,saving:false,timer:null};$("inputCards").replaceChildren();$("inputError").textContent="";$("inputEditor").showModal();loadInputs()}
+    function showInputs(sessionID){const id=typeof sessionID==="string"?sessionID:selected;if(!id)return;inputState={id,token,saving:false,timer:null};$("inputCards").replaceChildren();$("inputError").textContent="";$("inputEditor").showModal();loadInputs()}
     async function loadInputs(){const state=inputState;if(!state||state.saving)return;if(state.timer)clearTimeout(state.timer);
       try{const data=await api(`/api/v1/sessions/${state.id}/input`);if(inputState!==state||token!==state.token)return;
         const requests=data.requests.filter(r=>r.kind==="secret"),cards=$("inputCards"),ids=new Set(requests.map(r=>r.id));
@@ -1285,30 +1285,7 @@ extension RemoteControlServer {
         chatInputReply=previous;
         if(!chosen)$("draft").placeholder="Previous question is no longer waiting. Choose another question or delivery mode.";
       }
-      for(const request of requests){const card=document.createElement("section");card.className="input-card";card.dataset.id=request.id;
-        const title=document.createElement("strong");title.textContent=request.title;card.append(title);
-        const button=(label,action)=>{const node=document.createElement("button");node.className="control";node.textContent=label;node.disabled=chatInputSaving||request.expiresAt<=Date.now()/1000;node.onclick=action;card.append(node)};
-        if(request.kind==="secret"){button("Enter password securely",showInputs);parent.append(card);continue}
-        appendInputDetail(card,request,session.id);
-        const state={sessionID:session.id,token};
-        if(request.kind==="question"){
-          for(const choice of request.choices)button(choice,()=>respondChatInput(state,request,{decision:"submit",text:choice}));
-          if(request.allowsFreeform)button("Reply in chat",()=>{chatInputReply={id:request.id,sessionID:session.id,token};$("mode").value="auto";$("draft").focus()});
-        }else if(request.kind==="approval"){
-          button("Approve once",()=>respondChatInput(state,request,{decision:"approve"}));button("Deny",()=>respondChatInput(state,request,{decision:"deny"}));
-        }else{
-          if(request.url){const url=safeURL(request.url);if(url?.startsWith("https:")){const link=document.createElement("a");link.href=url;link.textContent="Open sign-in page";link.target="_blank";link.rel="noopener noreferrer";card.append(link)}}
-          if(request.code){const code=document.createElement("pre");code.textContent=`Device code: ${request.code}`;card.append(code)}
-          button(request.kind==="login"?"I've signed in":"Done on Mac",()=>respondChatInput(state,request,{decision:"approve"}));
-        }
-        button("Cancel",()=>respondChatInput(state,request,{decision:"cancel"}));parent.append(card);
-      }
-    }
-    async function respondChatInput(state,request,body){
-      if(chatInputSaving||selected!==state.sessionID||token!==state.token)return;chatInputSaving=true;
-      try{await api(`/api/v1/sessions/${state.sessionID}/input/${request.id}`,{method:"POST",body:JSON.stringify(body)});if(token===state.token&&selected===state.sessionID){$("actionError").textContent="";await refresh()}}
-      catch(error){if(token===state.token&&selected===state.sessionID)$("actionError").textContent=`${error.message} Not retried. Refresh before responding again.`}
-      finally{chatInputSaving=false;renderedPayload="";refresh()}
+      for(const request of requests)parent.append(chatInputCard(session.id,request))
     }
     let desktopState=null;
     const desktopBytes=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));

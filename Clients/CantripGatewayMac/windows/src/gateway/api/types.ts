@@ -413,9 +413,22 @@ export interface RemoteActionCard {
   originTitle?: string;
 }
 
-/** GET /api/v1/actions/open: cards waiting for approval, newest first, without their one-time value. */
+/**
+ * Something else that waits for the user (`WaitingPrompts`): what its card in the chat is drawn from,
+ * under the key its `type` names. `sessionID` is the chat that shows it and whose routes answer it.
+ */
+export type WaitingPrompt = { id: string; sessionID: string; originTitle?: string } & (
+  | { type: "input"; input: InputRequest }
+  | { type: "child"; child: RemoteChildResult }
+  | { type: "muse"; muse: RemoteMuseRequest }
+  | { type: "handoff"; handoff: RemoteHandoffResult }
+);
+
+/** GET /api/v1/actions/open: cards waiting for approval, newest first, without their one-time value, and every other waiting prompt. */
 export interface OpenActionsResponse {
   actions: RemoteActionCard[];
+  /** Missing from an older Mac. */
+  prompts?: WaitingPrompt[];
   revision: string;
 }
 

@@ -48,8 +48,10 @@ so everything you send runs on the Mac, the same as the iPhone and Mac apps.
   message and its reply from the tab's history on the Mac, so the model won't have them anymore;
   messages deleted from another device disappear too (needs a Cantrip version that offers it; not
   while the tab is working).
-- **Approvals.** Action cards waiting on the Mac, from Home and every tab, come first in the inspector's
-  **Live** pane with their full card and buttons; the inspector button counts them. A new card shows a
+- **Waiting for you.** Questions, permission asks, action cards, child tabs that need a choice, Muse requests and
+  handoffs waiting on you, from Home and every tab on the Mac, come first in the inspector's **Live** pane with their
+  chat card and buttons; the inspector button counts them. A Windows host doesn't list them yet: its tabs show only a
+  row that opens the tab. A new action card shows a
   Windows notification that opens it (while the app runs and its window isn't minimized), and a child tab's
   **Waiting for your approval** opens it too.
 - **Slash commands.** Type `/` in a tab's or Home's composer to see the tab backend's

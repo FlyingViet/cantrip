@@ -790,6 +790,7 @@ extension CantripRemoteModel {
         historyPrependAnchor = nil
         hostHomeRevisions = nil
         openApprovals = []
+        openPrompts = []
         closeApprovals()
         syncedHomeRevisions = CantripHomeSectionRevisions()
         savedCopyHomeRevisions = CantripHomeSectionRevisions()

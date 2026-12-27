@@ -379,7 +379,8 @@ extension ChatView {
                     sessions: remote.sessions,
                     homeSummary: remote.currentHomeSummary,
                     background: remote.homeBackground,
-                    approvals: remote.openApprovals.count
+                    approvals: remote.openApprovals.count,
+                    prompts: remote.openPrompts
                 )
                 Button {
                     guard CantripSwipeTaps.allowsTap() else { return }

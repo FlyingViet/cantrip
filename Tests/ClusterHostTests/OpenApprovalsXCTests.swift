@@ -222,4 +222,172 @@ final class OpenApprovalsXCTests: XCTestCase {
         child.state = .merged
         XCTAssertFalse(child.waitsForApproval)
     }
+
+    // MARK: Everything else that waits for the user (`WaitingPrompts`)
+
+    private func post(_ path: String, _ body: [String: Any]? = nil) async throws -> Int? {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/v1/\(path)")!, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        return (try await URLSession.shared.data(for: request).1 as? HTTPURLResponse)?.statusCode
+    }
+
+    private func prompts() async throws -> [[String: Any]] {
+        // The tab list is published right after a change, so it may be a moment behind.
+        var reply = try await get("actions/open"), told: String?
+        let end = Date().addingTimeInterval(5)
+        repeat {
+            reply = try await get("actions/open")
+            told = try await get("sessions").json["approvalsRevision"] as? String
+            if told == reply.json["revision"] as? String { break }
+            try await Task.sleep(for: .milliseconds(20))
+        } while Date() < end
+        XCTAssertEqual(reply.json["revision"] as? String, told, "clients learn from the tab list that it moved")
+        return try XCTUnwrap(reply.json["prompts"] as? [[String: Any]])
+    }
+
+    /// Sample tabs in this throwaway manager; what they ask comes in as a backend's request does.
+    private func ask(_ kind: InputRequestSnapshot.Kind, _ title: String, in tab: ChatSession,
+                     answered: @escaping (InputRequestAnswer) -> Void = { _ in }) -> UUID {
+        tab.isStreaming = true
+        let request = BackendInputRequest(kind: kind, source: "fixture", title: title, detail: "", choices: kind == .question ? ["Red", "Blue"] : [],
+                                          allowsFreeform: false, handler: answered)
+        tab.receiveInput(request)
+        return request.snapshot.id
+    }
+
+    /// Not Private Local, which can be the active one; left as it was for the next test's manager.
+    private func ordinaryTab() -> ChatSession {
+        let tab = manager.sessions.first { !$0.isLocalPrivate && !$0.isPrivate && !$0.isMuseTab } ?? manager.newSession()
+        addTeardownBlock { @MainActor in (tab.isStreaming, tab.isPrivate) = (false, false) }
+        return tab
+    }
+
+    private func child(of parent: UUID, state: ChildTab.State, change: (inout ChildTab) -> Void = { _ in }) -> UUID {
+        var child = ChildTab(id: UUID(), parentID: parent, queueItemID: UUID(), title: "Sample child", prompt: "Sample", parentTitle: "Sample parent",
+                             createdAt: Date(), updatedAt: Date())
+        child.state = state
+        change(&child)
+        ChildTabStore.shared.upsert(child)
+        let id = child.id
+        addTeardownBlock { @MainActor in ChildTabStore.shared.remove(id) }
+        return id
+    }
+
+    func testAQuestionAPermissionAskAndAChildActionAreListedAndLeaveOnceAnswered() async throws {
+        let tab = ordinaryTab()
+        let quiet = try await get("actions/open")
+        XCTAssertEqual((quiet.json["prompts"] as? [Any])?.count, 0)
+        XCTAssertEqual(quiet.json["revision"] as? String, broker.revision.uuidString, "nothing waits: the approvals' own revision")
+
+        var answers: [String] = []
+        let question = ask(.question, "Which color?", in: tab) { answers.append("question \($0.decision.rawValue) \($0.text ?? "")") }
+        let permission = ask(.approval, "Run make test?", in: tab) { answers.append("permission \($0.decision.rawValue)") }
+        let done = child(of: tab.id, state: .finished) { $0.keepOpen = ChildTab.keptOpenUnconfirmed; $0.note = $0.keepOpen }
+        var revisions: [String?] = [quiet.json["revision"] as? String]
+        func open() async throws -> Set<String> {
+            revisions.append(try await get("actions/open").json["revision"] as? String)
+            return Set(try await prompts().compactMap { $0["id"] as? String })
+        }
+        let all = try await prompts()
+        XCTAssertEqual(all.map { $0["type"] as? String }, ["input", "input", "child"], "what stops work comes first")
+        XCTAssertEqual(Set(all.compactMap { $0["sessionID"] as? String }), [tab.id.uuidString])
+        XCTAssertEqual(all.first?["originTitle"] as? String, tab.title)
+        // The chat's own cards, byte for byte: a client draws them with the same views and buttons.
+        let asked = try XCTUnwrap(all.first { $0["id"] as? String == question.uuidString }?["input"] as? NSDictionary)
+        XCTAssertEqual(asked, RemoteControlServer.inputObject(try XCTUnwrap(tab.pendingInputs.first { $0.id == question })) as NSDictionary)
+        XCTAssertEqual((all.last?["child"] as? [String: Any])?["actions"] as? [String], ["open", "discard"])
+        let before = try await open()
+        XCTAssertEqual(before, [question.uuidString, permission.uuidString, done.uuidString])
+
+        // Each is answered at the route its chat card uses.
+        var status = try await post("sessions/\(tab.id.uuidString)/input/\(question.uuidString)", ["decision": "submit", "text": "Blue"])
+        XCTAssertEqual(status, 200)
+        var left = try await open()
+        XCTAssertEqual(left, [permission.uuidString, done.uuidString])
+        // Answered somewhere else (here: on the Mac itself), it leaves for everyone.
+        try tab.respondToInput(id: permission, answer: .init(decision: .deny))
+        left = try await open()
+        XCTAssertEqual(left, [done.uuidString])
+        status = try await post("sessions/\(tab.id.uuidString)/children/\(done.uuidString)/discard")
+        XCTAssertEqual(status, 200)
+        left = try await open()
+        XCTAssertEqual(left, [])
+        XCTAssertEqual(answers, ["question submit Blue", "permission deny"])
+        XCTAssertEqual(ChildTabStore.shared.record(done)?.state, .discarded)
+        XCTAssertEqual(Set(revisions).count, 4, "each answer moves the revision: \(revisions)")
+        XCTAssertEqual(revisions.first, revisions.last, "with nothing left it is the approvals' own again")
+    }
+
+    func testOnlyChildrenThatNeedTheUserAreListed() {
+        func waits(_ state: ChildTab.State, _ note: String? = nil, _ change: (inout ChildTab) -> Void = { _ in }) -> Bool {
+            var child = ChildTab(id: UUID(), parentID: UUID(), queueItemID: UUID(), title: "Fix", prompt: "Fix", parentTitle: "Parent", createdAt: Date(), updatedAt: Date())
+            (child.state, child.note) = (state, note)
+            change(&child)
+            return child.waitsForUser
+        }
+        for state in [ChildTab.State.conflict, .failed, .stopped, .unmerged] { XCTAssertTrue(waits(state), state.rawValue) }
+        for state in [ChildTab.State.working, .needsInput, .finished, .merging, .merged, .noChanges, .discarded, .requeued] { XCTAssertFalse(waits(state), state.rawValue) }
+        XCTAssertTrue(waits(.finished, "Waiting: pre-merge check (make check) failed: 1 error. Fix in the child tab and commit, or choose Try Again."))
+        XCTAssertFalse(waits(.finished, ChildTabMerge.deferredNote(label: "make check", detail: "busy")), "Cantrip tries it again by itself")
+        XCTAssertFalse(waits(.finished, "Waiting: uncommitted changes in sample-app. \(ChildTabMerge.retryNote)"))
+        XCTAssertFalse(waits(.finished, "Waiting: pre-merge check (gates) failed: x. y") { $0.lastGateLabel = GatesApproval.label }, "its approval card is listed instead")
+        XCTAssertFalse(waits(.finished, "Waiting: pre-merge check (a) failed: x. y") { $0.checksRunning = "Checking" }, "a retry is under way")
+        XCTAssertFalse(waits(.unmerged, "\(ChildTab.leftUnmergedPrefix)its branch."), "the user already chose Leave")
+        let held = "Nothing to merge; open until its handoff is done"
+        XCTAssertFalse(waits(.finished, held) { $0.keepOpen = held })
+    }
+
+    func testAHandoffThatWaitsOnTheUserIsListedUntilItsCheckSaysOtherwise() async throws {
+        let delegations = CantripHomeDelegations.shared, home = manager.homeSession, tab = ordinaryTab()
+        delegations.attach(manager: manager)
+        var handoff = CantripHomeDelegation(id: UUID(), tabID: tab.id, tabTitle: "Sample tab", summary: "Water the plants", prompt: "Water them.\n\nDone when: they are wet.",
+                                            createdAt: Date().addingTimeInterval(-60))
+        handoff.status = .completed
+        handoff.finishedAt = Date()
+        handoff.doneWhenState = .notMet
+        handoff.doneWhenWaiting = .user
+        var message = ChatMessage(role: .assistant, text: "Handed off.")
+        func set(_ change: (inout CantripHomeDelegation) -> Void) {
+            change(&handoff)
+            message.delegations = [handoff]
+            home.messages.removeAll { $0.id == message.id }
+            home.messages.append(message)
+        }
+        defer { home.messages.removeAll { $0.id == message.id } }
+        set { _ in }
+        let listed = try await prompts()
+        XCTAssertEqual(listed.map { $0["type"] as? String }, ["handoff"])
+        XCTAssertEqual((listed.first?["handoff"] as? [String: Any])?["tabID"] as? String, tab.id.uuidString)
+        for (what, change) in [("an install", { $0.doneWhenWaiting = .install }), ("more work", { $0.doneWhenWaiting = nil }),
+                               ("done", { $0.doneWhenState = .met })] as [(String, (inout CantripHomeDelegation) -> Void)] {
+            set(change)
+            let now = try await prompts()
+            XCTAssertTrue(now.isEmpty, what)
+        }
+        XCTAssertFalse({ var old = handoff; (old.doneWhenState, old.doneWhenWaiting) = (.notMet, .user)
+            return old.waitsForUser(now: Date().addingTimeInterval(CantripHomeDoneWhen.recheckWindow + 60)) }(), "nothing reads its tab any more")
+        set { ($0.doneWhenState, $0.doneWhenWaiting) = (.notMet, .user) }
+        tab.isPrivate = true
+        let hidden = try await prompts()
+        XCTAssertTrue(hidden.isEmpty, "a private tab's handoff")
+    }
+
+    func testAPrivateTabsPromptsAreInNoListEvenForThisMacsOwnWindow() async throws {
+        let tab = ordinaryTab()
+        _ = ask(.question, "Which color?", in: tab)
+        let waiting = child(of: tab.id, state: .conflict)
+        let shown = try await prompts()
+        XCTAssertEqual(shown.count, 2, "control: they are listed while the tab isn't private")
+        tab.isPrivate = true
+        let question = ask(.question, "Which private-thing?", in: tab)
+        for ownWindow in [false, true] {
+            let reply = try await get("actions/open", ownWindow: ownWindow)
+            XCTAssertEqual((reply.json["prompts"] as? [Any])?.count, 0)
+            for secret in ["private-thing", question.uuidString, waiting.uuidString] { XCTAssertFalse(reply.text.contains(secret)) }
+        }
+        XCTAssertEqual(tab.pendingInputs.map(\.id), [question], "it still waits in its tab")
+    }
 }

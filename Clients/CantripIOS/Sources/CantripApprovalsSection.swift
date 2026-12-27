@@ -1,17 +1,22 @@
 import SwiftUI
 
-/// Every approval waiting on this Mac, first in the Inspector's Live pane: the same cards and
-/// buttons as in the transcript, so none has to be found by scrolling a chat.
+/// Everything that waits for the user on this Mac, first in the Inspector's Live pane: the same
+/// cards and buttons as in the transcript, so none has to be found by scrolling a chat.
 struct CantripApprovalsSection: View {
     @ObservedObject var remote: CantripRemoteModel
     var saysWhenEmpty = false
+    /// Opens a tab in this window; nil hides Open Tab on child tab and handoff cards.
+    var onOpenTab: ((String) -> Void)?
+    @State private var secureInput: CantripWaitingPrompt?
+    /// Why the last answer didn't arrive, by prompt.
+    @State private var failures: [String: String] = [:]
 
     var body: some View {
-        let cards = remote.shownApprovals, open = remote.openApprovals.count
-        if !cards.isEmpty {
+        let cards = remote.shownApprovals, prompts = remote.openPrompts, open = remote.openApprovals.count + prompts.count
+        if !cards.isEmpty || !prompts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("WAITING FOR YOUR APPROVAL")
+                    Text("WAITING FOR YOU")
                         .font(.system(size: 11, weight: .semibold))
                         .tracking(0.5)
                         .foregroundStyle(.secondary)
@@ -24,14 +29,11 @@ struct CantripApprovalsSection: View {
                             .foregroundStyle(CantripHomeTheme.workingAmber)
                     }
                 }
+                // What stops work comes first.
+                ForEach(prompts.filter(\.isInput)) { row($0) }
                 ForEach(cards) { card in
                     VStack(alignment: .leading, spacing: 4) {
-                        if let origin = card.originTitle, !origin.isEmpty {
-                            Text(verbatim: "From \(origin)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+                        origin(card.originTitle)
                         CantripActionBrokerCardView(card: card, remote: remote)
                     }
                     .background {
@@ -41,14 +43,68 @@ struct CantripApprovalsSection: View {
                         }
                     }
                 }
+                ForEach(prompts.filter { !$0.isInput }) { row($0) }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("inspector.approvals")
+            .sheet(item: $secureInput) { prompt in
+                CantripInputRequestsView(model: remote, sessionID: prompt.sessionID, title: prompt.originTitle)
+            }
         } else if saysWhenEmpty {
-            Text("Nothing is waiting for your approval.")
+            Text("Nothing is waiting for you.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    @ViewBuilder private func origin(_ title: String?) -> some View {
+        if let title, !title.isEmpty {
+            Text(verbatim: "From \(title)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func row(_ prompt: CantripWaitingPrompt) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            origin(prompt.originTitle)
+            switch prompt.content {
+            case .input(let request) where request.kind == "secret":
+                CantripSecureInputButton { secureInput = prompt }
+            case .input(let request):
+                CantripInputCard(request: request, busy: remote.isMutating, sessionID: prompt.sessionID, remote: remote) { answer in
+                    Task {
+                        let accepted = await remote.answer(prompt, request, answer)
+                        failures[prompt.id] = accepted ? nil : remote.errorMessage ?? "Your answer could not be delivered. Nothing was retried."
+                    }
+                }
+            case .child(let child):
+                CantripChildTabCard(child: child, parentID: prompt.sessionID, remote: remote, onOpenTab: onOpenTab)
+                    .modifier(CantripWaitingCardFrame())
+            case .muse(let card):
+                CantripMuseRequestCard(card: card, remote: remote)
+            case .handoff(let result):
+                CantripHandoffResultCard(result: result, onOpenTab: onOpenTab)
+            }
+            if let failure = failures[prompt.id] {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("inspector.prompt.\(prompt.id)")
+    }
+}
+
+/// A child tab's card has no frame of its own in the transcript; between other cards it needs one.
+private struct CantripWaitingCardFrame: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(12)
+            .background(CantripHomeTheme.cardFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(CantripHomeTheme.cardBorder, lineWidth: 1))
     }
 }
 
@@ -120,3 +176,21 @@ struct CantripInspectorCountBadge: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Live: a question, a permission ask and a child tab") {
+    let remote = CantripRemoteModel(), expires = Date().timeIntervalSince1970 + 600
+    let ask = { (kind: String, title: String, choices: [String]) in
+        CantripInputRequest(id: UUID(), kind: kind, source: "Agent", title: title, detail: "", choices: choices, allowsFreeform: false,
+                            url: nil, code: nil, expiresAt: expires)
+    }
+    let child = CantripRemoteChildResult(id: "child", title: "Fix the build", prompt: "Fix the build", state: .finished, statusLine: "Finished",
+                                         summary: "The build is fixed.", replies: [], files: [], branch: "child/fix-the-build", actions: ["open", "retry", "discard"])
+    let _ = remote.openPrompts = [
+        CantripWaitingPrompt(id: "question", sessionID: "tab", originTitle: "Sample tab", content: .input(ask("question", "Which color?", ["Blue", "Red"]))),
+        CantripWaitingPrompt(id: "permission", sessionID: "tab", originTitle: "Sample tab", content: .input(ask("approval", "Run make test?", []))),
+        CantripWaitingPrompt(id: "child", sessionID: "tab", originTitle: "Sample tab", content: .child(child)),
+    ]
+    ScrollView { CantripApprovalsSection(remote: remote).padding() }
+}
+#endif

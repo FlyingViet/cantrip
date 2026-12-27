@@ -117,6 +117,13 @@ REQUIREMENTS = [
                                           "cluster-devices-page", "cluster-settings", "cluster-client", "cluster-pake",
                                           "cluster-adoption", "cluster-phone-anywhere", "mdns",
                                           "single-device-settings-parity")}),
+    Requirement("recorded-waiting-prompts-in-live",
+                "the real clients list a question, a permission ask and a child action in Live, drop each once answered, and answer as the chat does",
+                {suite: tuple(f"CantripApprovalsTests/{test}" for test in (
+                    "testAQuestionAPermissionAskAndAChildActionShowInLiveAndAreGoneAfterTheAnswer",
+                    "testAnAnswerInLiveIsTheOneTheChatSends",
+                    "testAListedPromptIsCountedOnceAndNeedsNoRowThatOnlyOpensItsTab"))
+                 for suite in ("ios-tests", "mac-home-tests")} | {"windows-tests": _vitest("waiting-prompts")}),
     Requirement("recorded-familiar-chat-opens", "Familiar's chat opens on screen after a swipe away",
                 {"familiar-tests": ("FamiliarChatOpensTests",)}),
     Requirement("recorded-familiar-mascot", "Familiar's mascot moves with the voice and holds still with Reduce Motion",

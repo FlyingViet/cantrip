@@ -97,12 +97,21 @@ What counts as you:
 Any other client (Familiar, the browser, Windows, another Mac) is told this at once, on the card. A request with
 only the pairing token gets that answer and runs nothing.
 
-Every open card, from Home and every tab, is also first in the Inspector's **Live** pane, newest first, with the same
-buttons, on the Mac, iPhone, iPad, Windows and the web. The button that opens the pane shows how many things wait for
-you. A new card notifies your iPhone, iPad, Mac and Windows PC, and the notification opens that card; a child tab's
-**Waiting for your approval** opens it too. A private tab's cards are listed only on its own Mac. Clients read the list
-at `GET /api/v1/actions/open` when `approvalsRevision` moves in the tab list; it never carries a card's one-time
-approval value. Cancel on a merge-check card means Cantrip won't ask about that version again, and the card says so.
+Everything that waits for you, from Home and every tab, is also first in the Inspector's **Live** pane, with the same card
+and buttons as in the chat, on the Mac, iPhone, iPad, Windows and the web:
+
+- questions, permission asks, sign-ins and passwords, also from Home's background runs;
+- action cards waiting for approval, newest first;
+- child tabs that go no further without you: a merge conflict, a failed or stopped child, an unmerged one, a failed
+  pre-merge check, or one kept open because its handoff isn't confirmed. A child Cantrip tries again by itself isn't listed;
+- requests for your Muse, and handoffs that ended waiting on you. A handoff has no button to answer with: it leaves when its
+  tab's later turns show it is done, or after three days.
+
+An answer there takes the chat card's own route, and the item leaves once it is answered on any device. Nothing is
+dismissed for you. The button that opens the pane shows how many things wait for you. A new card notifies your iPhone, iPad, Mac and Windows PC, and the notification opens that card; a child tab's
+**Waiting for your approval** opens it too. A private tab's cards are listed only on its own Mac, and its questions nowhere: only the tab list says it waits. Clients read the list
+at `GET /api/v1/actions/open` when `approvalsRevision` moves in the tab list; its `prompts` are the ones that
+aren't action cards. It never carries a card's one-time approval value. Cancel on a merge-check card means Cantrip won't ask about that version again, and the card says so.
 
 ## Devices page
 

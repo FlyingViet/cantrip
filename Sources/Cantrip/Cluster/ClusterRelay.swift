@@ -39,6 +39,7 @@ final class ClusterRelay: @unchecked Sendable {
     var onHeld: ((_ device: String, _ held: [String]) -> Void)?
     var onRows: ((_ device: String, _ rows: [(id: UUID, epoch: Int, row: [String: Any])]) -> Void)?
     var onCards: ((_ device: String, _ cards: [[String: Any]]) -> Void)?
+    var onPrompts: ((_ device: String, _ prompts: [[String: Any]]) -> Void)?
     var onNotice: ((_ device: String, _ notice: [String: Any]) -> Void)?
     var onOnline: (() -> Void)?
 
@@ -143,6 +144,7 @@ final class ClusterRelay: @unchecked Sendable {
                     return (id, epoch, row)
                 })
                 if let cards = json["cards"] as? [[String: Any]] { onCards?(device.id, cards) }
+                if let prompts = json["prompts"] as? [[String: Any]] { onPrompts?(device.id, prompts) }
                 reply(.init(status: 200, body: [:]))
             case ("POST", "relay", 2) where parts[1] == "notice":
                 onNotice?(device.id, json)
@@ -321,6 +323,8 @@ final class ClusterLink: @unchecked Sendable {
     private var rowsScheduled = false
     /// Open action cards of the tabs run here for the cluster; nil until the coordinator has them.
     private var cards = Data("[]".utf8), sentCards: Data?
+    /// Their other waiting prompts, the same way (`WaitingPrompts`).
+    private var prompts = Data("[]".utf8), sentPrompts: Data?
     private var running: [String: Task<Void, Never>] = [:]
 
     func start() {
@@ -376,7 +380,7 @@ final class ClusterLink: @unchecked Sendable {
         let calls = json["calls"] as? [[String: Any]] ?? [], now = json["session"] as? String ?? ""
         let new = lock.withLock { () -> [[String: Any]] in
             if session != now { // The coordinator started again: it knows none of our rows.
-                (session, seen, sentRows, sentCards) = (now, 0, [:], nil)
+                (session, seen, sentRows, sentCards, sentPrompts) = (now, 0, [:], nil, nil)
             }
             self.names = json["protected"] as? [String] ?? []
             let new = calls.filter { ($0["n"] as? Int ?? 0) > seen }
@@ -584,14 +588,15 @@ final class ClusterLink: @unchecked Sendable {
         if changed { flushRowsSoon() }
     }
 
-    /// A card says what it would do, so only a tab that may leave this device has its cards listed elsewhere.
+    /// A card says what it would do, so only a tab that may leave this device has its cards and prompts listed elsewhere.
     @MainActor
     func publishCards() {
-        let mine = ActionBroker.shared.openSnapshot(onThisMac: false).filter { card in
-            (card["originSessionID"] as? String).flatMap(UUID.init(uuidString:)).map { TabPlacements.isGuest($0) && TabPin.reason($0) == nil } == true
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: mine, options: .sortedKeys) else { return }
-        let changed = lock.withLock { () -> Bool in defer { cards = data }; return cards != data }
+        func mayLeave(_ id: Any?) -> Bool { (id as? String).flatMap(UUID.init(uuidString:)).map { TabPlacements.isGuest($0) && TabPin.reason($0) == nil } == true }
+        let mine = ActionBroker.shared.openSnapshot(onThisMac: false).filter { mayLeave($0["originSessionID"]) }
+        let waiting = runner.manager().map { WaitingPrompts.list(manager: $0) }?.filter { mayLeave($0["sessionID"]) } ?? []
+        guard let data = try? JSONSerialization.data(withJSONObject: mine, options: .sortedKeys),
+              let more = try? JSONSerialization.data(withJSONObject: waiting, options: .sortedKeys) else { return }
+        let changed = lock.withLock { () -> Bool in defer { (cards, prompts) = (data, more) }; return cards != data || prompts != more }
         if changed { flushRowsSoon() }
     }
 
@@ -599,18 +604,19 @@ final class ClusterLink: @unchecked Sendable {
         guard lock.withLock({ () -> Bool in if rowsScheduled || loop == nil { return false }; rowsScheduled = true; return true }) else { return }
         Task.detached { [self] in
             try? await Task.sleep(for: .milliseconds(250)) // check:allow-timer: one report for a burst of changes
-            let (now, sent, cards, cardsSent) = lock.withLock { rowsScheduled = false; return (rows.filter { !StateStore.shared.isRevoked($0.key) }, sentRows, self.cards, sentCards) } // Not one that turned private in this moment.
+            let (now, sent, cards, cardsSent, prompts, promptsSent) = lock.withLock { rowsScheduled = false; return (rows.filter { !StateStore.shared.isRevoked($0.key) }, sentRows, self.cards, sentCards, self.prompts, sentPrompts) } // Not one that turned private in this moment.
             let epochs = runner.state.hosted
             let due = now.filter { sent[$0.key] != $0.value }.compactMap { id, data -> [String: Any]? in
                 guard let epoch = epochs[id.uuidString]?.epoch, let row = try? JSONSerialization.jsonObject(with: data) else { return nil }
                 return ["id": id.uuidString, "epoch": epoch, "row": row]
             }
-            guard !due.isEmpty || cards != cardsSent else { return }
+            guard !due.isEmpty || cards != cardsSent || prompts != promptsSent else { return }
             if loses("rows", false) { return }
             var body: [String: Any] = ["rows": due]
             if cards != cardsSent { body["cards"] = try? JSONSerialization.jsonObject(with: cards) }
+            if prompts != promptsSent { body["prompts"] = try? JSONSerialization.jsonObject(with: prompts) }
             guard let reply = try? await post("relay/rows", body), reply.status == 200 else { return }
-            lock.withLock { sentRows = now; sentCards = cards } // One that is back after it was private is sent again.
+            lock.withLock { sentRows = now; sentCards = cards; sentPrompts = prompts } // One that is back after it was private is sent again.
         }
     }
 

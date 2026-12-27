@@ -34,7 +34,7 @@ extension ChildTabCoordinator {
         guard let handoff = open.first(where: \.isActive) ?? open.last else { return nil }
         if handoff.isActive, handoff.needsInput == true { return "Nothing to merge; open until you answer it" }
         return handoff.isActive ? "Nothing to merge; open until its handoff is done"
-            : "Nothing to merge; open because its handoff's Done when isn't confirmed"
+            : ChildTab.keptOpenUnconfirmed
     }
 
     /// Kept open, and for the same reason as before: there's nothing to try again.

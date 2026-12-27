@@ -116,9 +116,14 @@ enum CantripInspectorState {
         sessions: [CantripRemoteSession],
         homeSummary: CantripRemoteSession?,
         background: CantripHomeBackgroundSnapshot?,
-        errorMessage: String?
+        errorMessage: String?,
+        prompts: [CantripWaitingPrompt] = []
     ) -> [CantripInspectorAttentionItem] {
         var items: [CantripInspectorAttentionItem] = []
+        // What Live lists with its own card needs no row that only opens its tab. Private tabs and older Macs keep the row.
+        let asking = Set(prompts.filter(\.isInput).map(\.sessionID)), children = Set(prompts.compactMap { prompt -> String? in
+            if case .child = prompt.content { prompt.id } else { nil }
+        })
 
         if let error = nonEmpty(errorMessage) {
             items.append(CantripInspectorAttentionItem(
@@ -131,7 +136,7 @@ enum CantripInspectorState {
             ))
         }
 
-        if let home = homeSummary, (home.pendingInputCount ?? 0) > 0 {
+        if let home = homeSummary, (home.pendingInputCount ?? 0) > 0, !asking.contains(home.id) {
             let detail = nonEmpty(home.pendingInputs?.first?.title)
                 ?? "Cantrip Home has a request waiting for your response."
             items.append(CantripInspectorAttentionItem(
@@ -144,7 +149,7 @@ enum CantripInspectorState {
             ))
         }
 
-        for session in sessions where (session.pendingInputCount ?? 0) > 0 {
+        for session in sessions where (session.pendingInputCount ?? 0) > 0 && !asking.contains(session.id) {
             let count = session.pendingInputCount ?? 1
             let detail = nonEmpty(session.pendingInputs?.first?.title)
                 ?? (count == 1 ? "Waiting on your approval or answer." : "\(count) requests waiting on your response.")
@@ -159,7 +164,7 @@ enum CantripInspectorState {
         }
 
         if let runs = background?.runs {
-            for run in runs where run.needsInput {
+            for run in runs where run.needsInput && !asking.contains(run.sessionID ?? "") {
                 let detail = nonEmpty(run.inputs?.first?.title) ?? "Waiting for your approval or input."
                 items.append(CantripInspectorAttentionItem(
                     id: "bg-input-\(run.id.uuidString)",
@@ -172,7 +177,7 @@ enum CantripInspectorState {
             }
         }
 
-        for session in sessions {
+        for session in sessions where !children.contains(session.id) {
             guard let child = session.child,
                   child.state == .conflict || child.state == .unmerged || child.state == .failed else { continue }
             items.append(CantripInspectorAttentionItem(
@@ -217,12 +222,16 @@ enum CantripInspectorState {
         sessions: [CantripRemoteSession],
         homeSummary: CantripRemoteSession?,
         background: CantripHomeBackgroundSnapshot?,
-        approvals: Int = 0
+        approvals: Int = 0,
+        prompts: [CantripWaitingPrompt] = []
     ) -> Int {
-        let tabInputs = sessions.reduce(0) { $0 + max(0, $1.pendingInputCount ?? 0) }
-        let homeInputs = max(0, homeSummary?.pendingInputCount ?? 0)
+        // A tab whose questions are listed is counted by the list; a private tab only has its count.
+        let asking = prompts.filter(\.isInput).map(\.sessionID)
+        func unlisted(_ session: CantripRemoteSession) -> Int { asking.contains(session.id) ? 0 : max(0, session.pendingInputCount ?? 0) }
+        let listed = sessions + [homeSummary].compactMap { $0 }
+        let hidden = asking.filter { id in !listed.contains { $0.id == id } }.count
         let bgInputs = max(0, homeSummary?.backgroundInputCount ?? (background?.runs.filter(\.needsInput).count ?? 0))
-        return tabInputs + homeInputs + bgInputs + approvals
+        return listed.reduce(0) { $0 + unlisted($1) } + max(0, bgInputs - hidden) + approvals + prompts.count
     }
 
     private static func nonEmpty(_ text: String?) -> String? {
@@ -267,7 +276,8 @@ struct CantripHomeInspectorView: View {
             sessions: remote.sessions,
             homeSummary: remote.currentHomeSummary,
             background: remote.homeBackground,
-            errorMessage: remote.errorMessage
+            errorMessage: remote.errorMessage,
+            prompts: remote.openPrompts
         )
     }
 
@@ -465,7 +475,7 @@ struct CantripHomeInspectorView: View {
     private var liveBody: some View {
         CantripApprovalsScroll(remote: remote) {
             VStack(alignment: .leading, spacing: 18) {
-                CantripApprovalsSection(remote: remote)
+                CantripApprovalsSection(remote: remote, onOpenTab: onOpenTab)
                 runningSection
                 if !attentionItems.isEmpty {
                     attentionSection

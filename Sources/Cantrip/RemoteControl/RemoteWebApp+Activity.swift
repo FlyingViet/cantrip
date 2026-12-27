@@ -395,6 +395,7 @@ extension RemoteControlServer {
     function webInspectorFollowKey(){return `follow:insp:${activityInspectorMessageID||""}:${activityInspectorFilter}`}
     function renderActivityInspector(session){const panel=$("activityInspector");if(!panel)return;
       if(!activityInspectorOpen){panel.classList.add("hidden");return}
+      if(approvalsBox?.contains?.(document.activeElement))approvalHeld=document.activeElement;
       panel.classList.remove("hidden");panel.replaceChildren();
       const turns=[];if(session&&Array.isArray(session.messages)){const folded=foldWebConsultations(session.messages),liveID=webLiveReplyID(session);
         for(const msg of session.messages){if(isAssistantReply(msg)){const m=buildWebTurnActivityModel(msg,folded.byOwner.get(msg.id)||[],session,msg.id===liveID);if(m.hasActivity)turns.push(m)}
@@ -456,33 +457,83 @@ extension RemoteControlServer {
               if((r.fullOutput||r.detail)&&!isEventActive(r)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Read ›";b.onclick=()=>openActivityEventModal(r);row.append(b)}card.append(row)});body.append(card)}}}
       else{if(!stepsEvents.length){const p=document.createElement("p");p.className="muted";p.textContent="No reasoning or tool steps recorded yet.";body.append(p)}else for(const ev of stepsEvents)body.append(renderInspectorEventCard(ev,model))}
       panel.append(body);attachWebFollow(body,webInspectorFollowKey())}
-    // Every action card waiting for approval on the Mac, from Home and every tab, first in Live. The Mac's list never
+    // Everything that waits for the user on the Mac, from Home and every tab, first in Live: action cards waiting for
+    // approval, and prompts (questions, permission asks, child tabs, Muse requests, handoffs). The Mac's list never
     // carries a card's one-time value; the card's own buttons approve, as in the transcript.
-    let openApprovals=[],approvalReceipts=[],approvalsRevision=null,approvalsToken=null,approvalsLoading=false,approvalFocus=null,approvalsBox=null;
+    let openApprovals=[],approvalReceipts=[],approvalsRevision=null,approvalsToken=null,approvalsLoading=false,approvalFocus=null,approvalsBox=null,openPrompts=[],approvalHeld=null;const promptCards=new Map(),promptErrors=new Map();
     function shownApprovals(){const open=new Set(openApprovals.map(c=>c.id)),at=c=>c.createdAt??c.updatedAt??0;return [...openApprovals,...approvalReceipts.filter(c=>!open.has(c.id))].sort((a,b)=>at(b)-at(a))}
     // Reads the list when the Mac's revision of it moved (an older Mac sends none), whether or not the pane is open: its button shows the count.
-    async function noteApprovals(revision){if(approvalsToken!==token){approvalsToken=token;openApprovals=[];approvalReceipts=[];approvalsRevision=null;approvalFocus=null}
-      if(!revision){if(openApprovals.length||approvalsRevision){openApprovals=[];approvalsRevision=null;drawApprovals()}return}
+    async function noteApprovals(revision){if(approvalsToken!==token){approvalsToken=token;openApprovals=[];openPrompts=[];promptCards.clear();promptErrors.clear();approvalReceipts=[];approvalsRevision=null;approvalFocus=null}
+      if(!revision){if(openApprovals.length||openPrompts.length||approvalsRevision){openApprovals=[];openPrompts=[];approvalsRevision=null;drawApprovals()}return}
       const missing=approvalFocus&&!shownApprovals().some(c=>c.id===approvalFocus);if(approvalsLoading||(revision===approvalsRevision&&!missing))return;
       approvalsLoading=true;const requestToken=token;
       try{const list=await api("/api/v1/actions/open");if(token!==requestToken)return;
-        const previous=openApprovals.map(c=>c.id),open=new Set((list.actions||[]).map(c=>c.id));openApprovals=list.actions||[];approvalsRevision=list.revision;approvalReceipts=approvalReceipts.filter(c=>!open.has(c.id));
+        const previous=openApprovals.map(c=>c.id),open=new Set((list.actions||[]).map(c=>c.id));openApprovals=list.actions||[];openPrompts=(list.prompts||[]).filter(p=>promptDrawers[p.type]&&p[p.type]);approvalsRevision=list.revision;approvalReceipts=approvalReceipts.filter(c=>!open.has(c.id));
         // Answered while the pane shows it, or before its child tab's label was pressed: keep the receipt until the pane closes.
         const answered=new Set(activityInspectorOpen?previous.filter(id=>!open.has(id)):[]);if(approvalFocus&&!open.has(approvalFocus))answered.add(approvalFocus);
         for(const id of answered){if(approvalReceipts.some(c=>c.id===id))continue;try{const data=await api(`/api/v1/actions/${encodeURIComponent(id)}`);if(token!==requestToken)return;approvalReceipts.push(data.action)}catch{if(approvalFocus===id)approvalFocus=null}}
         drawApprovals()}
       catch{}finally{approvalsLoading=false}}
-    function drawInspectorCount(){const button=$("toggleInspector");if(!button)return;const count=openApprovals.length+(Array.isArray(sessionItems)?sessionItems:[]).reduce((sum,s)=>sum+(Number(s.pendingInputCount)||0),0);
+    // One request's card, in the chat and in the Inspector's Live pane (live), where a typed answer has its own field.
+    function chatInputCard(sessionID,request,live=false){const card=document.createElement("section");card.className="input-card";card.dataset.id=request.id;
+        const title=document.createElement("strong");title.textContent=request.title;card.append(title);
+        const button=(label,action)=>{const node=document.createElement("button");node.className="control";node.textContent=label;node.disabled=chatInputSaving||request.expiresAt<=Date.now()/1000;node.onclick=action;card.append(node)};
+        if(request.kind==="secret"){button("Enter password securely",()=>showInputs(sessionID));return card}
+        appendInputDetail(card,request,sessionID);
+        const state={sessionID,token,live};
+        if(request.kind==="question"){
+          for(const choice of request.choices)button(choice,()=>respondChatInput(state,request,{decision:"submit",text:choice}));
+          if(request.allowsFreeform&&live){const field=document.createElement("input");field.type="text";field.autocomplete="off";field.setAttribute("aria-label",`Answer: ${request.title}`);card.append(field);
+            const send=()=>{const text=field.value.trim();if(text)respondChatInput(state,request,{decision:"submit",text})};field.onkeydown=event=>{if(event.key==="Enter"&&!event.isComposing){event.preventDefault();send()}};button("Send",send)}
+          else if(request.allowsFreeform)button("Reply in chat",()=>{chatInputReply={id:request.id,sessionID,token};$("mode").value="auto";$("draft").focus()});
+        }else if(request.kind==="approval"){
+          button("Approve once",()=>respondChatInput(state,request,{decision:"approve"}));button("Deny",()=>respondChatInput(state,request,{decision:"deny"}));
+        }else{
+          if(request.url){const url=safeURL(request.url);if(url?.startsWith("https:")){const link=document.createElement("a");link.href=url;link.textContent="Open sign-in page";link.target="_blank";link.rel="noopener noreferrer";card.append(link)}}
+          if(request.code){const code=document.createElement("pre");code.textContent=`Device code: ${request.code}`;card.append(code)}
+          button(request.kind==="login"?"I've signed in":"Done on Mac",()=>respondChatInput(state,request,{decision:"approve"}));
+        }
+        button("Cancel",()=>respondChatInput(state,request,{decision:"cancel"}));return card}
+    // The one way a request is answered: the Live pane's card belongs to any tab, the chat's only to the open one.
+    async function respondChatInput(state,request,body){const current=()=>token===state.token&&(state.live||selected===state.sessionID);
+      if(chatInputSaving||!current())return;chatInputSaving=true;if(state.live)drawApprovals();
+      try{await api(`/api/v1/sessions/${state.sessionID}/input/${request.id}`,{method:"POST",body:JSON.stringify(body)});if(current()){$("actionError").textContent="";if(state.live)dropPrompt(request.id);await refresh()}}
+      catch(error){if(current()){const text=`${error.message} Not retried. Refresh before responding again.`;$("actionError").textContent=text;if(state.live)promptErrors.set(request.id,text)}}
+      finally{chatInputSaving=false;renderedPayload="";if(state.live)drawApprovals();refresh()}
+    }
+    // Each prompt is drawn with its chat's own card, so an answer here takes the same way as one there. A kind this page can't draw is left out.
+    const promptDrawers={input:p=>chatInputCard(p.sessionID,p.input,true),child:p=>childResultCard(p.sessionID,p.child,sessionItems.find(s=>s.id===p.sessionID)),muse:p=>museRequestCard(p.muse),handoff:p=>handoffResultCard(p.handoff)};
+    // An answered prompt leaves at once; the Mac's next list says the same.
+    function dropPrompt(id){openPrompts=openPrompts.filter(p=>p.id!==id);promptErrors.delete(id)}
+    function promptItem(prompt){const error=promptErrors.get(prompt.id),key=JSON.stringify([prompt,error||"",prompt.type==="input"&&typeof chatInputSaving!=="undefined"&&chatInputSaving]),kept=promptCards.get(prompt.id);
+      // An unchanged card is kept, with what is typed or unfolded in it.
+      if(kept?.key===key)return kept.item;
+      const item=document.createElement("div"),from=document.createElement("div"),typed=kept?.item.querySelector?.("input[type=text]")?.value;item.className="insp-approval";item.dataset.prompt=prompt.id;from.className="insp-agent-run";
+      const name=document.createElement("span");name.className="queue-card-meta";name.textContent=prompt.originTitle?`From ${prompt.originTitle}`:"";from.append(name);
+      if(sessionItems.some(s=>s.id===prompt.sessionID)){const spacer=document.createElement("span"),open=document.createElement("button");spacer.className="insp-head-spacer";open.type="button";open.className="insp-link";open.textContent="Open ›";open.setAttribute("aria-label",`Open ${prompt.originTitle||"its tab"}`);open.onclick=()=>openHandoffTab(prompt.sessionID);from.append(spacer,open)}
+      item.append(from,promptDrawers[prompt.type](prompt));const field=item.querySelector?.("input[type=text]");if(field&&typed)field.value=typed;
+      if(error){const note=document.createElement("p");note.className="queue-card-meta warn";note.setAttribute("role","alert");note.textContent=error;item.append(note)}
+      promptCards.set(prompt.id,{key,item});return item}
+    const promptAsks=id=>openPrompts.some(p=>p.type==="input"&&p.sessionID===id);
+    function drawInspectorCount(){const button=$("toggleInspector");if(!button)return;
+      // A tab whose questions are listed is counted by the list; a private tab, or an older Mac's, only has its count.
+      const count=openApprovals.length+openPrompts.length+(Array.isArray(sessionItems)?sessionItems:[]).reduce((sum,s)=>sum+(promptAsks(s.id)?0:Number(s.pendingInputCount)||0),0);
       if(button.dataset.count===String(count))return;button.dataset.count=String(count);button.replaceChildren("Inspector");
       if(count){const badge=document.createElement("span");badge.className="insp-count";badge.setAttribute("aria-hidden","true");badge.textContent=count>99?"99+":String(count);button.append(badge);button.setAttribute("aria-label",`Inspector, ${count} waiting for you`)}else button.setAttribute("aria-label","Inspector")}
     function drawApprovals(){drawInspectorCount();const box=approvalsBox;if(!box||!activityInspectorOpen||activityInspectorTab!=="live")return;const cards=shownApprovals();
-      // Keep the pressed button's place when the cards are drawn again.
-      const held=box.contains?.(document.activeElement)?document.activeElement.closest("[data-approval]")?.dataset.approval:null;
-      box.replaceChildren();box.className=`insp-approvals${cards.length?"":" hidden"}`;if(!cards.length)return;
-      const title=document.createElement("h3");title.textContent=openApprovals.length?`Waiting for your approval (${openApprovals.length})`:"Waiting for your approval";box.append(title);
+      // Keep the pressed button's or the field's place when the cards are drawn again.
+      const active=box.contains?.(document.activeElement)?document.activeElement:approvalHeld,held=active?.closest?.("[data-approval]")?.dataset.approval;approvalHeld=null;
+      const listed=new Set(openPrompts.map(p=>p.id));for(const id of [...promptCards.keys()])if(!listed.has(id)){promptCards.delete(id);promptErrors.delete(id)}
+      const count=openApprovals.length+openPrompts.length,any=cards.length+openPrompts.length>0;
+      box.replaceChildren();box.className=`insp-approvals${any?"":" hidden"}`;if(!any)return;
+      const title=document.createElement("h3");title.textContent=count?`Waiting for you (${count})`:"Waiting for you";box.append(title);
+      // What stops work comes first.
+      for(const prompt of openPrompts)if(prompt.type==="input")box.append(promptItem(prompt));
       let target=null;for(const card of cards){const item=document.createElement("div");item.className="insp-approval";item.dataset.approval=card.id;item.tabIndex=-1;
         if(card.originTitle){const from=document.createElement("span");from.className="queue-card-meta";from.textContent=`From ${card.originTitle}`;item.append(from)}
         item.append(actionBrokerCard(card));box.append(item);if(card.id===(approvalFocus||held))target=item}
+      for(const prompt of openPrompts)if(prompt.type!=="input")box.append(promptItem(prompt));
+      if(!target&&active?.isConnected&&active.closest?.("[data-prompt]"))active.focus({preventScroll:true});
       if(target){if(approvalFocus)target.scrollIntoView?.({block:"nearest"});target.focus?.({preventScroll:true});approvalFocus=null}}
     function openApproval(id){approvalFocus=id||null;openActivityInspector();activityInspectorTab="live";renderActivityInspector(lastRenderedSession);if(id)noteApprovals(approvalsRevision)}
     // A child tab waiting for its repository's merge checks opens that card.
@@ -490,8 +541,8 @@ extension RemoteControlServer {
     const webInspectorTerminalState=new Map();
     function renderLiveInspectorBody(session,panel){
       const body=document.createElement("div");body.id="insp-panel-body";body.setAttribute("role","tabpanel");body.setAttribute("aria-labelledby","insp-tab-live");body.className="insp-body";
-      approvalsBox=document.createElement("section");approvalsBox.className="insp-approvals";approvalsBox.setAttribute("aria-label","Waiting for your approval");body.append(approvalsBox);
-      const all=Array.isArray(sessionItems)?sessionItems:[],running=all.filter(s=>s.isStreaming),attn=all.filter(s=>(s.pendingInputCount||0)>0);
+      approvalsBox=document.createElement("section");approvalsBox.className="insp-approvals";approvalsBox.setAttribute("aria-label","Waiting for you");body.append(approvalsBox);
+      const all=Array.isArray(sessionItems)?sessionItems:[],running=all.filter(s=>s.isStreaming),attn=all.filter(s=>(s.pendingInputCount||0)>0&&!promptAsks(s.id));
       const runCard=document.createElement("div");runCard.className="insp-card";
       const rHead=document.createElement("div");rHead.className="insp-card-head";const rt=document.createElement("span");rt.className="insp-card-title";rt.textContent="Running Now";rHead.append(rt);
       if(running.length){const p=document.createElement("span");p.className="insp-pill working";p.textContent=`${running.length} active`;rHead.append(p)}
@@ -566,6 +617,6 @@ extension RemoteControlServer {
         card.append(list);body.append(card)}
       panel.append(body);
       if(focusedEl&&typeof focusedEl.scrollIntoView==="function")requestAnimationFrame(()=>focusedEl.scrollIntoView({block:"nearest"}))}
-    const toggleInspBtn=$("toggleInspector");if(toggleInspBtn)toggleInspBtn.onclick=()=>{if(activityInspectorOpen)closeActivityInspector();else if(openApprovals.length)openApproval();else openActivityInspector(activityInspectorMessageID)};
+    const toggleInspBtn=$("toggleInspector");if(toggleInspBtn)toggleInspBtn.onclick=()=>{if(activityInspectorOpen)closeActivityInspector();else if(openApprovals.length+openPrompts.length)openApproval();else openActivityInspector(activityInspectorMessageID)};
     """
 }

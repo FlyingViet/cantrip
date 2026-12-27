@@ -3,10 +3,12 @@
 // approval value; approving goes through the card itself, as in the transcript.
 import { computed, signal } from "@preact/signals";
 import { api, pathComponent } from "../api/client";
-import type { OpenActionsResponse, RemoteActionCard } from "../api/types";
+import type { OpenActionsResponse, RemoteActionCard, WaitingPrompt } from "../api/types";
 import { bridge } from "../bridge";
 
 export const openApprovals = signal<RemoteActionCard[]>([]);
+/** Everything else that waits for the user, in the Mac's order; empty from an older Mac. */
+export const openPrompts = signal<WaitingPrompt[]>([]);
 /** Cards answered while the pane shows them, so a card doesn't vanish under the pointer. */
 const receipts = signal<RemoteActionCard[]>([]);
 /** The card asked for (a notification, a child tab), to scroll to. */
@@ -20,6 +22,7 @@ export const shownApprovals = computed(() => {
   return [...openApprovals.value, ...receipts.value.filter((card) => !open.has(card.id))].sort((a, b) => raisedAt(b) - raisedAt(a));
 });
 
+const PROMPT_TYPES = new Set<string>(["input", "child", "muse", "handoff"] satisfies WaitingPrompt["type"][]);
 let revision: string | null = null;
 let generation = 0;
 let paneShown = false;
@@ -32,6 +35,7 @@ let paneShown = false;
 export async function refreshApprovals(listed: string | null | undefined): Promise<void> {
   if (!listed) {
     if (openApprovals.value.length) openApprovals.value = [];
+    if (openPrompts.value.length) openPrompts.value = [];
     revision = null;
     return;
   }
@@ -47,6 +51,8 @@ export async function refreshApprovals(listed: string | null | undefined): Promi
   if (started !== generation) return;
   const previous = openApprovals.value.map((card) => card.id), open = new Set(list.actions.map((card) => card.id));
   openApprovals.value = list.actions;
+  // A kind this build can't draw is left out; its tab still shows it.
+  openPrompts.value = (list.prompts ?? []).filter((prompt) => PROMPT_TYPES.has(prompt.type) && (prompt as unknown as Record<string, unknown>)[prompt.type]);
   revision = list.revision;
   if (!first) for (const card of list.actions) if (!previous.includes(card.id)) notify(card);
   const kept = receipts.value.filter((card) => !open.has(card.id));
@@ -90,6 +96,7 @@ export function resetApprovals(): void {
   generation++;
   revision = null;
   openApprovals.value = [];
+  openPrompts.value = [];
   receipts.value = [];
   approvalFocus.value = null;
 }

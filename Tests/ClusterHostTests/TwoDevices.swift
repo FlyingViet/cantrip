@@ -328,6 +328,11 @@ final class ClusterSecondDevice: XCTestCase {
             _ = try ActionBroker.shared.propose(ActionBrokerProposal(kind: .reminderCreate, title: nil, payload: ActionBrokerPayload(title: title), expiresInMinutes: nil), attachTo: session)
             device.server.scheduleMVCCPublish()
         }
+        if let title = what["question"] as? String {
+            session.isStreaming = true
+            session.receiveInput(BackendInputRequest(kind: .question, source: "fixture", title: title, detail: "", choices: ["Red", "Blue"], allowsFreeform: false) { _ in })
+            device.server.scheduleMVCCPublish()
+        }
         if let text = what["queue"] as? String {
             session.childMergeHold = true
             session.enqueue(text, includesAmbientContext: false)

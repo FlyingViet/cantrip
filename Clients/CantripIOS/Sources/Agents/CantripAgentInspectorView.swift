@@ -100,7 +100,7 @@ struct CantripAgentInspectorView: View {
     }
 
     private var segments: [CantripAgentInspectorSegment] {
-        CantripAgentInspectorSegment.listed(hasApprovals: !remote.shownApprovals.isEmpty, selected: segment)
+        CantripAgentInspectorSegment.listed(hasApprovals: !remote.shownApprovals.isEmpty || !remote.openPrompts.isEmpty, selected: segment)
     }
 
     var body: some View {

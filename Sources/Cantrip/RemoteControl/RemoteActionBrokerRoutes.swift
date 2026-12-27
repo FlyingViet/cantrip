@@ -3,8 +3,15 @@ import Foundation
 // MARK: - Approval-Gated Action Broker HTTP Routes
 
 extension RemoteControlServer {
+    /// This device's waiting prompts, then those of tabs other devices run.
+    @MainActor
+    func waitingPrompts() -> [[String: Any]] {
+        AwayTabs.mergePrompts(into: manager.map { WaitingPrompts.list(manager: $0) } ?? [])
+    }
+
     /// `GET /api/v1/actions`: list recent and open Action Broker cards.
-    /// `GET /api/v1/actions/open`: every card still waiting, newest first, without the one-time approval value.
+    /// `GET /api/v1/actions/open`: every card still waiting, newest first, without the one-time approval value,
+    /// and as `prompts` everything else that waits for the user (`WaitingPrompts`).
     /// `POST /api/v1/actions/{id}/approve`: explicitly approve & execute (bound to exact `revision` + `payloadDigest` + human gesture).
     /// Without a proof it answers 403 `needs-proof` at once; `confirm: "mac"` asks on this Mac's screen and answers 202.
     /// `POST /api/v1/actions/{id}/challenge`: what an iPhone signs into its proof, and whether it may approve here.
@@ -32,8 +39,10 @@ extension RemoteControlServer {
                 self.sendJSON(["actions": list], on: connection)
 
             case ("GET", 1, "open"?, _):
-                self.sendJSON(["actions": AwayTabs.mergeCards(into: ActionBroker.shared.openSnapshot(onThisMac: isLocalPanel)),
-                               "revision": AwayTabs.approvalsRevision(ActionBroker.shared.revision)], on: connection)
+                let actions = AwayTabs.mergeCards(into: ActionBroker.shared.openSnapshot(onThisMac: isLocalPanel))
+                let prompts = self.waitingPrompts()
+                self.sendJSON(["actions": actions, "prompts": prompts,
+                               "revision": WaitingPrompts.revision(AwayTabs.approvalsRevision(ActionBroker.shared.revision), prompts)], on: connection)
 
             case ("GET", 1, let rawID?, _):
                 guard let id = UUID(uuidString: rawID), let card = ActionBroker.shared.card(id: id),

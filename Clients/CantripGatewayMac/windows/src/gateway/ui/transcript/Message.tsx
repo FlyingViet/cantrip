@@ -633,7 +633,7 @@ function AgentResultCard(props: { result: RemoteHandoffResult }): JSX.Element {
   );
 }
 
-function HandoffResultCard(props: { result: RemoteHandoffResult }): JSX.Element {
+export function HandoffResultCard(props: { result: RemoteHandoffResult }): JSX.Element {
   if (props.result.isAgent) return <AgentResultCard result={props.result} />;
   const { result } = props;
   const statusText = handoffResultStatus(result);

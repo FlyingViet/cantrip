@@ -1305,5 +1305,22 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         print("TWO-DEVICES approvals: listed here, refused without that device's proof, cancelled there")
     }
 
+    /// A question a tab asks on another device is listed here, answered at the tab's own route, and leaves.
+    func testAQuestionAskedOnTheOtherDeviceIsListedHereAndAnsweredThere() async throws {
+        let tab = try device.tab(in: try repository("question")), id = tab.id
+        func waiting() async throws -> [[String: Any]] { (try await request("GET", "actions/open").json["prompts"] as? [[String: Any]] ?? []).filter { $0["sessionID"] as? String == id.uuidString } }
+        try await move(id, to: other)
+        try await change(id, ["question": "Which color?"])
+        try await wait("the question") { try await !waiting().isEmpty }
+        let prompt = try await XCTUnwrapAsync(try await waiting().first), promptID = try XCTUnwrap(prompt["id"] as? String)
+        XCTAssertEqual((prompt["input"] as? [String: Any])?["title"] as? String, "Which color?")
+        XCTAssertTrue((prompt["originTitle"] as? String)?.hasSuffix(" on desk-b") == true)
+        XCTAssertTrue(device.manager.sessions.allSatisfy { $0.pendingInputs.isEmpty }, "control: nothing on this device asks")
+        let answered = try await request("POST", "sessions/\(id.uuidString)/input/\(promptID)", ["decision": "submit", "text": "Blue"])
+        XCTAssertEqual(answered.status, 200, "\(answered)")
+        try await wait("the question to go") { try await waiting().isEmpty }
+        print("TWO-DEVICES prompts: listed here, answered there")
+    }
+
     private func XCTUnwrapAsync<T>(_ value: T?) async throws -> T { try XCTUnwrap(value) }
 }

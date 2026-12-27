@@ -3,6 +3,7 @@
 import type { JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import type { ProactiveSuggestion, ResolvedAgentRule, SpecialistAgent } from "../../api/agentsAndSpaces";
+import type { WaitingPrompt } from "../../api/types";
 import { bridge } from "../../bridge";
 import {
   acceptSuggestion,
@@ -21,7 +22,7 @@ import {
   suggestionsScoutRunning,
   suggestionsSupported,
 } from "../../state/agentsAndSpaces";
-import { approvalFocus, openApprovals, shownApprovals } from "../../state/approvals";
+import { approvalFocus, openApprovals, openPrompts, shownApprovals } from "../../state/approvals";
 import * as nav from "../../state/nav";
 import * as remote from "../../state/remote";
 import { DecisionsSection, GoalsSection, hasAutonomyContent, LeasesSection, TriggersSection } from "../home/AutonomyViews";
@@ -29,14 +30,26 @@ import { Icon, symbolIcon } from "../icons";
 import { toast } from "../kit";
 import { isSafeSpaceLink, sanitizeAccentHex } from "../spaces/spaceKit";
 import { ActionBrokerCard } from "../transcript/ActionBrokerCard";
+import { ChildResultCard } from "../transcript/ChildTabs";
+import { InputCard, SecureInputButton } from "../transcript/Inputs";
+import { HandoffResultCard } from "../transcript/Message";
+import { MuseRequestCard } from "../transcript/MuseRequest";
 import { TerminalPane } from "../transcript/TerminalPane";
 import { ActivityInspectorSegment } from "../activity/TurnActivity";
 
 export function inspectorAttentionCount(): number {
-  const tabInputs = remote.sessions.value.reduce((acc, s) => acc + Math.max(0, s.pendingInputCount ?? 0), 0);
-  const homeInputs = Math.max(0, remote.homeSummary.value?.pendingInputCount ?? 0);
-  const bgInputs = Math.max(0, remote.homeSummary.value?.backgroundInputCount ?? 0);
-  return tabInputs + homeInputs + bgInputs + remote.pendingDecisionsCount.value + openApprovals.value.length;
+  // A tab whose questions are listed is counted by the list; a private tab only has its count.
+  const asking = listedInputs(), home = remote.homeSummary.value;
+  const listed = home ? [...remote.sessions.value, home] : remote.sessions.value;
+  const inputs = listed.reduce((acc, s) => acc + (asking.includes(s.id) ? 0 : Math.max(0, s.pendingInputCount ?? 0)), 0);
+  const hidden = asking.filter((id) => !listed.some((s) => s.id === id)).length;
+  const bgInputs = Math.max(0, Math.max(0, home?.backgroundInputCount ?? 0) - hidden);
+  return inputs + bgInputs + remote.pendingDecisionsCount.value + openApprovals.value.length + openPrompts.value.length;
+}
+
+/** The tabs whose questions and permission asks Live lists, once per ask. */
+function listedInputs(): string[] {
+  return openPrompts.value.filter((prompt) => prompt.type === "input").map((prompt) => prompt.sessionID);
 }
 
 export function InspectorPane(): JSX.Element {
@@ -111,9 +124,35 @@ function HomeInspector(): JSX.Element {
   );
 }
 
-/** Every approval waiting on the Mac, first in Live: the same cards and buttons as in the transcript. */
+/** A waiting prompt with the card its chat draws, so an answer here takes the same way as one there. */
+export function WaitingPromptCard(props: { prompt: WaitingPrompt }): JSX.Element {
+  const { prompt } = props;
+  switch (prompt.type) {
+    case "input":
+      return prompt.input.kind === "secret" ? <SecureInputButton sessionID={prompt.sessionID} />
+        : <InputCard request={prompt.input} sessionID={prompt.sessionID} busy={remote.isMutating.value} />;
+    case "child": return <ChildResultCard parentID={prompt.sessionID} child={prompt.child} />;
+    case "muse": return <MuseRequestCard card={prompt.muse} />;
+    case "handoff": return <HandoffResultCard result={prompt.handoff} />;
+  }
+}
+
+function WaitingPromptRow(props: { prompt: WaitingPrompt }): JSX.Element {
+  return (
+    <div class="insp-approval" data-prompt={props.prompt.id}>
+      {props.prompt.originTitle ? <div class="insp-row-sub">From {props.prompt.originTitle}</div> : null}
+      {/* Its card alone may not say enough to answer: the chat is one press away. */}
+      {remote.sessions.value.some((s) => s.id === props.prompt.sessionID) ? (
+        <button type="button" class="btn plain small" aria-label={`Open ${props.prompt.originTitle || "its tab"}`} onClick={() => nav.openTab(props.prompt.sessionID)}>Open tab</button>
+      ) : null}
+      <WaitingPromptCard prompt={props.prompt} />
+    </div>
+  );
+}
+
+/** Everything waiting for the user on the Mac, first in Live: the same cards and buttons as in the transcript. */
 export function ApprovalsSection(props: { saysWhenEmpty?: boolean }): JSX.Element | null {
-  const cards = shownApprovals.value, focus = approvalFocus.value;
+  const cards = shownApprovals.value, prompts = openPrompts.value, open = openApprovals.value.length + prompts.length, focus = approvalFocus.value;
   const section = useRef<HTMLElement>(null);
   const ready = cards.some((card) => card.id === focus);
   useEffect(() => {
@@ -122,19 +161,22 @@ export function ApprovalsSection(props: { saysWhenEmpty?: boolean }): JSX.Elemen
     card?.scrollIntoView({ block: "nearest" });
     card?.focus({ preventScroll: true });
   }, [focus, ready]);
-  if (cards.length === 0) return props.saysWhenEmpty ? <div class="insp-empty">Nothing is waiting for your approval.</div> : null;
+  if (cards.length + prompts.length === 0) return props.saysWhenEmpty ? <div class="insp-empty">Nothing is waiting for you.</div> : null;
   return (
-    <section class="insp-section" ref={section} aria-label="Waiting for your approval" data-id="inspector.approvals">
+    <section class="insp-section" ref={section} aria-label="Waiting for you" data-id="inspector.approvals">
       <div class="insp-section-head">
-        <span>Waiting for your approval</span>
-        {openApprovals.value.length > 0 ? <span class="insp-pill working">{openApprovals.value.length}</span> : null}
+        <span>Waiting for you</span>
+        {open > 0 ? <span class="insp-pill working">{open}</span> : null}
       </div>
+      {/* What stops work comes first. */}
+      {prompts.filter((prompt) => prompt.type === "input").map((prompt) => <WaitingPromptRow key={prompt.id} prompt={prompt} />)}
       {cards.map((card) => (
         <div key={card.id} class="insp-approval" data-approval={card.id} tabIndex={-1}>
           {card.originTitle ? <div class="insp-row-sub">From {card.originTitle}</div> : null}
           <ActionBrokerCard card={card} />
         </div>
       ))}
+      {prompts.filter((prompt) => prompt.type !== "input").map((prompt) => <WaitingPromptRow key={prompt.id} prompt={prompt} />)}
     </section>
   );
 }
@@ -143,7 +185,9 @@ function LiveSegment(): JSX.Element {
   const streamingTabs = remote.sessions.value.filter((s) => s.isStreaming);
   const homeStreaming = Boolean(remote.homeSummary.value?.isStreaming);
   const bgRuns = (remote.homeBackground.value?.runs ?? []).filter((r) => r.status === "running");
-  const attentionTabs = remote.sessions.value.filter((s) => (s.pendingInputCount ?? 0) > 0);
+  // What is listed above with its own card needs no row that only opens its tab. Private tabs and older Macs keep the row.
+  const asking = listedInputs();
+  const attentionTabs = remote.sessions.value.filter((s) => (s.pendingInputCount ?? 0) > 0 && !asking.includes(s.id));
   const pinned = pinnedSpaces.value;
   const suggestions = homeSuggestions.value;
   const upcoming = (remote.homeUpcoming.value ?? []).slice(0, 4);
@@ -336,7 +380,7 @@ function InspectorTerminalSegment(): JSX.Element {
 function AgentInspector(props: { agent: SpecialistAgent }): JSX.Element {
   const { agent } = props;
   // Approvals wait here too, from every tab; without any there is no Live pane to pick.
-  const hasLive = shownApprovals.value.length > 0 || nav.agentInspectorSegment.value === "live";
+  const hasLive = shownApprovals.value.length > 0 || openPrompts.value.length > 0 || nav.agentInspectorSegment.value === "live";
   const seg = nav.agentInspectorSegment.value;
   const detail = agentDetails.value.get(agent.id);
   const accent = sanitizeAccentHex(agent.accent);

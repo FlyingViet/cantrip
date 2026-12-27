@@ -226,6 +226,8 @@ final class CantripRemoteModel: ObservableObject {
     @Published var homeBackgroundFocus: String?
     /// Action cards waiting for approval on this Mac, newest first (CantripRemoteModel+Approvals.swift).
     @Published var openApprovals: [CantripRemoteActionCard] = []
+    /// Everything else that waits for the user, in the Mac's order; empty from an older Mac.
+    @Published var openPrompts: [CantripWaitingPrompt] = []
     /// Cards answered while the Inspector shows them: their receipts stay until it closes.
     @Published var approvalReceipts: [CantripRemoteActionCard] = []
     /// The card the Live pane brings into view.
