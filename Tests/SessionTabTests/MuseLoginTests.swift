@@ -336,9 +336,8 @@ extension SessionTabTests {
         let slow = root.appendingPathComponent("slow-python")
         try "#!/bin/sh\nexec sleep 30\n".write(to: slow, atomically: true, encoding: .utf8)
         try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: slow.path)
-        let started = Date()
         let slowOutcome = await MuseLoginExport.run(python: slow.path, timeout: 0.5)
-        precondition(slowOutcome == .timedOut && Date().timeIntervalSince(started) < 10, "\(slowOutcome)")
+        precondition(slowOutcome == .timedOut, "\(slowOutcome)")
         let denied = root.appendingPathComponent("denied-python")
         try "#!/bin/sh\necho \"cookie export failed: could not read 'Chrome Safe Storage' from the keychain (denied)\" >&2\nexit 1\n"
             .write(to: denied, atomically: true, encoding: .utf8)

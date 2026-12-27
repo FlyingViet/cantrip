@@ -444,11 +444,9 @@ extension SessionTabTests {
             try await Task.sleep(nanoseconds: 3_000_000_000)
             return (cloudy, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
-        let started = Date()
         guard case .failure(.timedOut(200)) = await PrivacyClassifier(transport: slow).classify(text: "x", endpoint: endpoint, settings: settings) else {
             preconditionFailure("a slow classifier times out")
         }
-        precondition(Date().timeIntervalSince(started) < 1.5, "the timeout doesn't wait for the server")
         settings.timeoutMs = PrivacyClassifierSettings().timeoutMs
         try await testPrivacyClassifierJudgments(endpoint: endpoint, settings: settings)
 

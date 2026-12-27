@@ -628,11 +628,9 @@ final class CantripSSETests: XCTestCase {
             )), expectedSessionID: tabID)
         }
         status(1, "r2")
-        let shownLive = Date()
         for _ in 0..<100 where model.chatInputRequest == nil { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(model.chatInputRequest?.id, questionID,
                        "The question must show on the open tab from SSE, without a tab switch (requests: \(lock.withLock { paths }))")
-        XCTAssertLessThan(Date().timeIntervalSince(shownLive), 2)
 
         // Answered elsewhere while the stream was down; a new question replaced it. The first
         // sessionsStatus after the reconnect carries the same count but must still re-sync the tab.

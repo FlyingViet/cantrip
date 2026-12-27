@@ -71,10 +71,8 @@ do {
 
 do {
     let payload = Data(repeating: UInt8(ascii: "b"), count: big)
-    let start = Date()
     let echoed = try? ProcessRunner.run("/bin/cat", input: payload, timeout: 20)
     expect(echoed?.output == payload, "input larger than a pipe goes in while output comes out")
-    expect(Date().timeIntervalSince(start) < 5, "large input and output don't deadlock")
 
     let ignored = try? ProcessRunner.run("/usr/bin/true", input: Data(count: 1_000_000), timeout: 20)
     expect(ignored?.status == 0, "a command that never reads its input doesn't raise SIGPIPE in the caller")

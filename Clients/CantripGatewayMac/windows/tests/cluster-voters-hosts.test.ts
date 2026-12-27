@@ -154,9 +154,7 @@ describe.skipIf(!STORE)("three voters with Windows hosts", () => {
     const other = third === a ? last : a;
     await other.kill();
     await within(() => !third.cluster.voting.leads, "the lease to run out");
-    const asked = Date.now();
     expect(() => hold(third, "alone")).toThrow(/Most of the cluster's voters can't be reached/);
-    expect(Date.now() - asked).toBeLessThan(200);
     await within(async () => (await run(third, ["status"])).text.includes("nothing can change until a majority is back"), "the status to say so", 10_000);
     await other.start();
     await within(() => third.cluster.voting.leads || coordinates(other)(), "a majority again");

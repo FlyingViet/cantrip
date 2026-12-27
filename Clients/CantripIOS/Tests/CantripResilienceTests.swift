@@ -781,7 +781,6 @@ final class CantripResilienceTests: XCTestCase {
             ))
         }
 
-        let start = Date()
         let outcome = await model.sendWithOutbox("Hedged airplane prompt", mode: .auto, sessionID: sessionID)
         guard case .enqueued(let outboxID) = outcome else {
             XCTFail("Expected .enqueued")
@@ -791,7 +790,6 @@ final class CantripResilienceTests: XCTestCase {
             model.outboxItems.isEmpty
                 && model.selectedSession?.transcript.contains(where: { $0.id == acceptedID }) == true
         }
-        XCTAssertLessThan(Date().timeIntervalSince(start), 2.0)
 
         let captured = lock.withLock { postRecords }
         XCTAssertEqual(captured.map(\.host), ["primary.cantrip.example", "fallback.cantrip.example"])

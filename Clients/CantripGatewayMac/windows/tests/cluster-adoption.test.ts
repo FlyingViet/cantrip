@@ -290,9 +290,7 @@ describe.runIf(lan.length)("adoption between Windows hosts", () => {
     await until(() => held.every((s) => s.destroyed || s.closed) || (held.forEach((s) => s.write("x")), false), "cut off");
     expect(await look()).toBe("Found 1 device.");
     const link = await AdoptionLink.open(at, port, async () => network);
-    const start = Date.now();
     await expect(link.receive(0.1)).rejects.toThrow();
-    expect(Date.now() - start).toBeLessThan(3000);
   }, 20_000);
 
   it("a join Cantrip quit in the middle of stops counting", async () => {

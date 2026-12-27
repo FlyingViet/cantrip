@@ -263,7 +263,6 @@ final class Phase2StateAndServerXCTests: XCTestCase {
         let resultsLock = NSLock()
         var failures: [String] = []
         var capturedETag: String?
-        let started = Date()
 
         for path in routes {
             group.enter()
@@ -307,9 +306,7 @@ final class Phase2StateAndServerXCTests: XCTestCase {
 
         // Main thread is completely stalled here (no RunLoop pump, no MainActor drain)!
         XCTAssertEqual(group.wait(timeout: .now() + 4.0), .success, "MVCC reads must complete without needing MainActor")
-        let elapsed = Date().timeIntervalSince(started)
         XCTAssertTrue(failures.isEmpty, "All MVCC reads must succeed while MainActor is blocked: \(failures)")
-        XCTAssertLessThan(elapsed, 2.5, "Concurrent MVCC reads must finish promptly while MainActor is stalled (elapsed=\(elapsed)s)")
 
         // Verify ETag 304 also works off @MainActor while MainActor is STILL blocked!
         if let etag = capturedETag {

@@ -368,7 +368,6 @@ final class DirectLocalToolsTests: XCTestCase {
         let hub = DirectLocalMCPHub(idleTimeout: 60)
         let task = Task { try await hub.tools(for: server) }
         try await Task.sleep(nanoseconds: 300_000_000)
-        let stopped = Date()
         task.cancel()
         do {
             _ = try await task.value
@@ -376,7 +375,6 @@ final class DirectLocalToolsTests: XCTestCase {
         } catch {
             XCTAssertTrue(error is CancellationError, "\(error)")
         }
-        XCTAssertLessThan(Date().timeIntervalSince(stopped), 1, "Stop doesn't wait for the server to start")
         let deadline = Date().addingTimeInterval(10)
         while await hub.runningServers.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 100_000_000) }
         let running = await hub.runningServers

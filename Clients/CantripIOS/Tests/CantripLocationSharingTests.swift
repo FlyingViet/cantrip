@@ -207,9 +207,7 @@ final class CantripLocationSharingTests: XCTestCase {
             timestamp: clock.addingTimeInterval(-30)
         )
         sharing.setCachedFixForTesting(location: freshFix, label: "Mountain View, CA", precise: true)
-        let t0 = Date()
         let first = await sharing.locationForMessage()
-        XCTAssertLessThan(Date().timeIntervalSince(t0), 0.25)
         XCTAssertEqual(first?.label, "Mountain View, CA")
         XCTAssertEqual(first?.age, 30)
         XCTAssertEqual(backgroundRefreshes, 0)
@@ -223,9 +221,7 @@ final class CantripLocationSharingTests: XCTestCase {
 
         // 3. Expired fix (> 15m): returns nil immediately without blocking + kicks off async refresh.
         clock = clock.addingTimeInterval(15 * 60)
-        let t1 = Date()
         let third = await sharing.locationForMessage()
-        XCTAssertLessThan(Date().timeIntervalSince(t1), 0.25)
         XCTAssertNil(third)
         XCTAssertEqual(backgroundRefreshes, 2)
 

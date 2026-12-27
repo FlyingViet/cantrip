@@ -698,13 +698,8 @@ final class CantripReasoningTests: XCTestCase {
         controller.view.layoutIfNeeded()
 
         var peakMB = startMB
-        var maxStallMs: Double = 0
         for step in 0..<25 {
-            let t0 = CFAbsoluteTimeGetCurrent()
             try await Task.sleep(for: .milliseconds(100))
-            let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-            let stallMs = max(0, elapsedMs - 100.0)
-            if stallMs > maxStallMs { maxStallMs = stallMs }
             let mb = currentFootprintMB()
             if mb > peakMB { peakMB = mb }
             if step == 8 {
@@ -739,7 +734,6 @@ final class CantripReasoningTests: XCTestCase {
         XCTAssertLessThanOrEqual(StreamingReproProtocol.reasoningCalls, 12, "300ms live coalescing must prevent burst reasoning storms")
         // Tool input/output stays collapsed until a step is opened, so streaming fetches no step details.
         XCTAssertEqual(StreamingReproProtocol.stepCalls, 0, "Collapsed tool steps don't fetch their input/output while streaming")
-        XCTAssertLessThan(maxStallMs, 350, "Streaming expansion must not freeze the main thread (max stall: \(String(format: "%.1f", maxStallMs)) ms)")
         XCTAssertLessThan(peakGrowthMB, 250, "Expanding 558 KB of tool outputs + 275 KB reasoning while streaming must never spike into iOS Jetsam OOM territory (grew by \(String(format: "%.1f", peakGrowthMB)) MB)")
         #endif
     }

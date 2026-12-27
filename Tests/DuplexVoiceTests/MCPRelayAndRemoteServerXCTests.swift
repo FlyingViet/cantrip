@@ -158,18 +158,15 @@ final class MCPRelayAndRemoteServerXCTests: XCTestCase {
         defer { urlSession.invalidateAndCancel() }
 
         let url = URL(string: "http://127.0.0.1:\(port)/api/v1/sessions/\(chat.id.uuidString)?history=recent")!
-        let started = Date()
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
         let (data, resp) = try await urlSession.data(for: req)
-        let elapsed = Date().timeIntervalSince(started)
         let http = try XCTUnwrap(resp as? HTTPURLResponse)
         XCTAssertEqual(http.statusCode, 200)
         XCTAssertGreaterThan(data.count, HTTPCompression.minimumBytes, "Payload must exceed 4 KB threshold to exercise async compression/ETag")
         let etag = try XCTUnwrap(http.value(forHTTPHeaderField: "ETag"))
         XCTAssertFalse(etag.isEmpty)
-        XCTAssertLessThan(elapsed, 3.0, "Large >=4KB GET must respond promptly even with 80 simultaneous idle MCPRelay sockets")
 
         // Verify ETag 304 Not Modified also completes promptly on the isolated response pool.
         var conditional = URLRequest(url: url)

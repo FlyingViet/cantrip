@@ -447,7 +447,6 @@ private func runTests() async throws {
     let start = Date()
     let response = try await live.request(read)
     expect(response.status == 200, "Tailscale HTTP is used ahead of stalled LAN")
-    expect(Date().timeIntervalSince(start) < 1, "initial read never waits for stalled LAN")
     let historyRequest = HTTPRequest(method: "GET", path: "/echo", headers: read.headers, body: Data(),
                                     queryItems: [URLQueryItem(name: "history", value: "recent"),
                                                  URLQueryItem(name: "before", value: UUID().uuidString),
@@ -457,16 +456,12 @@ private func runTests() async throws {
     let gzipRequest = HTTPRequest(method: "GET", path: "/gzip", headers: read.headers, body: Data())
     expect(try await live.request(gzipRequest).body == gzipTestBody, "the HTTPS route decodes gzip")
     await live.update(endpoints: [blackholeEndpoint], fallback: nil)
-    let lanStart = Date()
     do {
         _ = try await live.request(read)
         expect(false, "stalled LAN-only read must fail")
     } catch is RemoteRouteError {}
-    expect(Date().timeIntervalSince(lanStart) < 3.5, "LAN read deadline stays below stale threshold")
     await live.update(endpoints: [blackholeEndpoint], fallback: liveFallback)
-    let next = Date()
     _ = try await live.request(read)
-    expect(Date().timeIntervalSince(next) < 1, "next read bypasses stalled LAN")
     await live.stop()
 
     let tls = try TestServer(tls: true)

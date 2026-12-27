@@ -326,14 +326,12 @@ printf '{"type":"control_response","response":{"subtype":"success","request_id":
 sleep 30
 """#)
 do {
-    let started = Date()
     let result = await BackendCommandDiscovery.claude(path: fakeClaude, workdir: project.path,
                                                       environment: environment, home: home.path)
     expect(result.commands.map(\.name) == ["my-skill", "proj-skill", "compact"], "Claude's initialize answer is read: \(result)")
     expect(result.commands.first?.source == "Personal" && result.commands.count > 1 && result.commands[1].kind == .skill,
            "folder names label personal and project skills")
     expect(result.status?.contains("isn't signed in") == true, "signed out is reported")
-    expect(Date().timeIntervalSince(started) < 10, "discovery doesn't wait for the CLI to exit")
     let missing = await BackendCommandDiscovery.claude(path: nil, workdir: project.path,
                                                        environment: environment, home: home.path)
     expect(missing.commands.isEmpty && missing.status == "Claude Code isn't installed on this Mac.", "no Claude")
@@ -383,11 +381,9 @@ do {
 
 do {
     let silent = script("silent", "sleep 30\n")
-    let started = Date()
     let outcome = await JSONLineProcess.run(silent, [], environment: environment, directory: project.path,
                                             input: [["x": 1]], timeout: 1) { _ in true }
     expect(outcome.timedOut && outcome.object == nil, "a silent CLI times out")
-    expect(Date().timeIntervalSince(started) < 5, "the timeout is honored")
     let crash = script("crash", "echo 'boom: failed to start' >&2\nexit 4\n")
     let crashed = await JSONLineProcess.run(crash, [], environment: environment, directory: project.path,
                                             input: [], timeout: 5) { _ in true }

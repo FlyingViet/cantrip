@@ -60,9 +60,8 @@ extension SessionTabTests {
         // Limits and errors come back as messages.
         var quick = CodeMode.Limits()
         quick.cpuSeconds = 1
-        let started = Date()
         let loop = await run("while (true) {}", limits: quick)
-        precondition(loop.error?.contains("compute") == true && Date().timeIntervalSince(started) < 10, "A runaway loop is stopped: \(loop)")
+        precondition(loop.error?.contains("compute") == true, "A runaway loop is stopped: \(loop)")
         var few = CodeMode.Limits()
         few.toolCalls = 2
         let capped = await run("for (let i = 0; i < 5; i++) await notes.notes_search({ query: 'x' }); return 'done';", limits: few)

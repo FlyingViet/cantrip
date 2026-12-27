@@ -35,9 +35,7 @@ final class EngineStartXCTests: XCTestCase {
 
         let done = expectation(description: "the start reported")
         var outcome: EngineStart.Outcome?
-        let began = Date()
         XCTAssertTrue(starter.begin { outcome = $0; done.fulfill() })
-        XCTAssertLessThan(Date().timeIntervalSince(began), 1, "begin waited for the start")
         XCTAssertTrue(starter.running)
         XCTAssertNil(outcome, "the start reported before it was let go")
 

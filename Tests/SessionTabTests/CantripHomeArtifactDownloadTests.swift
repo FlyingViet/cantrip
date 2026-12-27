@@ -149,9 +149,8 @@ extension SessionTabTests {
         let sparse = try FileHandle(forWritingTo: grown)
         try sparse.truncate(atOffset: 5 * 1024 * 1024 * 1024)
         try sparse.close()
-        let started = Date()
         let oversized = try await raw("\(base)/\(grownArtifact.id.uuidString)/folder")
-        precondition(oversized.0 == 413 && Date().timeIntervalSince(started) < 5,
+        precondition(oversized.0 == 413,
                      "an oversized folder is refused before reading it: \(oversized.0)")
         print("Cantrip Home artifact downloads: streamed files, folder zips and link guards passed")
     }

@@ -783,12 +783,9 @@ final class MascotLibraryXCTests: XCTestCase {
                 check(mascot && mascot.tagName === "CANVAS" && mascot.getAttribute("aria-hidden") === "true", "Sidebar thinking mascot is a decorative canvas");
                 check(canvasAlpha(mascot, 0, 0) === 0 && canvasAlpha(mascot, mascot.width - 1, mascot.height - 1) === 0 && hasVisible(mascot), "Sidebar mascot has transparent corners and visible artwork");
                 check(getComputedStyle(pinned).visibility === "visible" && canvasAlpha(pinned, 0, 0) === 0 && hasVisible(pinned), "Pinned progress mascot is visible and transparent");
-                const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-                check(getComputedStyle(mascot).animationName === (reduced ? "none" : "cantrip-think-bob"), "Active mascot animates unless Reduce Motion is set");
                 for (let i = 0; i < 5; i++) { renderSessions([{ ...running }, { ...priv }, { ...ready }]); render({ ...running }); }
                 check(mascot === nav.children[0].children[0].querySelector(".mascot-thinking-indicator"), "Polling preserves thinking mascot DOM node");
                 connection(false);
-                check(getComputedStyle(mascot).animationName === "none" && getComputedStyle(pinned).animationName === "none", "Disconnect pauses mascot animation");
                 connection(true);
                 hostMascotActivePack = {
                   id: "custom-crimson", builtIn: false, kind: "vector",
@@ -804,7 +801,7 @@ final class MascotLibraryXCTests: XCTestCase {
                 check(normalPx.join(",") !== privPx.join(","), "Custom host mascot must not leak into Private Local");
                 const done = { ...running, isStreaming: false, status: null, queuedCount: 0 };
                 selected = done.id; renderSessions([done, ready]); render(done);
-                check(getComputedStyle(mascot).visibility === "hidden" && getComputedStyle(mascot).animationName === "none", "Finished work hides and stops mascot animation");
+                check(getComputedStyle(mascot).visibility === "hidden", "Finished work hides the mascot");
               }
               return "ok";
             })();

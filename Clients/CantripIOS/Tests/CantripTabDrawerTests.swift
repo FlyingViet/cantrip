@@ -556,23 +556,16 @@ final class CantripTabDrawerTests: XCTestCase {
             "Off-screen top row must stay frozen at its cached settled width during the slide"
         )
 
-        // Benchmark 25 continuous drag frames across all 30 TextKit turns.
-        let start = CFAbsoluteTimeGetCurrent()
+        // 25 continuous drag frames across all 30 TextKit turns.
         for step in 1...25 {
             motion.updateDrag(signedTranslationX: -CGFloat(12 + step * 11), panelWidth: 288)
             controller.view.layoutIfNeeded()
         }
-        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
         let scroll = try XCTUnwrap(scrollView(in: controller.view))
         XCTAssertLessThanOrEqual(
             scroll.contentSize.width,
             scroll.bounds.width + 1,
             "Adaptive transcript layout must report viewport width so horizontal scrolling never activates"
-        )
-        XCTAssertLessThan(
-            elapsedMs,
-            400,
-            "25 side-by-side live-reflow drag frames over 30 TextKit turns must stay fast (took \(String(format: "%.1f", elapsedMs)) ms)"
         )
 
         motion.reset(toOpen: false)

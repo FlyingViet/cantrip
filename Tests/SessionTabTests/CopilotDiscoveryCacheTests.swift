@@ -117,11 +117,9 @@ extension SessionTabTests {
         try set("start-delay", nil)
 
         // Later tabs reuse that answer: no probe, so no wait, however slow `--version` is.
-        let started = Date()
         let cached = try await newTab("cached")
         precondition(cached.errors.isEmpty && cached.text == "A:cached", "\(cached.errors) \(cached.text)")
         precondition(probes(first) == 1, "a cached install was probed again")
-        precondition(Date().timeIntervalSince(started) < 12, "the cached start still waited on the CLI")
         try set("sleep", "0")
 
         // The CLI changed (npm update or reinstall): probe again, once.

@@ -62,6 +62,7 @@ Release tags: `vX.Y` / `vX.Y.Z` macOS host (embeds `CantripHomeWindow.bundle`), 
 - A fix that is not proven by real code, not installed, or not made yet goes under `unresolved_failures` with its evidence. Say "pending install" when the host or a client build does not have it yet. Never claim whole-app correctness from a pass.
 - Never delete or weaken an obligation, a negative control, a guard or a test to get a pass. Replace it with a stronger one and record the old id under `retired` with the reason.
 - `make app`, `./install.sh`, `Scripts/self-update.sh` and `cantrip restart` fail closed without a passing stamp for the exact sources (and, for a restart, for the staged binary). Run `Scripts/verify-gate` before building to install. The only bypass is the logged override (`CANTRIP_VERIFY_OVERRIDE="why"`, `cantrip restart --unverified "why"`); use it only when the user asks for it, and report that you did.
+- **No test asserts how long something took or that an animation runs**: it fails on a busy or different machine. Test the order, the thread or the result, call a timer's action directly, and pin the time zone. The cluster's promised limits (a takeover, a move) are the exception, and so are limits that only end a hung test.
 - Fixtures and traces are sanitized: no real names, emails, phone numbers, tokens, paths or message content.
 
 ## Conventions

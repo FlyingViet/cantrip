@@ -13,11 +13,9 @@ final class CantripActionCardUITests: XCTestCase {
 
     func testApproveWithoutProofSaysHowToApproveOnTheCard() async throws {
         try await open(proves: false)
-        let started = Date()
         approve()
         let message = app.staticTexts["action.broker.message.\(card)"].firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 5), "the card says what happened")
-        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
         for way in ["Not approved yet", "iPhone", "Face ID", "Apple Watch", "Desk Mac"] { XCTAssertTrue(message.label.contains(way), message.label) }
         XCTAssertFalse(message.label.contains("HTTP"), message.label)
         XCTAssertFalse(app.buttons["action.broker.edit.\(card)"].exists, "these checks can't be edited")

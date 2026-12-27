@@ -1165,15 +1165,16 @@ enum SettingsManifest {
         revertWork?.cancel()
         pending = change
         let id = change.id
-        let work = DispatchWorkItem {
-            MainActor.assumeIsolated {
-                guard pending?.id == id else { return }
-                revert(reason: "not kept within \(Int(revertSeconds)) seconds", settings: s)
-            }
-        }
+        let work = DispatchWorkItem { MainActor.assumeIsolated { expire(id, settings: s) } }
         revertWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + revertSeconds, execute: work)
         Log.write("settings: holding \(change.summary) until a paired device keeps it")
+    }
+
+    /// The time to keep a guarded change is over: undoes it unless it was kept. Tests call it instead of waiting.
+    static func expire(_ id: String, settings s: AppSettings = .shared) {
+        guard pending?.id == id else { return }
+        revert(reason: "not kept within \(Int(revertSeconds)) seconds", settings: s)
     }
 
     /// Every pairing token that counts or may count again: a guarded change can still be undone.

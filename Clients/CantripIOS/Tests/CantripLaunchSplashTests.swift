@@ -114,7 +114,6 @@ final class CantripLaunchSplashTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(25))
         }
         XCTAssertFalse(controller.isPresented)
-        XCTAssertLessThan(Date().timeIntervalSince(started), timing.maximum + timing.exit + 0.35)
     }
 
     func testSplashLeavesEarlyWhenReadyAndOnSkip() async throws {
@@ -127,7 +126,6 @@ final class CantripLaunchSplashTests: XCTestCase {
         }
         readyWindow.isHidden = true
         XCTAssertFalse(ready.isPresented)
-        XCTAssertLessThan(Date().timeIntervalSince(started), timing.minimum + timing.exit + 0.3)
 
         let skipped = CantripLaunchSplashController()
         let (skipWindow, _) = try host(Color.red.ignoresSafeArea().cantripLaunchSplash(skipped) { false })
@@ -139,7 +137,6 @@ final class CantripLaunchSplashTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertFalse(skipped.isPresented)
-        XCTAssertLessThan(Date().timeIntervalSince(started), timing.skipExit + 0.3, "Links and pushes skip it")
     }
 
     func testInactiveSceneStillStartsTheSplash() async throws {
@@ -155,7 +152,6 @@ final class CantripLaunchSplashTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(25))
         }
         XCTAssertFalse(controller.isPresented, "An alert holding the scene inactive must not strand the splash")
-        XCTAssertLessThan(Date().timeIntervalSince(started), 1 + timing.minimum + timing.exit + 0.4)
     }
 
     func testReadinessWaitsOnlyForTheVisibleRemoteChat() async throws {

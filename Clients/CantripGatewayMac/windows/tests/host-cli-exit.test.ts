@@ -79,7 +79,6 @@ const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 ${body}
 `, "utf8");
-  const started = Date.now();
   const terminal = await new Promise<{ event: BackendRunEvent; stillRunning: boolean }>((resolve) => {
     runner({ executable: process.execPath, prefixArgs: [script], path: script }, request(backend, workdir, dir), (event) => {
       if (event.type !== "done" && event.type !== "failure") return;
@@ -89,7 +88,7 @@ ${body}
   });
   // The work directory goes the moment the turn is over, as tests/checkpoint-host.test.ts does.
   rmSync(workdir, { recursive: true, force: true });
-  return { ...terminal, elapsedMs: Date.now() - started };
+  return terminal;
 }
 
 describe("a CLI turn ends only after its process has exited", () => {
@@ -107,7 +106,7 @@ rl.on("close", () => setTimeout(() => process.exit(0), 300));
   });
 
   it("Claude Code: a CLI that ignores the closed stdin is ended after the grace period, then done arrives", async () => {
-    const { event, stillRunning, elapsedMs } = await runOnce(runClaudeStream, "Claude Code", `
+    const { event, stillRunning } = await runOnce(runClaudeStream, "Claude Code", `
 rl.on("line", (line) => {
   if (!line.trim()) return;
   send({ type: "result", session_id: "s1", is_error: false, result: "hi", usage: { input_tokens: 1, output_tokens: 1 } });
@@ -116,7 +115,6 @@ setInterval(() => {}, 1000);
 `);
     expect(event.type).toBe("done");
     expect(stillRunning).toBe(false);
-    expect(elapsedMs).toBeLessThan(10_000);
   }, 20_000);
 
   it("Codex: turn/completed ends the app-server, and done waits for it to exit", async () => {

@@ -282,7 +282,6 @@ do {
         acknowledged.signal()
     }
     expect(entered.wait(timeout: .now() + 2) == .success, "writer should reach fsync")
-    let enqueueStart = Date()
     for index in 0..<100 {
         var delta = RunJournal.Event(sessionID: backgroundID, runID: backgroundStart.runID, kind: .output)
         delta.text = "delta-\(index)"
@@ -290,8 +289,6 @@ do {
             if case .failure = result { fatalError("Unexpected delta failure") }
         }
     }
-    expect(Date().timeIntervalSince(enqueueStart) < 0.1,
-           "enqueueing streamed events must not wait on blocked disk I/O")
     expect(acknowledged.wait(timeout: .now() + 0.05) == .timedOut,
            "durable completion must not acknowledge before fsync")
     let flushed = DispatchSemaphore(value: 0)

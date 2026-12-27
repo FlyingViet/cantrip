@@ -16,6 +16,9 @@ struct SessionTabTests {
             print(AgentPolicyBackstop.runHelper(client: client, input: FileHandle.standardInput.readDataToEndOfFile()))
             exit(0)
         }
+        // Texts leave out the time zone when it is this Mac's: the same one on every machine.
+        setenv("TZ", "America/Los_Angeles", 1)
+        tzset()
         // Exec a fresh process so Foundation resolves every data path under the
         // temporary home before any app singleton or UserDefaults is created.
         guard ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_HOME"] != nil else {

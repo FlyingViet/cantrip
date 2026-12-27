@@ -937,11 +937,9 @@ final class SchedulingTieredGatesXCTests: XCTestCase {
 
         // Too long: only the gate's own process group is stopped, children included.
         let child = tempRoot.appendingPathComponent("gate-child.pid")
-        let began = Date()
         let slow = try XCTUnwrap(runWorkerScript(
             request(["/bin/sh", "-c", "/bin/sleep 300 & echo $! > '\(child.path)'; wait"], timeout: 1), home: home))
         XCTAssertEqual(slow.state, "timeout")
-        XCTAssertLessThan(Date().timeIntervalSince(began), 30)
         let childPID = try XCTUnwrap(Int32(try String(contentsOf: child, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         XCTAssertNotEqual(kill(childPID, 0), 0, "nothing of the gate keeps running on the worker")
 

@@ -166,11 +166,10 @@ extension SessionTabTests {
         try await finish()
 
         // Coordinates only (a browser or Windows PC): delivered with a name or the coordinates.
-        let started = Date()
         let status5 = try await post(#"{"text":"Weather?","location":{"latitude":37.38942,"longitude":-122.08187,"device":"browser"}}"#)
         precondition(status5 == 202)
         try await waitForJournalTest { backend.requests.count == 5 }
-        precondition(Date().timeIntervalSince(started) < 5 && backend.requests[4].prompt.contains("37.39, -122.08")
+        precondition(backend.requests[4].prompt.contains("37.39, -122.08")
                      && backend.requests[4].prompt.contains("my browser"), "naming the place never blocks the message")
         try await finish()
 

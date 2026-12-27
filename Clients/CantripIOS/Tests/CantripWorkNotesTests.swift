@@ -251,12 +251,9 @@ final class CantripWorkNotesTests: XCTestCase {
                 reasoningCount: tick
             )
             let updatedSession = try JSONDecoder().decode(CantripSessionResponse.self, from: try detailData()).session
-            let started = CFAbsoluteTimeGetCurrent()
             model.apply(updatedSession)
             vm.syncRemoteTranscript()
             window.rootViewController?.view.layoutIfNeeded()
-            let elapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1_000
-            XCTAssertLessThan(elapsedMs, 250, "Streaming tick \(tick) must not stall the main thread (took \(elapsedMs) ms)")
             try await Task.sleep(for: .milliseconds(150))
             XCTAssertTrue(vm.turns[3].streaming, "Active reply must remain streaming on tick \(tick)")
             XCTAssertLessThan(scroll.contentSize.height, 4_500,

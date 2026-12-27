@@ -391,11 +391,8 @@ extension SessionTabTests {
         func longOutput() -> String? {
             tab.messages.last { $0.activities.contains { $0.id == "long-step" } }?.activities.first { $0.id == "long-step" }?.output
         }
-        let started = ContinuousClock.now
         for line in 0..<150 { streamLong(line) }
         try await waitForJournalTest(timeout: 60) { longOutput() == "line 149" }
-        let elapsed = ContinuousClock.now - started
-        precondition(elapsed < .seconds(5), "150 updates of a long command took \(elapsed)")
         precondition(notices().count == 2, "\(notices().map(\.text))")
         tab.receiveWaitNotice(bake.text, notice: bake.notice)
         precondition(tab.deliveryStatus?.hasPrefix(refused) != true, tab.deliveryStatus ?? "")

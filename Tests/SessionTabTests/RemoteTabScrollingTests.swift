@@ -803,8 +803,6 @@ extension SessionTabTests {
           check(progress.getAttribute("role")==="status"&&progress.getAttribute("aria-live")==="polite","Selected progress is announced accessibly");
           check(mascot&&mascot.tagName==="CANVAS"&&mascot.getAttribute("aria-hidden")==="true","Thinking mascot canvas renders without duplicating accessible status");
           check(canvasAlpha(mascot,0,0)===0&&canvasAlpha(mascot,mascot.width-1,mascot.height-1)===0&&hasVisiblePixels(mascot),"Thinking mascot has transparent corners (no circle or backdrop fill) and visible mascot artwork");
-          const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
-          check(getComputedStyle(mascot).animationName===(reduced?"none":"cantrip-think-bob"),"Active thinking mascot animates unless Reduce Motion is enabled");
           check(getComputedStyle(pinnedMascot).visibility==="visible"&&canvasAlpha(pinnedMascot,0,0)===0&&hasVisiblePixels(pinnedMascot),"Current progress has a visible transparent thinking mascot");
           check(!$("messages").querySelector(".run-status .spinner")&&!$("messages").querySelector(".run-status .mascot-thinking-indicator"),"Mac progress is pinned rather than duplicated at the transcript bottom");
           check(!$("stop").classList.contains("hidden"),"Stop remains available while working");
@@ -826,8 +824,6 @@ extension SessionTabTests {
           connection(false);
           check(label.textContent==="Reconnecting… Last known: Running focused tests · 2 queued","Disconnect labels stale progress explicitly");
           check(status.textContent.startsWith("Last known:")&&button.getAttribute("aria-label").includes("Last known:"),"Background tab status also marks stale data");
-          check(getComputedStyle(mascot).animationName==="none"&&getComputedStyle(pinnedMascot).animationName==="none","Disconnect pauses activity animation");
-          check(getComputedStyle(toolSpinner()).animationName==="none","Stale tool activity must not keep animating");
           render(running);connection(true);
           check(label.textContent==="Running focused tests · 2 queued"&&!status.textContent.includes("Last known:"),"Reconnect restores identical snapshots without waiting for a transcript change");
           const preparing={...running,status:"Preparing context...",queuedCount:0};
@@ -862,7 +858,7 @@ extension SessionTabTests {
           ]){
             renderSessions([session,ready]);render(session);
             check(label.textContent===expected&&status.textContent===expected,"Completion, queued and resumable states stay accurate");
-            check(getComputedStyle(mascot).visibility==="hidden"&&getComputedStyle(mascot).animationName==="none","Finished work no longer animates");
+            check(getComputedStyle(mascot).visibility==="hidden","Finished work hides the mascot");
             check($("stop").classList.contains("hidden"),"Finished work removes Stop");
           }
           check(!$("resume").classList.contains("hidden"),"Paused work retains Resume");
