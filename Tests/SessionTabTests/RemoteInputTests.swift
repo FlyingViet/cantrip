@@ -230,6 +230,10 @@ extension SessionTabTests {
         let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         let start = source.range(of: "    let inputState")!
         let end = source.range(of: "    let desktopState", range: start.upperBound..<source.endIndex)!
+        // The card and its answer are shared with the Live pane, whose file has them.
+        let live = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp+Activity.swift", encoding: .utf8)
+        let card = live.range(of: "    // One request's card,")!
+        let cardEnd = live.range(of: "    // Each prompt is drawn", range: card.upperBound..<live.endIndex)!
         let context = JSContext()!
         context.exceptionHandler = { _, error in fatalError(error!.toString()) }
         context.evaluateScript("""
@@ -248,7 +252,7 @@ extension SessionTabTests {
           images:[{id:"previews/q/a.jpg",altText:"Shot"}],choices:["Yes"],allowsFreeform:false,expiresAt:9999999999};
         const approval={id:"approval",kind:"approval",title:"Allow?",detail:"rm *.tmp",choices:[],expiresAt:9999999999};
         function api(path,options){calls.push({path,body:options?JSON.parse(options.body):null});return Promise.resolve({requests:[question,secret]})}
-        \(source[start.lowerBound..<end.lowerBound].replacingOccurrences(of: "\\\\", with: "\\"))
+        \((live[card.lowerBound..<cardEnd.lowerBound] + source[start.lowerBound..<end.lowerBound]).replacingOccurrences(of: "\\\\", with: "\\"))
         const inline=node();appendChatInputs(inline,{id:"tab",pendingInputs:[question,secret]});
         """)
         precondition(context.evaluateScript("!$('inputEditor').open && inline.children.length===2 && chatInputReply.id==='question'")!.toBool())

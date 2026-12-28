@@ -79,6 +79,8 @@ extension SessionTabTests {
               window.fetch=()=>new Promise(resolve=>{releaseWrite=resolve});
               const writing=originalAPI(`/api/v1/sessions/${chatID}/messages`,{method:"POST",body:"{}"});
               check(uiActiveWrites===1&&!canReloadUI(),"All mutations are tracked, not only composer sends");
+              // The page's cluster part picks the address first, so the request leaves a little later.
+              while(!releaseWrite)await new Promise(resolve=>setTimeout(resolve,0));
               await reloadUpdatedUI();
               check(!uiReloading&&!sessionStorage.getItem(uiReloadStorageKey),"An active write must not start navigation");
               releaseWrite({ok:true,status:200,headers:new Headers(),text:async()=>JSON.stringify({accepted:true})});await writing;
