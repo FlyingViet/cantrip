@@ -47,8 +47,30 @@ final class ClusterServicesTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertEqual(ClusterHost.shared.withKernel { $0.serviceRegistry() }, all)
     }
 
+    /// A free port the system never gives to an outgoing connection (it takes those from 49152 up): the cluster's
+    /// own calls could otherwise hold a service's port before its address opens.
+    private static func freePort() -> Int? {
+        (0..<200).lazy.map { _ in Int.random(in: 20_000..<49_152) }.first { port in
+            withSocket(port) { Darwin.bind($0, $1, $2) == 0 }
+        }
+    }
+
+    /// Whether something accepts connections at this address.
+    private static func opens(_ port: Int) -> Bool { withSocket(port) { Darwin.connect($0, $1, $2) == 0 } }
+
+    private static func withSocket(_ port: Int, _ use: (Int32, UnsafePointer<sockaddr>, socklen_t) -> Bool) -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var at = sockaddr_in()
+        at.sin_family = sa_family_t(AF_INET)
+        at.sin_addr.s_addr = inet_addr("127.0.0.1")
+        at.sin_port = in_port_t(port).bigEndian
+        return withUnsafePointer(to: &at) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { use(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+    }
+
     private func service(_ kind: String, _ title: String, folder: String, requires: [String] = [], data: ServiceData? = nil) throws -> ServiceDefinition {
-        ServiceDefinition(title: title, port: try XCTUnwrap(ServiceRunner.freePort()), command: "/usr/bin/python3",
+        ServiceDefinition(title: title, port: try XCTUnwrap(Self.freePort()), command: "/usr/bin/python3",
                           args: [dir.appendingPathComponent("example-service.py").path, kind, "{port}", folder],
                           env: ["LIFE": life.appendingPathComponent(folder.replacingOccurrences(of: "/", with: "_")).path],
                           requires: requires, data: data ?? .init(kind: .folder, path: folder))
@@ -67,6 +89,9 @@ final class ClusterServicesTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("\(name) on \(device); now \(row(name).map { "\($0)" } ?? "none")", seconds: seconds) {
             self.row(name).map { $0.deviceId == device && $0.state == .running } ?? false
         }
+        // It can run before its address opens: a busy port is tried again after 5 s.
+        let port = try XCTUnwrap(keeper.definitions()[name]).port
+        try await wait("the address of \(name) to open", seconds: seconds) { Self.opens(port) }
     }
 
     /// The second device knows this registry and says it could run these.
@@ -136,7 +161,7 @@ final class ClusterServicesTwoDevicesXCTests: TwoDevicesTestCase {
         for n in 1...12 { try Data(repeating: UInt8(n), count: 200_000).write(to: files.appendingPathComponent("build-\(n).ipa")) }
         try await register(["builds": builds, "board": board])
         let s = AppSettings.shared
-        s.openAIEndpointPort = try XCTUnwrap(ServiceRunner.freePort())
+        s.openAIEndpointPort = try XCTUnwrap(Self.freePort())
         s.openAIEndpointEnabled = true
         let api = ServiceDefinition(title: "", port: s.openAIEndpointPort)
         for name in ["builds", "board", ClusterServices.modelAPI] { try await runs(name, on: me) }
