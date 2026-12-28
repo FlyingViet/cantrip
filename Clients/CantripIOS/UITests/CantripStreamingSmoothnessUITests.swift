@@ -111,13 +111,17 @@ final class CantripStreamingSmoothnessUITests: XCTestCase {
         let finalMarker = app.textViews
             .matching(NSPredicate(format: "value CONTAINS 'Streamed reply complete' OR label CONTAINS 'Streamed reply complete'"))
             .firstMatch
+        // At the bottom the hidden button stays in the accessibility tree, disabled: `exists` alone
+        // is always true there, and the look back up below would never run.
+        func isAboveBottom() -> Bool { preLatestButton.exists && preLatestButton.isEnabled }
         for _ in 0..<3 where !finalMarker.exists {
-            if !preLatestButton.exists { break }
+            if !isAboveBottom() { break }
             downFrom.press(forDuration: 0.04, thenDragTo: downTo, withVelocity: .slow, thenHoldForDuration: 0.04)
             Thread.sleep(forTimeInterval: 0.30)
         }
         // A folded viewport can fit the second turn but not the first turn's footer.
-        if !finalMarker.exists && !preLatestButton.exists {
+        let looksBackUp = !finalMarker.exists && !isAboveBottom()
+        if looksBackUp {
             for _ in 0..<3 where !finalMarker.exists {
                 downTo.press(forDuration: 0.04, thenDragTo: downFrom, withVelocity: .slow, thenHoldForDuration: 0.15)
             }
@@ -184,6 +188,13 @@ final class CantripStreamingSmoothnessUITests: XCTestCase {
         // Phase D — Scroll up slightly (Latest button must appear and be hittable), then scroll
         // all the way back down to the bottom (Latest button must automatically disappear).
         let latestBtn = app.buttons["Scroll to latest message"]
+        if looksBackUp {
+            // The button goes to the bottom at once; from this far up the recording counts that as a jump.
+            for _ in 0..<4 where isAboveBottom() {
+                downFrom.press(forDuration: 0.04, thenDragTo: downTo, withVelocity: .slow, thenHoldForDuration: 0.04)
+                Thread.sleep(forTimeInterval: 0.30)
+            }
+        }
         if latestBtn.exists && latestBtn.isHittable {
             latestBtn.tap()
             XCTAssertTrue(waitUntil(timeout: 5) { !latestBtn.exists || !latestBtn.isHittable })
