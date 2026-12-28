@@ -222,7 +222,10 @@ final class ClusterVotersTwoDevicesXCTests: TwoDevicesTestCase {
         try host.withKernel { k in try ClusterCLI.setVoters(k, try ClusterCLI.wantedVoters(k, ["remove", "witness-2"]), me: me, sign: self.host.sign) }
         try await wait("one device's records", seconds: 60) { self.host.withKernel { !$0.isReplicated && $0.voterPlan == nil } == true }
         XCTAssertEqual(reasons(host.openKernel()), ["before", "two of three", "without the witness", "with the new witness"])
-        try await wait("the stores to go", seconds: 30) { self.stores().isEmpty && !FileManager.default.fileExists(atPath: self.clusterOfB.appendingPathComponent("voter").path) }
+        // Each device ends its store's process first and removes the folder after it.
+        try await wait("the stores to go", seconds: 30) {
+            self.stores().isEmpty && [self.host.folder, self.clusterOfB].allSatisfy { !FileManager.default.fileExists(atPath: $0.appendingPathComponent("voter").path) }
+        }
         assertNoStore("voters off")
         try hold("alone again")
 
