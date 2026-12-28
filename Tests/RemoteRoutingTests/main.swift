@@ -548,6 +548,10 @@ private func runTests() async throws {
         // The rest of the page's globals the sliced code touches (sidebar layout off, no navigation).
         let sidebarLayout=false,uiNavigating=false,uiActiveWrites=0,uiMutationWarning=null,tabLink=null;
         let personalConnectionEpoch=0,tokenHandoff=false;
+        // One Mac, no cluster: the page still reports each refresh to the cluster code.
+        let uiRevision=null;
+        const cluster={saved:null,device(){return null},request:(path,options)=>fetch(path,options)};
+        function clusterListed(){}
         const history={replaceState(){}},location={pathname:"/",search:""};
         function setText(node,text){node.textContent=text}
         function observeUIRevision(){}
@@ -648,7 +652,7 @@ private func runTests() async throws {
         expect(context.evaluateScript("historyCache.get('e').messages[0].subagents[1].status")!.toString() == "idle",
                "older Macs send no list, so nothing settles")
 
-        let apiStart = source.range(of: "    async function api(")!
+        let apiStart = source.range(of: "async function api(")!
         let apiEnd = source.range(of: "    function pair(", range: apiStart.upperBound..<source.endIndex)!
         context.evaluateScript("""
         let deadlines=[],cleared=[],aborted=false,fetches=[];
