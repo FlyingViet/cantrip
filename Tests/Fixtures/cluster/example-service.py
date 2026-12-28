@@ -33,11 +33,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        if self.path == "/slow":  # An answer that has begun and isn't whole for a while.
+            self.wfile.flush()
+            time.sleep(0.4)
         if self.command != "HEAD":
             self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/where":
+        if self.path in ("/where", "/slow"):
             return self.reply(200, folder.encode())
         if kind == "board":
             with lock:

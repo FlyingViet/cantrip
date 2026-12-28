@@ -1376,7 +1376,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "lands where it can't be, while a chooser that forgets the requirements is caught thousands of times"),
         suite("suite-cluster-services-two-devices", ["ClusterServicesTwoDevicesXCTests"],
               "services on two hosts as two processes: draining their device moves a builds page, a board and the "
-              "model API within 60 seconds, each at its old address with the same data and never two copies at once; a "
+              "model API within 60 seconds, each at its old address with the same data and never two copies at once, and "
+              "no answer that has begun is cut short; a "
               "device that hangs loses its services before another starts them; signing, simulator and private-data "
               "services say No eligible host and start nowhere else"),
         suite("suite-cluster-web-settings", ["ClusterWebSettingsXCTests"],

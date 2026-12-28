@@ -183,11 +183,14 @@ final class ServiceKeeper {
         }
     }
 
+    /// Services about to stop: their addresses take no new request.
+    private var closing: Set<String> = []
+
     private func publish(_ rows: [ServicePlacement], me: String) {
         lock.withLock {
             (routes, reasons) = ([:], [:])
             for p in rows {
-                if p.state == .running || p.state == .starting, let r = reports[p.deviceId]?[p.name], r.epoch == p.epoch, r.healthy {
+                if !closing.contains(p.name), p.state == .running || p.state == .starting, let r = reports[p.deviceId]?[p.name], r.epoch == p.epoch, r.healthy {
                     routes[p.name] = p.deviceId == me ? r.port.map { .here(port: $0) } : .there(device: p.deviceId, epoch: p.epoch)
                 }
                 if p.state == .noHost || p.state == .off { reasons[p.name] = p.state == .off ? "This service is stopped. Start it in Cantrip's Settings › Devices." : p.detail + "." }
@@ -288,8 +291,7 @@ final class ServiceKeeper {
             let deadline = host.withKernel { $0.drainDeadline(from) } ?? nil
             if !gone, p.state != .moving, (deadline ?? .max) - ClusterSettings.now() > lastCallMs { return set(p, .running, why) } // It serves for as long as it may.
             if !gone {
-                set(p, .moving, why)
-                try await halt(name, on: from, me: me)
+                try await halt(p, why, me: me)
                 if d.data.kind == .folder { try await collect(p, from: from, final: true, me: me) }
             }
             _ = try kernel { try $0.assignService(name, epoch: p.epoch, to: "", state: .noHost, detail: why, now: ClusterSettings.now()) }
@@ -301,16 +303,24 @@ final class ServiceKeeper {
             try await transfer(name, from: from, to: target, final: false, me: me)
         }
         if !gone {
-            set(p, .moving, "To \(names()[target] ?? target)")
-            publish(host.withKernel { $0.services() } ?? [], me: me)
-            try await halt(name, on: from, me: me)
+            try await halt(p, "To \(names()[target] ?? target)", me: me)
         }
         try await bring(p, d, to: target, me: me)
         try await begin(p, on: target, me: me)
     }
 
-    private func halt(_ name: String, on device: String, me: String) async throws {
-        _ = try await step(device, "service.stop", ["name": name], me: me, seconds: 20)
+    /// How long a service that moves may take to finish the requests it has.
+    static let finishSeconds = 10.0
+
+    /// New requests wait, the ones it has finish, and only then is it moving: from that moment its device's next
+    /// heartbeat stops it too.
+    private func halt(_ p: ServicePlacement, _ why: String, me: String) async throws {
+        closing.insert(p.name)
+        defer { closing.remove(p.name) }
+        publish(host.withKernel { $0.services() } ?? [], me: me)
+        await gateway.finishRequests(p.name, seconds: Self.finishSeconds)
+        set(p, .moving, why)
+        _ = try await step(p.deviceId, "service.stop", ["name": p.name], me: me, seconds: 20)
     }
 
     // MARK: Data

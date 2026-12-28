@@ -24,6 +24,7 @@ final class ServiceGateway: @unchecked Sendable {
     private let queue = DispatchQueue(label: "cantrip.service-gateway")
     private var listeners: [String: (port: Int, listener: NWListener)] = [:]
     private var wanted: [String: Int] = [:]
+    private var exchanges: [ObjectIdentifier: Exchange] = [:]
 
     func listen(_ ports: [String: Int]) {
         queue.async { [self] in
@@ -66,6 +67,19 @@ final class ServiceGateway: @unchecked Sendable {
         listener.start(queue: queue)
     }
 
+    /// Before a service stops: the requests its device already has may finish, for this long. New ones wait by then,
+    /// because its route is gone.
+    func finishRequests(_ name: String, seconds: Double) async {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            let busy = await withCheckedContinuation { c in
+                queue.async { [self] in c.resume(returning: exchanges.values.contains { $0.name == name && ($0.upstream != nil || $0.call != nil) }) }
+            }
+            guard busy else { return }
+            try? await Task.sleep(for: .milliseconds(20)) // check:allow-timer: looks again until the requests end or the limit is over
+        }
+    }
+
     // MARK: One request
 
     private final class Exchange {
@@ -81,6 +95,7 @@ final class ServiceGateway: @unchecked Sendable {
 
     private func accept(_ name: String, _ client: NWConnection) {
         let x = Exchange(name, client)
+        exchanges[ObjectIdentifier(x)] = x
         client.stateUpdateHandler = { [weak self] state in
             switch state {
             case .failed, .cancelled: self?.end(x)
@@ -94,6 +109,7 @@ final class ServiceGateway: @unchecked Sendable {
     private func end(_ x: Exchange) {
         guard !x.over else { return }
         x.over = true
+        exchanges[ObjectIdentifier(x)] = nil
         x.upstream?.cancel()
         if let call = x.call { relay.stop(call) }
         x.client.cancel()

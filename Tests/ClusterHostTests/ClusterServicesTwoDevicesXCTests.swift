@@ -175,6 +175,8 @@ final class ClusterServicesTwoDevicesXCTests: TwoDevicesTestCase {
         let hereFolder = try await ask(builds, "/where").text
 
         let polls = [poll(builds, "/"), poll(board, "/"), poll(api, "/v1/models")]
+        // Each of its answers has begun and isn't whole for 0.4 s, so a service that stops meets one.
+        let slow = poll(builds, "/slow")
         let began = Date()
         try await act("cluster.drain.\(me)")
         for name in ["builds", "board", ClusterServices.modelAPI] { try await runs(name, on: other, seconds: 60) }
@@ -208,6 +210,10 @@ final class ClusterServicesTwoDevicesXCTests: TwoDevicesTestCase {
         }
         let rows = try await ask(board)
         XCTAssertEqual(rows.text, #"["one", "two", "three"]"#)
+        slow.cancel()
+        let begun = await slow.value
+        XCTAssertEqual(begun.bad, [], "an answer that had begun was cut short")
+        XCTAssertGreaterThan(begun.count, 2)
         var longest = 0.0
         for p in polls {
             p.cancel()

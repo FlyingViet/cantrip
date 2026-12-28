@@ -1510,6 +1510,23 @@
    ]
   },
   {
+   "id": "cluster-service-answer-cut-short",
+   "title": "A service that moved to another device was stopped in the middle of its answers, so a caller lost the connection",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-28: seen once on GitHub's two-device job. ClusterServicesTwoDevicesXCTests.testADrainMovesTheServicesAndKeepsTheirAddressesAndData now also asks for answers that take 0.4 s to finish while the services move there and back. Negative controls seen: with the old order both moves cut one answer short (NSURLError -1005); waiting for the requests only after the service was marked as moving still cut one, because its device's next heartbeat stopped it. With new requests held, the running ones finished and only then the mark and the stop, three of three runs lost none."
+   },
+   "obligations": [
+    "suite-cluster-services-two-devices"
+   ]
+  },
+  {
    "id": "cluster-upgrade",
    "title": "An approved build goes to every Mac of a cluster one at a time, loses no turn, stops at a bad build and skips held devices",
    "refs": {
@@ -2763,6 +2780,7 @@
   {"id": "linux-member-exits-pending-install", "entry": "linux-member-exits-on-empty-reply", "kind": "external wait", "summary": "No running member has the fix yet.", "evidence": "2026-12-24: not in an image in use yet.", "closes_when": "A member with this change stays up, with no container restart, while the main device's Cantrip restarts."},
   {"id": "linux-member-build-outside-gate", "entry": "linux-member-reports-no-build", "kind": "missing proof", "summary": "This gate runs no Linux member tests; the pre-merge check, the Gateway Windows workflow and the member's image workflow do.", "evidence": "2026-12-24: the tests and their controls were run by hand on the Mac.", "closes_when": "The gate requires a recorded result of the Windows suite."},
   {"id": "linux-member-build-pending-install", "entry": "linux-member-reports-no-build", "kind": "external wait", "summary": "No running member reports its build yet.", "evidence": "2026-12-24: not in an image in use yet.", "closes_when": "cantrip cluster status --json shows a build for the Linux member after its next update."},
+  {"id": "cluster-service-answer-cut-short-pending-install", "entry": "cluster-service-answer-cut-short", "kind": "external wait", "summary": "No installed host lets a moving service finish its answers yet.", "evidence": "2026-12-28: not in an installed build.", "closes_when": "A host with this change is installed."},
   {"id": "cluster-relay-silent-device-pending-install", "entry": "cluster-relay-silent-device", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The Mac that runs the cluster has a build with the fix."},
   {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."},
   {"id": "tabs-publish-spaces-pending-install", "entry": "tabs-publish-spaces", "kind": "external wait", "summary": "No installed host lets an allowed tab publish a Space yet, and no installed app shows which tabs may.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, an allowed tab updates a Space with `cantrip space publish` and the phone reloads it without a block from Home."},

@@ -1919,6 +1919,8 @@ What was built differs from the plan in these ways:
 - **The address is on the coordinator**, which passes requests on. It survives a drain of the coordinator, whose
   Cantrip keeps running, but not its failure: that needs phase 3.
 - **The registry is a signed setting** (`services.registry`), approved like tool servers, since it makes programs run.
+- **Answers are finished before a service stops.** When it moves, new requests wait and the ones it has get up to
+  10 seconds to finish; then it stops.
 - **A data folder is copied** when its service moves and every five minutes otherwise. After a failure, changes
   since the last copy are lost; the service's page says how old it is.
 - **The Apple Watch route has a service page but stays on the coordinator**: it publishes the address clients
