@@ -1,0 +1,29 @@
+{
+  "warmup": "Okay, getting ready.",
+  "scored": [
+    {"id": "01-done", "kind": "everyday", "sentences": ["Done.", "I moved your dentist appointment to Thursday and let the office know."]},
+    {"id": "02-build", "kind": "everyday", "sentences": ["The build finished and all the tests passed.", "Do you want me to send it out now, or wait until tonight?"]},
+    {"id": "03-sorry", "kind": "everyday", "sentences": ["Sorry, I couldn't find that file.", "It may have been renamed, so I'm checking the older copies now."]},
+    {"id": "04-rain", "kind": "everyday", "sentences": ["It should stay dry until late afternoon, but take a light jacket.", "The wind picks up after dinner."]},
+    {"id": "05-question", "kind": "everyday", "sentences": ["Which one did you mean, the blue folder or the green one?"]},
+    {"id": "06-money", "kind": "numbers", "sentences": ["Your total is $1,284.50, which is 12% less than last month."]},
+    {"id": "07-time", "kind": "numbers", "sentences": ["The train leaves at 7:45 AM on March 3rd and arrives at 10:20.", "That's 2 hours and 35 minutes."]},
+    {"id": "08-version", "kind": "numbers", "sentences": ["Version 2.14 uses 3.5 GB of memory, down from 6 GB in 2024."]},
+    {"id": "09-long", "kind": "long", "sentences": [
+      "Here's what I'd do first.",
+      "Start with the kitchen, because the leak under the sink will only get worse if it waits.",
+      "A plumber can usually fix that in one visit, and you can turn the water off at the valve until then.",
+      "After that, look at the windows in the back bedroom.",
+      "The seals are worn, which is why the room feels cold at night even when the heat is on.",
+      "New seals are cheap, and you can fit them yourself in an afternoon.",
+      "Leave the paint for last.",
+      "It's the part everyone notices, but nothing breaks if it takes another month.",
+      "If you'd like, I can make a list of what to buy and put it in order of price."
+    ]}
+  ],
+  "names": [
+    {"id": "10-names", "kind": "made-up names", "sentences": ["Marisol Tevanby and Oskar Lindqvale are meeting at Brindlewick Station."]},
+    {"id": "11-names", "kind": "made-up names", "sentences": ["I sent the notes from Project Zephyrine to Ansel Quorrin at Halvermoor Labs."]},
+    {"id": "12-names", "kind": "made-up names", "sentences": ["Take the ferry from Port Eskarra to Lower Wexcombe, then ask for Tamsin Orlewood."]}
+  ]
+}
