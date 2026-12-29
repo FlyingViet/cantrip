@@ -238,8 +238,9 @@ final class VoiceController: NSObject, ObservableObject {
         self.init(authorizationClient: .live)
     }
 
-    init(authorizationClient: VoiceAuthorizationClient) {
+    init(authorizationClient: VoiceAuthorizationClient, phonon: PhononVoiceEngine? = nil) {
         self.authorizationClient = authorizationClient
+        self.phonon = phonon ?? .shared
         super.init()
         DictationNetwork.start()
         // The Qwen engine's "everything spoken" moment — same hands-free resume
@@ -254,10 +255,20 @@ final class VoiceController: NSObject, ObservableObject {
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] engineSpeaking in
-                guard let self, !engineSpeaking, self.isSpeaking else { return }
+                guard let self, !engineSpeaking, !self.phononReply, self.isSpeaking else { return }
                 self.isSpeaking = false
                 self.deactivateAudioSession()
                 self.resumeIfHandsFree()
+            }
+            .store(in: &cancellables)
+
+        self.phonon.$speaking
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] engineSpeaking in
+                // Delivered a turn late: a stop followed at once by a new reply must not end that reply.
+                guard let self, !engineSpeaking, !self.phonon.speaking, self.phononReply, self.isSpeaking else { return }
+                self.phononSpeechEnded()
             }
             .store(in: &cancellables)
 
@@ -910,10 +921,18 @@ final class VoiceController: NSObject, ObservableObject {
     // `replyStreamDone` bridges the gap between chunks while text is still streaming.
     private var pendingUtterances = 0
     private var replyStreamDone = true
+    private let phonon: PhononVoiceEngine
+    /// Set for a whole reply when it begins, so a download that finishes midway doesn't split it.
+    private(set) var phononReply = false
 
     /// Begin a streamed spoken reply: chunks arrive via `enqueue`, end with `finishReply`.
     func beginReply() {
         replyStreamDone = false
+        phononReply = phonon.routeActive
+        if phononReply {
+            phonon.beginReply()
+            return
+        }
         if QwenVoiceEngine.routeActive {
             Task {
                 await ParakeetSpeechEngine.shared.releaseMemory()
@@ -927,12 +946,24 @@ final class VoiceController: NSObject, ObservableObject {
     func enqueue(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+        if phononReply {
+            phonon.enqueue(clean)
+            if phonon.speaking, !isSpeaking {                // not for text with nothing to say, such as an emoji
+                prepareForSpeech()
+                isSpeaking = true
+            }
+            return
+        }
         if QwenVoiceEngine.routeActive {
             if !isSpeaking { prepareForSpeech() }
             isSpeaking = true
             QwenVoiceEngine.shared.enqueue(clean)
             return
         }
+        speakWithSystemVoice(clean)
+    }
+
+    private func speakWithSystemVoice(_ clean: String) {
         if pendingUtterances == 0 { prepareForSpeech() }
         pendingUtterances += 1
         isSpeaking = true
@@ -945,12 +976,31 @@ final class VoiceController: NSObject, ObservableObject {
     /// Mark the streamed reply finished; resume listening once the queue drains.
     func finishReply() {
         replyStreamDone = true
+        if phononReply {
+            phonon.finishReply()
+            if !isSpeaking { resumeIfHandsFree() }           // nothing was enqueued
+            return
+        }
         if QwenVoiceEngine.routeActive {
             if !isSpeaking { resumeIfHandsFree(); return }   // nothing was enqueued
             QwenVoiceEngine.shared.finishReply()             // onIdle drives the resume
             return
         }
         finishSpeechIfIdle()
+    }
+
+    /// Phonon said everything, or failed and left text for the system voice to say.
+    private func phononSpeechEnded() {
+        let unspoken = phonon.takeUnspoken()
+        guard unspoken.isEmpty else {
+            phononReply = false
+            unspoken.forEach(speakWithSystemVoice)
+            return
+        }
+        if phonon.failure != nil { phononReply = false }
+        isSpeaking = false
+        deactivateAudioSession()
+        if replyStreamDone { resumeIfHandsFree() }
     }
 
     /// One-shot speak of a complete string (used outside the streaming path).
@@ -966,6 +1016,8 @@ final class VoiceController: NSObject, ObservableObject {
     /// Stop all speech immediately and clear the queue (used by barge-in).
     func stopSpeaking() {
         QwenVoiceEngine.shared.stop()
+        phonon.stop()
+        phononReply = false
         speechSynthesizer?.stopSpeaking(at: .immediate)
         pendingUtterances = 0
         replyStreamDone = true

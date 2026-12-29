@@ -1602,6 +1602,20 @@ sets `requiresOnDeviceRecognition`, so microphone audio is never intentionally
 sent to Apple's servers. Parakeet and Qwen release their loaded models before
 the other engine starts, limiting peak memory on iPhone.
 
+### Reply voice
+
+Settings › Voice & Alerts › **Voice engine** picks who reads replies aloud in turn-by-turn voice mode:
+
+- **System** (default): the voice chosen under Reply voice. No download.
+- **Phonon**: a neural voice made on the device, on the Neural Engine and CPU. Tap **Download model**
+  (135 MB), then **Juniper** or **Harper** to select it and hear a sample. English only.
+- **Qwen3**: a neural voice on the GPU, with an 808 MB or 1.5 GB download.
+
+Nothing downloads by itself, and the system voice speaks until the chosen one is ready or when it
+fails. Choose System to go back; **Delete model…** frees the space. Full duplex, the Apple Watch and
+Windows have their own voices and don't follow this setting. The comparison behind Phonon is in
+[docs/reply-voice-evaluation.md](../../docs/reply-voice-evaluation.md).
+
 ### Dictation final pass
 
 EOU 120M only shows live partials. While you talk, `DictationSession` cuts the

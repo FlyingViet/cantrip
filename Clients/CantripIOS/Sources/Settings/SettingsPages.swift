@@ -113,7 +113,7 @@ struct SettingsVoiceAlertsPage: View {
                     .settingsBack(to: SettingsDestination.voice.title)
             } label: {
                 LabeledContent {
-                    Text(voiceEngine == "qwen" ? "Qwen3 (Neural)" : "System")
+                    Text(voiceEngineName)
                 } label: {
                     Label("Voice engine", systemImage: "waveform")
                 }
@@ -128,7 +128,7 @@ struct SettingsVoiceAlertsPage: View {
                     Label("Reply voice", systemImage: "speaker.wave.2")
                 }
             }
-            .disabled(voiceEngine == "qwen")
+            .disabled(voiceEngineName != "System")
             VStack(alignment: .leading, spacing: 6) {
                 LabeledContent {
                     Text(String(format: "%.1fs", voicePause)).monospacedDigit()
@@ -143,6 +143,14 @@ struct SettingsVoiceAlertsPage: View {
             SettingsScopedSectionHeader(title: "Replies", scope: .thisDevice, macName: remote.macName)
         } footer: {
             Text("How long to wait after you stop talking before sending. Raise it if a thinking or breathing pause sends your message too early.")
+        }
+    }
+
+    private var voiceEngineName: String {
+        switch voiceEngine {
+        case PhononVoiceEngine.engineID where PhononVoiceEngine.isOffered: "Phonon (Neural)"
+        case "qwen": "Qwen3 (Neural)"
+        default: "System"
         }
     }
 

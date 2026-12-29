@@ -39,6 +39,9 @@ struct HermesApp: App {
                 CantripPasteSignInFixtureScreen(screen: screen, remote: remoteModel).preferredColorScheme(.dark)
             } else if let screen = UserDefaults.standard.string(forKey: "CantripUITestAgentWindows") {
                 CantripAgentWindowsFixtureScreen(screen: screen, remote: remoteModel).preferredColorScheme(.dark)
+            } else if UserDefaults.standard.bool(forKey: "CantripUITestVoiceEngine") {
+                // Settings › Voice & Alerts › Voice engine on its own, without a paired Mac.
+                NavigationStack { QwenVoiceSettingsView() }.preferredColorScheme(.dark)
             } else if CantripUITestFixtures.showsImageViewer {
                 CantripImageViewerFixtureView().preferredColorScheme(.dark)
             } else if let handoffCard = CantripHandoffCardFixture.current {

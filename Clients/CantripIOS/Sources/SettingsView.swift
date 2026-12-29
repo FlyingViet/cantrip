@@ -584,12 +584,17 @@ struct QwenVoiceSettingsView: View {
             Section {
                 Picker("Engine", selection: $voiceEngine) {
                     Text("System").tag("system")
-                    Text("Qwen3 (Neural)").tag("qwen")
+                    if PhononVoiceEngine.isOffered { Text("Phonon").tag(PhononVoiceEngine.engineID) }
+                    Text(PhononVoiceEngine.isOffered ? "Qwen3" : "Qwen3 (Neural)").tag("qwen")
                 }
                 .pickerStyle(.segmented)
             } footer: {
-                Text("Qwen3 runs a neural voice entirely on-device (MLX). Much more natural than the system voice; needs a one-time ~800 MB model download and uses the GPU while speaking. Replies fall back to the system voice until the model is ready.")
+                Text(voiceEngine == PhononVoiceEngine.engineID && PhononVoiceEngine.isOffered
+                     ? "Phonon is a neural voice that runs entirely on this device. It needs a one-time \(PhononVoiceSections.downloadSize) download. Replies use the system voice until it is ready. English only."
+                     : "Qwen3 runs a neural voice entirely on-device (MLX). Much more natural than the system voice; needs a one-time ~800 MB model download and uses the GPU while speaking. Replies fall back to the system voice until the model is ready.")
             }
+
+            if voiceEngine == PhononVoiceEngine.engineID, PhononVoiceEngine.isOffered { PhononVoiceSections() }
 
             if voiceEngine == "qwen" {
                 Section {
@@ -674,7 +679,11 @@ struct QwenVoiceSettingsView: View {
         }
         .navigationTitle("Voice Engine")
         .navigationBarTitleDisplayMode(.inline)
-        .onDisappear { QwenVoiceEngine.shared.stop() }
+        .onChange(of: voiceEngine) { _, _ in PhononVoiceEngine.shared.stop() }
+        .onDisappear {
+            QwenVoiceEngine.shared.stop()
+            PhononVoiceEngine.shared.stop()
+        }
     }
 
     @ViewBuilder private func presetSection(_ presets: [QwenPreset], header: String, footer: String) -> some View {

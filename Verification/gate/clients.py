@@ -150,6 +150,11 @@ REQUIREMENTS = [
                     "testAnAnswerInLiveIsTheOneTheChatSends",
                     "testAListedPromptIsCountedOnceAndNeedsNoRowThatOnlyOpensItsTab"))
                  for suite in ("ios-tests", "mac-home-tests")} | {"windows-tests": _vitest("waiting-prompts")}),
+    Requirement("recorded-reply-voice",
+                "Phonon speaks a reply in order and to its end, hands what it can't say to the system voice, and is used only when chosen and intact",
+                {"ios-tests": ("PhononVoiceTests",), "mac-home-tests": ("PhononVoiceTests",)}),
+    Requirement("recorded-familiar-reply-voice", "Familiar never offers, downloads or uses Phonon, even when it is saved as the engine",
+                {"familiar-tests": ("FamiliarReplyVoiceTests",)}),
     Requirement("recorded-familiar-chat-opens", "Familiar's chat opens on screen after a swipe away",
                 {"familiar-tests": ("FamiliarChatOpensTests",)}),
     Requirement("recorded-familiar-mascot", "Familiar's mascot moves with the voice and holds still with Reduce Motion",

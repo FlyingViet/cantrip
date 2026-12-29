@@ -49,7 +49,10 @@ targets and Swift module keep the app's original internal name, `Hermes`.
 ## Voice
 - Fully on-device: FluidAudio Parakeet EOU 120M (320 ms model) is the default
   STT engine; `SFSpeechRecognizer` with `requiresOnDeviceRecognition` is the
-  fallback. TTS remains Qwen or `AVSpeechSynthesizer`.
+  fallback. Turn-by-turn replies are spoken by `AVSpeechSynthesizer` (default), Phonon
+  (`PhononVoiceEngine`, Neural Engine and CPU, opt-in 135 MB download) or Qwen. When Phonon fails, the
+  system voice says the rest. Familiar never offers Phonon (`PhononVoiceEngine.isOffered`).
+  Why Phonon: `../../docs/reply-voice-evaluation.md`.
 - The AVAudioEngine tap deep-copies buffers into one bounded serial consumer.
   A generation token prevents EOU/timer/cancellation races from submitting an
   utterance twice. Parakeet and Qwen release memory before switching engines.

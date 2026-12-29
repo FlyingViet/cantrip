@@ -1331,6 +1331,7 @@
         "Clients/CantripFamiliar/Tests/FamiliarVoiceDisplayTests.swift",
         "Clients/CantripFamiliar/Tests/FamiliarChatOpensTests.swift",
         "Clients/CantripFamiliar/Tests/FamiliarVoiceMascotTests.swift",
+        "Clients/CantripFamiliar/Tests/FamiliarReplyVoiceTests.swift",
         "Clients/CantripIOS/Sources/CantripSpaceSwipeBack.swift"
       ],
       "navigation": "Open Familiar -> Home lists Suggestions, Dashboard and Companion; tap one to open it, back (top-left) returns. On an unfolded iPhone Duo, Suggestions and Dashboard sit on the left screen and the Companion on the right.",
@@ -2331,6 +2332,7 @@
           "HermesTests/CantripSavedTabsTests",
           "HermesTests/CantripListPollingTests",
           "HermesTests/CantripPublishedValueTests",
+          "HermesTests/PhononVoiceTests",
           "HermesTests/ChatTranscriptCachesTests",
           "HermesTests/CantripTabRowContentTests",
           "HermesTests/ClusterApprovalTests",
@@ -2740,6 +2742,61 @@
           "One handoff record and one Home card go failed -> running -> completed (checked against Done when like a first run) or failed again, with the earlier failure kept as history",
           "A failed handoff nobody resumed stays failed; messages queued before the failure, other handoffs, commands and Cantrip's notices never count as a resume",
           "`cantrip handoffs` text and JSON, the handoff log, Home's own handoff list and the browser's card show the resumed state and the history"
+        ]
+      }
+    },
+    {
+      "id": "ios-reply-voice-ui",
+      "platform": "ios",
+      "title": "Reply Voice: Choose Phonon, Download, Hear It, Go Back (XCUITest)",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/PhononVoice.swift",
+        "Clients/CantripIOS/Sources/Settings/PhononVoiceSections.swift",
+        "Clients/CantripIOS/UITests/CantripReplyVoiceUITests.swift"
+      ],
+      "navigation": "Settings -> Voice & Alerts -> Voice engine -> Phonon -> Download model -> tap Harper, then Juniper -> System.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "HermesUITests",
+        "onlyTesting": [
+          "HermesUITests/CantripReplyVoiceUITests"
+        ],
+        "screenshots": true
+      },
+      "proof": {
+        "assertions": [
+          "The real model downloads from the pinned list, loads and plays a sample in both voices; System is selected again at the end",
+          "Screenshots of the page with System, before the download and with the model ready"
+        ]
+      }
+    },
+    {
+      "id": "macos-reply-voice",
+      "platform": "macos",
+      "title": "Reply Voice for Turn-by-Turn Voice Mode (Phonon)",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/PhononVoice.swift",
+        "Clients/CantripIOS/Sources/Settings/PhononVoiceSections.swift",
+        "Clients/CantripIOS/Sources/VoiceController.swift",
+        "Clients/CantripIOS/Tests/PhononVoiceTests.swift"
+      ],
+      "navigation": "Settings -> Voice & Alerts -> Voice engine -> Phonon -> Download model -> pick Juniper or Harper. System and Qwen3 stay in the same picker. The iPhone runs the same tests in ios-client-gate.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "make",
+          "-C",
+          "Clients/CantripGatewayMac",
+          "test-reply-voice"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "PhononVoiceTests passes: replies in order and to their end, a stop drops the rest, a failure hands over to the system voice, a damaged download is refused",
+          "With PHONON_PACK set, the real model loads from the shipped file list and speaks in each offered voice"
         ]
       }
     },

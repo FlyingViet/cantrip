@@ -13,7 +13,7 @@ XCODEBUILD := GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -destination 'platform=macOS' \
 	-clonedSourcePackagesDirPath "$(SPM_DIR)"
 
-.PHONY: project build build-for-testing test test-handoff-cards
+.PHONY: project build build-for-testing test test-handoff-cards test-reply-voice
 
 # The shared Home code is Clients/CantripIOS (module Hermes), referenced by project.yml.
 project:
@@ -35,3 +35,11 @@ HANDOFF_CARD_SHOTS ?= $(HOME)/.cache/Cantrip/verify/macos-home-handoff-resume
 test-handoff-cards: project
 	TEST_RUNNER_HANDOFF_CARD_SHOTS="$(HANDOFF_CARD_SHOTS)" $(XCODEBUILD) -derivedDataPath "$(BUILD_DIR)/Debug" \
 		-collect-test-diagnostics never -only-testing:CantripGatewayMacTests/HandoffResumeMacRenderTests test
+
+# The Phonon reply voice (`Scripts/cantrip-verify run macos-reply-voice`). With PHONON_PACK, a folder
+# holding the model's files, the real model loads from the shipped file list and speaks; without it
+# that one test is skipped.
+PHONON_PACK ?=
+test-reply-voice: project
+	$(if $(PHONON_PACK),TEST_RUNNER_PHONON_PACK="$(PHONON_PACK)") $(XCODEBUILD) -derivedDataPath "$(BUILD_DIR)/Debug" \
+		-collect-test-diagnostics never -only-testing:CantripGatewayMacTests/PhononVoiceTests test
