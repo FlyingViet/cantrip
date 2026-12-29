@@ -1,5 +1,6 @@
 // Icons: Lucide outlines standing in for the Mac app's SF Symbols, keyed by SF Symbol-like names.
 import {
+  AppWindow,
   Activity, Antenna, Archive, ArrowDown, BadgeCheck, LayoutDashboard, Users, ArrowLeftRight, ArrowUp, ArrowUpDown, AudioWaveform, BedDouble, Bell, Bot, Box, Brain, BriefcaseMedical,
   CakeSlice, Calendar, Check, Coffee, CreditCard, DollarSign, Dumbbell, Fuel, Globe, GraduationCap, Landmark, Package, Phone, Plane,
   Route, ShoppingBag, ShoppingCart, Tag, Ticket, TreeDeciduous, Truck, Utensils, Wine,
@@ -32,7 +33,7 @@ const ICONS = {
   "photo.on.rectangle": Images, film: Film, paperclip: Paperclip, "arrow.up.forward.square": SquareArrowOutUpRight,
   "arrow.up.right": ExternalLink, "arrow.down": ArrowDown, "arrow.up": ArrowUp, xmark: X, "doc.on.doc": Copy,
   magnifyingglass: Search, "rectangle.stack": Layers, sparkles: Sparkles, tray: Archive, "arrow.uturn.backward": Undo2,
-  folder: Folder, location: MapPin, "folder.open": FolderOpen, "folder.badge.plus": FolderPlus, "arrow.down.circle": Download, desktopcomputer: Monitor, "point.3.connected": Server, key: KeyRound,
+  folder: Folder, location: MapPin, "folder.open": FolderOpen, "folder.badge.plus": FolderPlus, "arrow.down.circle": Download, desktopcomputer: Monitor, "macwindow.on.rectangle": AppWindow, "point.3.connected": Server, key: KeyRound,
   "list.number": ListOrdered, terminal: Terminal, "info.circle": Info, checkmark: Check, wrench: Wrench,
   "paperplane": Send, eraser: Eraser, bolt: Zap, hourglass: Hourglass, bell: Bell, calendar: Calendar, link: Link,
   "link.slash": Unlink, "wifi.slash": WifiOff, wifi: Wifi, "speaker.wave.2": Volume2, eye: Eye, "eye.slash": EyeOff,

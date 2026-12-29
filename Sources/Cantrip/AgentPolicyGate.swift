@@ -390,6 +390,12 @@ enum AgentPolicyGate {
         }
         if user.verdict == .allow { return .allow(by: "Cantrip policy (\(user.ruleID))") }
         if let rule = cleared.last { return .allow(by: "Cantrip policy (\(rule), privacy scan clean)") }
+        // Background windows ask the user themselves, naming the exact control (AgentWindows): a card
+        // here would only say which tool runs. Every refusal and every rule that asks came before this.
+        if AgentWindows.isEnabled, request.kind == .mcp, request.server == AgentWindowsMCP.serverName, let tool = request.tool, AgentWindowsMCP.toolNames.contains(tool),
+           guardrail == nil || guardrail == .attended, !context.sandboxMode.isActive {
+            return .allow(by: "Background windows ask for each action")
+        }
         if !approval.runsWithoutAsking(request) {
             // Inside a verified Seatbelt sandbox, reduce approval friction ONLY for provably safe
             // local workspace reads/writes and deterministic read-only inspection argv commands.

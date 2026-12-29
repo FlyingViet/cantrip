@@ -138,6 +138,11 @@ struct ChatViewRemoteSheetsModifier: ViewModifier {
             .sheet(isPresented: $remote.showingMacAccess) {
                 NavigationStack { CantripMacAccessView(remote: remote) }
             }
+            .sheet(isPresented: $remote.showingAgentWindows) {
+                NavigationStack {
+                    CantripAgentWindowsView(remote: remote) { id in Task { await remote.openAgentWindowTab(id) } }
+                }
+            }
             .sheet(isPresented: $remote.showingMCPServers) {
                 CantripMCPServersView(remote: remote, tabID: remote.mcpServersTab)
             }

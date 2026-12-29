@@ -178,7 +178,7 @@ extension AgentCompiledPolicy {
 
     static let unavailableBotServers: Set<String> = [
         "agent_chrome", "browser", "bitwarden", "cantrip_code", "cantrip-lsp", "cantrip_lsp",
-        "cantrip_connectors", "cantrip_home", "filesystem", "shell", "playwright", "rea"
+        "cantrip_connectors", "cantrip_home", "cantrip_windows", "filesystem", "shell", "playwright", "rea"
     ]
 }
 

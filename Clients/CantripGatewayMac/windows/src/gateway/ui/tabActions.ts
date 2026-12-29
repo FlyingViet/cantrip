@@ -35,6 +35,7 @@ export function tabActions(session: RemoteSessionSummary): MenuEntry[] {
     entries.push({ label: "Open Parent Tab", icon: "arrow.triangle.branch", onSelect: () => nav.openTab(parentID) }, { kind: "separator" });
   }
   entries.push({ label: "Mac Permissions & View Mac", icon: "desktopcomputer", onSelect: () => { nav.sheet.value = { kind: "macAccess" }; } });
+  entries.push({ label: "Background Windows", icon: "macwindow.on.rectangle", onSelect: () => { nav.sheet.value = { kind: "agentWindows" }; } });
   // The Muse tab has no model, conversation or tools of Cantrip's.
   if (!session.isMuse) {
     entries.push({ label: "MCP Servers", icon: "point.3.connected", onSelect: () => { nav.sheet.value = { kind: "mcpServers", tabID: session.id }; } });

@@ -200,7 +200,7 @@ extension SessionTabTests {
         let configKeys = Set(settings.dotfileValues.keys)
         let manifestKeys = Set(fields(SettingsManifest.manifest(local: true)).filter {
             !["action", "info", "secret"].contains($0.value["type"] as? String) }.keys)
-        let notInConfig = manifestKeys.subtracting(configKeys).subtracting(["remoteDesktopEnabled", "launchAtLogin", "backgroundEngine"])
+        let notInConfig = manifestKeys.subtracting(configKeys).subtracting(["remoteDesktopEnabled", "agentWindowsEnabled", "launchAtLogin", "backgroundEngine"])
         precondition(notInConfig.isEmpty, "Every manifest setting is a `cantrip config` name: \(notInConfig.sorted())")
         try testSettingsManifestWeb()
         try testBackgroundEngineSetting(fields: fields, pageIDs: pageIDs)

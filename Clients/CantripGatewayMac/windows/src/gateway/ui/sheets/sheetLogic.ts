@@ -12,7 +12,7 @@ import type {
   AntigravityLimitBucket, AntigravityUsageState, ClaudeLimitWindow, ClaudeUsageState, CodexLimitWindow, CodexUsageState,
 } from "../../api/types";
 import { MAINTENANCE_ACTIONS } from "../../api/types";
-import type { BackendID, BackendsAction, BackendSignIn, TabDevice, TabPlacementResponse } from "../../api/types";
+import type { AgentWindow, AgentWindowPicture, BackendID, BackendsAction, BackendSignIn, TabDevice, TabPlacementResponse } from "../../api/types";
 
 // MARK: Errors
 
@@ -1543,4 +1543,27 @@ export function placementFooter(placement: TabPlacementResponse, device: TabDevi
   if (busy === "checking") return "This tab\u2019s checks are running. Wait until they are done, then move it.";
   if (busy) return "This tab is working. It moves at its next step and goes on there.";
   return "The tab moves with its conversation and its project, including changes you haven\u2019t committed. Ignored files stay where they are.";
+}
+
+// MARK: Background windows (CantripAgentWindows.swift)
+
+export function agentWindowName(window: Pick<AgentWindow, "app" | "title">): string {
+  return window.title === "" || window.title === window.app ? window.app : `${window.app} — ${window.title}`;
+}
+
+export function agentWindowsLabel(count: number): string {
+  return count === 1 ? "1 background window" : `${count} background windows`;
+}
+
+export function agentWindowsEmpty(enabled: boolean): { title: string; text: string } {
+  return enabled
+    ? { title: "No Background Windows", text: "When an agent uses an app on the Mac, its window shows here live. Ask in a tab, for example: “Open Notes and find my packing list.”" }
+    : { title: "Background Windows Are Off", text: "On the Mac, turn on “Let agents use Mac apps in background windows” in Cantrip's settings, under View Mac. It can only be turned on there." };
+}
+
+/** The picture as an image source; anything but a JPEG is refused. */
+export function agentWindowPictureURL(picture: AgentWindowPicture): string {
+  // "/9j/" is a JPEG's first three bytes (FF D8 FF) in base64.
+  if (typeof picture?.jpeg !== "string" || picture.jpeg.length > 11_000_000 || !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(picture.jpeg)) throw new InvalidResponseError();
+  return `data:image/jpeg;base64,${picture.jpeg}`;
 }

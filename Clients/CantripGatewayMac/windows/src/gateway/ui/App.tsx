@@ -19,6 +19,7 @@ import { SpaceFullView, SpacesHomeView } from "./spaces/SpaceView";
 import { ConfirmLayer, MenuLayer, Sheet, ToastLayer, toast } from "./kit";
 import { MascotCustomization } from "./pip/MascotCustomization";
 import { BuildsSheet } from "./sheets/BuildsSheet";
+import { AgentWindowsSheet } from "./sheets/AgentWindowsSheet";
 import { MacAccessSheet } from "./sheets/MacAccessSheet";
 import { MCPServersSheet } from "./sheets/MCPServersSheet";
 import { SkillsSheet } from "./sheets/SkillsSheet";
@@ -173,6 +174,7 @@ function SheetHost(): JSX.Element | null {
     case "modelSettings": return <ModelSettingsSheet sessionID={sheet.sessionID} onClose={close} />;
     case "inputRequests": return <InputRequestsSheet sessionID={sheet.sessionID} onClose={close} />;
     case "macAccess": return <MacAccessSheet onClose={close} />;
+    case "agentWindows": return <AgentWindowsSheet onClose={close} />;
     case "mcpServers": return <MCPServersSheet tabID={sheet.tabID} onClose={close} />;
     case "skills": return <SkillsSheet onClose={close} />;
     case "usage": return <UsageSheet onClose={close} />;

@@ -38,6 +38,7 @@ final class MCPHost {
                 if name == CodeMode.serverName { return CodeMode.isEnabled ? CodeMode.virtualServer : nil }
                 if name == LSPBridge.serverName { return LSPBridge.isEnabled ? LSPBridge.virtualServer : nil }
                 if name == HomeLazyMCP.serverName { return HomeLazyMCP.isEnabled ? HomeLazyMCP.virtualServer : nil }
+                if name == AgentWindowsMCP.serverName { return AgentWindows.isEnabled ? AgentWindowsMCP.virtualServer : nil }
                 return MCPRegistry.load()?.servers.first { $0.name == name }
             },
             refusal: { hello, server in
@@ -85,6 +86,9 @@ final class MCPHost {
                 }
                 if hello.server == LSPBridge.serverName {
                     return LSPMCPUpstream(hello: hello, deliver: deliver)
+                }
+                if hello.server == AgentWindowsMCP.serverName {
+                    return AgentWindowsUpstream(hello: hello, deliver: deliver)
                 }
                 if hello.server == HomeLazyMCP.serverName || hello.server == ConnectorTools.name {
                     return HomeLazyMCPUpstream(hello: hello, deliver: deliver)

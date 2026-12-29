@@ -68,6 +68,9 @@ final class CantripRemoteModel: ObservableObject {
     @Published var inputContext: CantripInputContext?
     @Published var inputReplyID: UUID?
     @Published var showingMacAccess = false
+    @Published var showingAgentWindows = false
+    /// Mac apps agents use in the background right now; 0 from Macs that can't.
+    @Published var agentWindowCount = 0
     /// On-demand interactive Agent Chrome frontend inspector (`CantripBrowserViewer`).
     @Published var showingBrowserInspector = false
     /// Originating session ID that opened the browser inspector so attachments always target that tab.
@@ -1058,6 +1061,7 @@ final class CantripRemoteModel: ObservableObject {
                 await refreshNow()
                 if target.kind == "input" || target.kind == CantripNotificationTarget.approvalKind {
                     showingMacAccess = false
+                    showingAgentWindows = false
                     inputRequestsSession = nil
                 }
             }
@@ -1093,6 +1097,7 @@ final class CantripRemoteModel: ObservableObject {
             await selectSession(target.sessionID.uuidString)
             if target.kind == "input" {
                 showingMacAccess = false
+                showingAgentWindows = false
                 inputRequestsSession = nil
             }
             if target.kind == "macAttention" {
@@ -1339,6 +1344,8 @@ final class CantripRemoteModel: ObservableObject {
             lastServerReachabilityRefresh = nil
             configurationGeneration += 1
             unbindCluster()
+            agentWindowCount = 0
+            showingAgentWindows = false
             privateMascot.reset()
             hostMascot.reset()
             usageIdentity = UUID()

@@ -60,6 +60,8 @@ export const clusterDevices = signal<ClusterDevice[]>([]);
 export const homeSummary = signal<RemoteSessionSummary | null>(null);
 export const homeInputs = signal<HomeInputGroup[]>([]);
 export const listed = signal(false);
+/** Mac apps agents use in the background right now; 0 from Macs that can't. */
+export const agentWindowCount = signal(0);
 /** When the request behind the current `sessions` list started (ms). */
 export const listedAt = signal(0);
 export const details = signal<ReadonlyMap<string, Detail>>(new Map());
@@ -241,6 +243,7 @@ async function refreshOnce(): Promise<void> {
     homeSummary.value = list.home ?? null;
     homeInputs.value = list.homeInputs ?? [];
     listed.value = true;
+    agentWindowCount.value = list.agentWindows ?? 0;
     listedAt.value = requestedAt;
     // Drop details for tabs that closed (Home and the shown session stay).
     const keep = new Set([...list.sessions.map((item) => item.id), list.home?.id, selectedID.value].filter(Boolean) as string[]);
@@ -1276,6 +1279,7 @@ export function reset(): void {
     homeLeasesSupported.value = false;
     homeLeasesError.value = null;
     listed.value = false;
+    agentWindowCount.value = 0;
   });
   expanded.clear();
   resetThreads();

@@ -425,6 +425,13 @@ extension RemoteControlServer {
                     self?.scheduleMVCCPublish()
                 }
                 .store(in: &self.mvccCancellables)
+            self.agentWindows.$windows.map(\.count).removeDuplicates().dropFirst()
+                .sink { [weak self] _ in
+                    self?.mvccHub.invalidateListing()
+                    self?.scheduleMVCCPublish()
+                }
+                .store(in: &self.mvccCancellables)
+
             AppSettings.shared.objectWillChange
                 .sink { [weak self] _ in
                     self?.mvccHub.invalidateListing()
@@ -588,6 +595,7 @@ extension RemoteControlServer {
             "supportsSpecialistAgents": true,
             "agentsRevision": SpecialistAgentStore.shared.revision.uuidString,
             "rulesRevision": SharedRuleLibrary.shared.revision.uuidString,
+            "agentWindows": agentWindows.count,
         ]
         let homeRevs = homeSectionRevisions()
         for (key, value) in homeRevs {

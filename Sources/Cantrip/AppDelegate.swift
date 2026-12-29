@@ -238,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationWillTerminate(_ notification: Notification) {
         services.stop()
+        AgentWindows.shared.stopAll()
         #if canImport(CantripCluster)
         ClusterHost.shared.voting.halt()
         #endif

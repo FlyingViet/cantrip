@@ -27,9 +27,9 @@ extension ChatSession {
         }
         let id = request.snapshot.id
         // Which tab and backend asked, so prompts that reach the user can be traced (no details:
-        // they can hold commands and paths).
+        // they can hold commands and paths, and a background window's title names what it shows).
         Log.write("input: \(request.snapshot.kind) from \(request.snapshot.source) in tab \(self.id.uuidString.prefix(8)) "
-                  + "on \((runningBackendKind ?? effectiveBackendKind).rawValue): \(request.snapshot.title.prefix(120))")
+                  + "on \((runningBackendKind ?? effectiveBackendKind).rawValue): \(request.snapshot.logTitle)")
         inputRequests[id] = request
         turnProfiler?.inputWait(true)
         request.onResolved = { [weak self] in

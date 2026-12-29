@@ -143,7 +143,7 @@ extension RemoteControlServer {
                 || request.path == "/api/v1/live-status"
                 || request.path == "/api/v1/live-status/subscription"
                 || request.path == "/api/v1/maintenance"
-                || request.path == "/api/v1/mac-access"
+                || request.path == "/api/v1/mac-access" || Self.isAgentWindows(request.path)
                 || request.path.hasPrefix("/api/v1/desktop/")
                 || request.path == "/api/v1/copilot/usage"
                 || request.path == "/api/v1/browser"
@@ -214,6 +214,7 @@ extension RemoteControlServer {
             handleMacAccess(request, on: connection)
             return
         }
+        if Self.isAgentWindows(request.path) { handleAgentWindows(request, on: connection); return }
         if request.path == "/api/v1/sandbox/status" || request.path == "/api/v1/sandbox/test" {
             handleGlobalSandbox(request, json: json, on: connection)
             return
@@ -789,7 +790,8 @@ extension RemoteControlServer {
                                               "supportsSettings": true, "settingsRevision": SettingsManifest.revision(),
                                               "supportsSpecialistAgents": true,
                                               "agentsRevision": SpecialistAgentStore.shared.revision.uuidString,
-                                              "rulesRevision": SharedRuleLibrary.shared.revision.uuidString]
+                                              "rulesRevision": SharedRuleLibrary.shared.revision.uuidString,
+                                              "agentWindows": agentWindows.count]
                 listing.merge(TabPlacements.listing) { $1 }
                 if !manager.agentSessions.isEmpty {
                     var agentSnapshots: [String: Any] = [:]

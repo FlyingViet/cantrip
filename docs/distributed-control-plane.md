@@ -2271,6 +2271,7 @@ in [section 18](#18-decisions-needed-before-phase-1).
 | `backgroundEngine` | SettingsManifest.swift:860 | `BackgroundEngine.swift:23` | Device | A voter must keep its engine running. |
 | `commandLineToolStatus`, `installCommandLineTool`, `openOnboardingWizard` | SettingsManifest.swift:649, :655, :661 | — | Device (action) | |
 | `remoteDesktopEnabled` | SettingsManifest.swift:669 | `RemoteDesktop.swift:86` | Pinned | Screen and input of that device. |
+| `agentWindowsEnabled` | SettingsManifest.swift:677 | `AgentWindows.swift:166` | Pinned | Apps on that device; turned on only at it. |
 | `openScreenRecordingSettings`, `openAccessibilitySettings` | SettingsManifest.swift:673, :675 | — | Device (action) | |
 | `storageUpkeepEnabled`, `storageSessionRetentionDays`, `storageSimulatorCleanup` | SettingsManifest.swift:677, :679, :684 | Settings.swift:86, :124, :90 | Device, seeded | |
 | `storageStatus`, `cleanUpStorageNow` | SettingsManifest.swift:706, :707 | — | Device (status, action) | |

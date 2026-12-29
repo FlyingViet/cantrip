@@ -437,6 +437,7 @@ struct MacHomeWindow: View {
                     ) {
                         inspectPageToolbarButton
                     }
+                    if remote.agentWindowCount > 0 { agentWindowsToolbarButton }
                     backgroundToolbarButton
                     inspectorToolbarButton
                     terminalToolbarButton
@@ -452,6 +453,7 @@ struct MacHomeWindow: View {
         ToolbarItemGroup(placement: .primaryAction) {
             MacHomeTopBarButtons(metrics: topBar) {
                 HStack(spacing: 6) {
+                    if remote.agentWindowCount > 0 { agentWindowsToolbarButton }
                     backgroundToolbarButton
                     inspectorToolbarButton
                     terminalToolbarButton
@@ -461,6 +463,36 @@ struct MacHomeWindow: View {
             }
         }
         .sharedBackgroundVisibility(.hidden)
+    }
+
+    /// Only while agents use Mac apps: the bar has little room, and More always has the entry.
+    private var agentWindowsToolbarButton: some View {
+        let count = remote.agentWindowCount
+        return Button { remote.showingAgentWindows = true } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "macwindow.on.rectangle")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(CantripHomeTheme.workingAmber)
+                MacHomeTopBarButtonTitle("Windows")
+                Text("\(count)")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.black)
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 16, minHeight: 16)
+                    .background(CantripHomeTheme.workingAmber, in: Capsule())
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 27)
+            .background(CantripHomeTheme.toolbarPillFill(for: colorScheme), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(CantripHomeTheme.workingAmber.opacity(0.35), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .help("Mac apps agents are using in the background")
+        .accessibilityLabel(CantripAgentWindowsView.title)
+        .accessibilityValue("\(count) open")
+        .accessibilityIdentifier("home.agentWindows")
     }
 
     private var backgroundToolbarButton: some View {
@@ -679,6 +711,10 @@ struct MacHomeWindow: View {
                     Button("Background Runs…", systemImage: "gearshape.2") {
                         navigation.showingBackground = true
                     }
+                    Button("Background Windows…", systemImage: "macwindow.on.rectangle") {
+                        remote.showingAgentWindows = true
+                    }
+                    .disabled(!remote.isConfigured)
                     Button(navigation.showingInspector && navigation.inspectorSegment == .terminal
                            ? "Hide Terminal" : "Terminal", systemImage: "apple.terminal") {
                         navigation.toggleTerminalInspector()
@@ -808,6 +844,12 @@ struct MacHomeSheets: ViewModifier {
             .sheet(isPresented: presentsRemote ? $remote.showingMacAccess : .constant(false)) {
                 NavigationStack { CantripMacAccessView(remote: remote) }
                     .macSheetFrame(width: 760, height: 620)
+            }
+            .sheet(isPresented: presentsRemote ? $remote.showingAgentWindows : .constant(false)) {
+                NavigationStack { CantripAgentWindowsView(remote: remote) { id in
+                    if id == remote.homeSummary?.id { navigation.showHome() } else { navigation.openTab(id) }
+                } }
+                    .macSheetFrame(width: 860, height: 660)
             }
             .sheet(item: $navigation.pairing) { prompt in
                 CantripPairingView(prompt: prompt, model: remote) { _ in navigation.pairing = nil }

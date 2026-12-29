@@ -1451,6 +1451,8 @@ export interface SessionsListResponse {
   supportsSettings?: boolean;
   /** Moves whenever a Mac setting changes: an open Settings screen reloads the manifest when it differs. */
   settingsRevision?: string;
+  /** Mac apps agents use in background windows; absent on older Macs. */
+  agentWindows?: number;
 }
 
 /** GET /api/v1/ready. */
@@ -2913,6 +2915,35 @@ export interface MacAccessSnapshot {
   issues: MacAttentionIssue[];
   /** UnixSeconds: active View Mac lease expiry. */
   activeUntil?: UnixSeconds;
+}
+
+/** A Mac app window an agent works in without taking the screen (docs/agent-windows.md). */
+export interface AgentWindow {
+  id: UUIDString;
+  app: string;
+  title: string;
+  tabID: UUIDString;
+  tab: string;
+  /** What the agent did last, in plain words. */
+  activity: string;
+  waiting: boolean;
+  /** The app had only the user's own window to offer. */
+  shared: boolean;
+}
+
+/** GET /api/v1/agent-windows, and the answer to its stop and show requests. */
+export interface AgentWindowsStatus {
+  enabled: boolean;
+  problem?: string;
+  windows: AgentWindow[];
+}
+
+/** GET /api/v1/agent-windows/<id>/picture. */
+export interface AgentWindowPicture {
+  /** Base64. */
+  jpeg: string;
+  width: Int;
+  height: Int;
 }
 
 /** POST /api/v1/mac-access: exactly {permission}; opens that System Settings pane on the Mac. */

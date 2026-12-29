@@ -4,6 +4,7 @@ import ApplicationServices
 struct MacAccessView: View {
     @ObservedObject private var desktop = RemoteDesktop.shared
     @ObservedObject private var attention = MacAttention.shared
+    @ObservedObject private var windows = AgentWindows.shared
     @State private var error: String?
 
     var body: some View {
@@ -16,6 +17,15 @@ struct MacAccessView: View {
             if desktop.activeUntil != nil {
                 Label("Remote viewing is active", systemImage: "display")
                 Button("End Remote View Now", role: .destructive) { desktop.stop() }
+            }
+
+            Toggle(isOn: Binding(get: { windows.enabled }, set: { windows.setEnabled($0) })) {
+                Text("Let agents use Mac apps in background windows").fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Off by default. Agents work behind your own windows, without your pointer or keyboard. Opening an app asks you, and so does each action that does more than move around. What a window shows goes to the agent's AI model.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !windows.windows.isEmpty {
+                Button("Stop \(AgentWindows.countLabel(windows.windows.count))", role: .destructive) { windows.stopAll() }
             }
 
             FlowLayout(spacing: 8, lineSpacing: 4) {
@@ -44,8 +54,30 @@ struct MacAccessView: View {
 
 struct MacDesktopStatusView: View {
     @ObservedObject private var desktop = RemoteDesktop.shared
+    @ObservedObject private var windows = AgentWindows.shared
 
     var body: some View {
+        if !windows.windows.isEmpty {
+            Menu {
+                ForEach(windows.windows) { window in
+                    Section("\(window.app) · \(window.tab)") {
+                        Button("Show \(window.app)") {
+                            Task {
+                                do { try await windows.show(window.id) }
+                                catch { Log.write("agent-windows: couldn't show a window") }
+                            }
+                        }
+                        Button("Stop Using \(window.app)") { try? windows.stop(window.id) }
+                    }
+                }
+                Divider()
+                Button("Stop All", role: .destructive) { windows.stopAll() }
+            } label: {
+                Label(AgentWindows.countLabel(windows.windows.count), systemImage: "macwindow.on.rectangle")
+            }
+            .fixedSize()
+            .help("Agents are using these apps in the background")
+        }
         if desktop.activeUntil != nil {
             Button {
                 desktop.stop()

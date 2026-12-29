@@ -293,6 +293,9 @@ Only proof categories and counts enter telemetry, never script output.
   Tailscale with push alerts, Face ID/Touch ID approvals, attachments, unified
   Mac settings pages, full-screen interactive **View Mac**, and headless Mac
   hosting. [Remote control](docs/remote-control.md) · [Headless host](docs/headless.md)
+- **Background windows (off by default):** agents use Mac apps in windows of their
+  own while you keep your screen, pointer and keyboard; watch, bring forward or
+  stop each one from any paired device. [Background windows](docs/agent-windows.md)
 - **Shared Mac resources:** pooled simulator leasing (`cantrip sim`) and a
   heavy-build queue (`cantrip build-queue`) coordinate `xcodebuild` / `swift`
   builds across tabs, child tabs, and self-hosted CI runners.

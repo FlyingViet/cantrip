@@ -523,6 +523,14 @@ struct SettingsDevicesPage: View {
                 }
                 .disabled(!remote.isConfigured)
                 .accessibilityIdentifier("settings.macAccess")
+                NavigationLink {
+                    CantripAgentWindowsView(remote: remote, embedded: true) { id in Task { await remote.openAgentWindowTab(id) } }
+                        .settingsBack(to: SettingsDestination.devices.title)
+                } label: {
+                    Label(CantripAgentWindowsView.title, systemImage: "macwindow.on.rectangle")
+                }
+                .disabled(!remote.isConfigured)
+                .accessibilityIdentifier("settings.agentWindows")
                 Button {
                     onNavigate(SettingsNavigationFocus(destination: .privacy))
                 } label: {
@@ -699,6 +707,13 @@ struct SettingsAboutPage: View {
                     Label(Self.macAccessTitle, systemImage: "display")
                 }
                 .accessibilityIdentifier("settings.macAccess")
+                NavigationLink {
+                    CantripAgentWindowsView(remote: remote, embedded: true) { id in Task { await remote.openAgentWindowTab(id) } }
+                        .settingsBack(to: SettingsPage.about.title)
+                } label: {
+                    Label(CantripAgentWindowsView.title, systemImage: "macwindow.on.rectangle")
+                }
+                .accessibilityIdentifier("settings.agentWindows")
                 NavigationLink {
                     CantripSkillsView(remote: remote, embedded: true)
                         .settingsBack(to: SettingsPage.about.title)

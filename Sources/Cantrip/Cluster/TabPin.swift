@@ -81,6 +81,7 @@ enum TabPin {
             return "It used \(label(source)), which stays on this device."
         }
         let (server, name) = PrivacyContentSources.split(tool)
+        if server == AgentWindowsMCP.serverName { return "It used apps on this Mac, which stay on this device." }
         let withheld = Set(policy.cloudRuns.excludeMCP.map { $0.lowercased() } + ["personal"])
         let full = tool.lowercased()
         if withheld.contains(server) { return "It used the private tool server \(server), which stays on this device." }

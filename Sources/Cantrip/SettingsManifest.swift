@@ -311,6 +311,7 @@ enum SettingsManifest {
             "simulatorPoolWaitMinutes": .int(s.simulatorPoolWaitMinutes),
             "simulatorPoolIdleMinutes": .int(s.simulatorPoolIdleMinutes),
             "remoteDesktopEnabled": .bool(RemoteDesktop.shared.enabled),
+            AgentWindows.settingKey: .bool(AgentWindows.shared.enabled),
             "interfaceMode": .string(s.interfaceMode.rawValue),
             "panelOpacity": .double(s.panelOpacity),
             "attachScreen": .bool(s.attachScreen),
@@ -673,6 +674,10 @@ enum SettingsManifest {
                             help: "Off by default. Screen Recording and Accessibility must be granted on the Mac. Frames and typed text aren't saved or sent to models.")
         desktop.access = .atMac
         desktop.apply = { value in if case .bool(let enabled) = value { RemoteDesktop.shared.enabled = enabled } }
+        var agentWindows = field(AgentWindows.settingKey, .toggle, "Let agents use Mac apps in background windows",
+                                 help: "Off by default. Agents work behind your own windows, without your pointer or keyboard. Opening an app asks you, and so does each action that does more than move around. What a window shows goes to the agent's AI model.")
+        agentWindows.access = .atMac
+        agentWindows.apply = { value in if case .bool(let enabled) = value { AgentWindows.shared.setEnabled(enabled) } }
         var screenSettings = SettingsField(key: "openScreenRecordingSettings", kind: .action, label: "Screen Recording Settings…")
         screenSettings.access = .macApp
         var accessibilitySettings = SettingsField(key: "openAccessibilitySettings", kind: .action, label: "Accessibility Settings…")
@@ -816,7 +821,7 @@ enum SettingsManifest {
                 SettingsSection(id: "cli", title: "Command-line tool",
                                 footer: "Links ~/.local/bin/cantrip to this app's cantrip command, and adds ~/.local/bin to PATH in ~/.zshrc if no startup file has it.",
                                 fields: cliFields),
-                SettingsSection(id: "access", title: "View Mac", fields: [desktop, screenSettings, accessibilitySettings]),
+                SettingsSection(id: "access", title: "View Mac", fields: [desktop, agentWindows, screenSettings, accessibilitySettings]),
                 SettingsSection(id: "storage", title: "Storage upkeep",
                                 fields: [upkeep, retention, simulatorCleanup, buildRoot, storageStatus, cleanNow,
                                          backupDir, backupInterval, backupStatus, backupNow]),

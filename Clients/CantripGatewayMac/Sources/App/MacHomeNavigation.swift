@@ -289,6 +289,7 @@ final class MacHomeNavigation: ObservableObject {
         remote?.modelSettingsSession = nil
         remote?.inputRequestsSession = nil
         remote?.showingMacAccess = false
+        remote?.showingAgentWindows = false
         DispatchQueue.main.async { self.pairing = CantripPairingPrompt(result: result) }
     }
 }

@@ -421,6 +421,14 @@ class ReferencedSuiteTests(Sandbox):
             self.assertEqual(len(runs), 2)
 
 
+class HostFastLogTests(unittest.TestCase):
+    def test_a_result_after_another_suites_unfinished_line_is_read(self):
+        text = "test_catalog (example) ... indirect deletes, xargs: 7 of 7 denied\nindirect deletes, loop: 5 of 5 denied\nok\n"
+        self.assertEqual(suites.printed(text, "indirect deletes, "),
+                         ["indirect deletes, xargs: 7 of 7 denied", "indirect deletes, loop: 5 of 5 denied"])
+        self.assertEqual(suites.printed("ok\n", "indirect deletes, "), [])
+
+
 class ClientResultTests(Sandbox):
     """A client suite's result counts only for the sources it ran on, and only when it passed."""
 

@@ -91,6 +91,7 @@ Named Pipe (never storing pairing tokens in plaintext):
 |---|---|
 | Full local hosting ("This PC") + remote Mac/PC switching | Apple Watch P-256 companion & Watch Surfaces |
 | Claude Code, Copilot ACP, Codex `app-server`, Antigravity, Local & Private Local (Ollama + OpenAI-compatible) | macOS Keychain / Face ID / Screen Recording View Mac |
+| Watching, showing and stopping a connected Mac's [background windows](agent-windows.md) | Agents using this PC's own apps in background windows: Windows can't run them beside you in the same session |
 | Persistent tabs, sections, durable JSONL RunJournal, Continue-after-backend-switch, idempotent sends | Xcode / iOS simulator pool (`cantrip sim`) |
 | Context checkpoints for long Claude Code and Codex turns (same shared contract and fixtures as the Mac; `CANTRIP_CONTEXT_CHECKPOINTS=0` turns them off), each shown as a collapsed **Checkpoint, part N** row that opens to the whole text | Context checkpoints on Copilot and Antigravity (no mid-turn input or tool-result channel on this host) and the generic ACP backend |
 | Why a turn ended (**Usage limit reached**, **Timed out**, …) shown under a message from a connected Mac | The same reason for turns this PC runs itself: its own backend adapters send only the error text |

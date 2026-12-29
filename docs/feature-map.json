@@ -748,6 +748,104 @@
       }
     },
     {
+      "id": "macos-agent-windows",
+      "platform": "macos",
+      "title": "Background windows: agents use Mac apps without taking the screen",
+      "ownerPaths": [
+        "Sources/Cantrip/AgentWindows.swift",
+        "Sources/Cantrip/AgentWindowDriver.swift",
+        "Sources/Cantrip/AgentWindowsMCP.swift",
+        "Sources/Cantrip/RemoteControl/RemoteAgentWindowsRoutes.swift",
+        "Clients/CantripIOS/Sources/CantripAgentWindows.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/sheets/AgentWindowsSheet.tsx",
+        "Tests/DuplexVoiceTests/AgentWindowsXCTests.swift"
+      ],
+      "navigation": "Settings > View Mac > Let agents use Mac apps in background windows, then ask in a tab; watch from Windows in the Home toolbar or the menu bar item.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "swift",
+          "test",
+          "-j",
+          "3",
+          "--filter",
+          "AgentWindowsXCTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "Opening an app and every action that does more than move around ask, naming the exact target; Act on my behalf never answers.",
+          "A changed control, a password field, a blocked app and a locked Mac are refused, and Stop wins over a later yes.",
+          "A paired client sees, shows and stops windows but can't open one, act in one or turn the feature on."
+        ]
+      }
+    },
+    {
+      "id": "ios-agent-windows",
+      "platform": "ios",
+      "title": "Background Windows: live list",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripAgentWindows.swift"
+      ],
+      "navigation": "The strip above the message box, or Settings > About & Updates > Background Windows.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": [
+          "-CantripUITestAgentWindows",
+          "windows"
+        ],
+        "settleSeconds": 4.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "Each window has its picture, app, tab, last action and whole Open Tab, Show on Mac and Stop buttons; the waiting one says Answer in Tab."
+        ]
+      }
+    },
+    {
+      "id": "duo-agent-windows-unfolded",
+      "platform": "duo",
+      "title": "Background Windows: live list · unfolded Duo",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripAgentWindows.swift"
+      ],
+      "navigation": "The strip above the message box, or Settings > About & Updates > Background Windows.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.2",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "display": "3",
+        "pose": "unfolded",
+        "launchArgs": [
+          "-CantripUITestAgentWindows",
+          "windows"
+        ],
+        "settleSeconds": 20
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 2400,
+        "minHeight": 1800,
+        "assertions": [
+          "Windows stand side by side, whole and clear of the system bars."
+        ]
+      }
+    },
+    {
       "id": "macos-open-approvals",
       "platform": "macos",
       "title": "Find everything that waits for you in the Inspector's Live pane",
@@ -2236,6 +2334,7 @@
           "HermesTests/ChatTranscriptCachesTests",
           "HermesTests/CantripTabRowContentTests",
           "HermesTests/ClusterApprovalTests",
+          "HermesTests/CantripAgentWindowsTests",
           "HermesTests/CantripApprovalsTests",
           "HermesTests/CantripBackendsTests"
         ]

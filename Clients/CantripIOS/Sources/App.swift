@@ -37,6 +37,8 @@ struct HermesApp: App {
                 CantripRunsOnFixtureScreen(screen: screen, remote: remoteModel).preferredColorScheme(.dark)
             } else if let screen = UserDefaults.standard.string(forKey: "CantripUITestPasteSignIn") {
                 CantripPasteSignInFixtureScreen(screen: screen, remote: remoteModel).preferredColorScheme(.dark)
+            } else if let screen = UserDefaults.standard.string(forKey: "CantripUITestAgentWindows") {
+                CantripAgentWindowsFixtureScreen(screen: screen, remote: remoteModel).preferredColorScheme(.dark)
             } else if CantripUITestFixtures.showsImageViewer {
                 CantripImageViewerFixtureView().preferredColorScheme(.dark)
             } else if let handoffCard = CantripHandoffCardFixture.current {

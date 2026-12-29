@@ -10,6 +10,7 @@ import * as remote from "../state/remote";
 import { Icon } from "./icons";
 import { inspectorAttentionCount } from "./inspector/InspectorPane";
 import { confirmDialog, MenuButton, Sheet, toast, type MenuEntry } from "./kit";
+import { agentWindowsLabel } from "./sheets/sheetLogic";
 import { startFreshEntry, tabActions } from "./tabActions";
 import { TerminalButton } from "./transcript/TerminalPane";
 
@@ -118,6 +119,7 @@ export function Toolbar(): JSX.Element {
         })()}
       </div>
       {log ? <LogToolbar /> : space ? null : agent ? <AgentToolbar /> : tab ? <TabToolbar /> : <HomeToolbar />}
+      <AgentWindowsButton />
       <InspectorToggleButton />
     </header>
   );
@@ -193,6 +195,21 @@ function BackgroundButton(): JSX.Element {
       <Icon name="gearshape.2" size={18} class={active > 0 ? "pulse tint-active" : undefined} />
       {inputs > 0 ? <span class="badge" aria-hidden="true">?</span> : active > 0 ? <span class="badge" aria-hidden="true">{active > 9 ? "9+" : active}</span> : null}
     </button>
+  );
+}
+
+/** Only while agents use Mac apps; More always has the entry. */
+function AgentWindowsButton(): JSX.Element | null {
+  const count = remote.agentWindowCount.value;
+  if (count === 0) return null;
+  return (
+    <div class="glass-group">
+      <button type="button" class="glass-btn" title="Mac apps agents are using in the background" aria-label={agentWindowsLabel(count)}
+        data-id="home.agentWindows" onClick={() => { nav.sheet.value = { kind: "agentWindows" }; }}>
+        <Icon name="macwindow.on.rectangle" size={18} class="tint-active" />
+        <span class="badge" aria-hidden="true">{count}</span>
+      </button>
+    </div>
   );
 }
 
@@ -417,6 +434,7 @@ export function homeMoreMenu(): MenuEntry[] {
     { label: "Customize Mascot", icon: "tshirt", onSelect: () => { nav.sheet.value = { kind: "mascot" }; } },
     { kind: "header", label: "Cantrip Mac" },
     { label: "Mac Permissions & View Mac", icon: "desktopcomputer", disabled: !remote.listed.value, onSelect: () => { nav.sheet.value = { kind: "macAccess" }; } },
+    { label: "Background Windows", icon: "macwindow.on.rectangle", disabled: !remote.listed.value, onSelect: () => { nav.sheet.value = { kind: "agentWindows" }; } },
     { label: "MCP Servers", icon: "point.3.connected", disabled: !remote.listed.value, onSelect: () => { nav.sheet.value = { kind: "mcpServers" }; } },
     { label: "Skills & Rules", icon: "books.vertical", disabled: !remote.listed.value, onSelect: () => { nav.sheet.value = { kind: "skills" }; } },
     { label: "Update & Rebuild Cantrip", icon: "arrow.clockwise", disabled: !remote.listed.value, onSelect: () => { nav.sheet.value = { kind: "maintenance" }; } },

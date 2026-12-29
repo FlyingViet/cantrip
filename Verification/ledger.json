@@ -126,7 +126,9 @@
   "suite-gate-package-clones": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GatePackageClonesXCTests: the real cleanup keeps a SwiftPM folder that a gate snapshot points into, or that a snapshot or worktree has a used copy of, and removes an unused one; a real gate run restores missing package files before it builds, puts a gate off as this Mac's problem when nobody has the package, and still fails a code error"},
   "contract-cleanup-asks-who-uses-package-clones": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the cleanup asks who uses a checkout's SwiftPM folder before removing it, clones are repaired to use their own files, and gate runs restore packages first"},
   "suite-storage-upkeep-xcrun-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StorageUpkeepMainThreadXCTests: the real free-space check (StorageUpkeepStatus.checkFreeSpace) looks for simctl zero times on the main thread, and each real cleanup looks once off it, so Xcode being installed or removed is still noticed"},
+  "suite-agent-windows": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AgentWindowsXCTests: the real rules, tools, settings, policy gate and paired-client routes over a scripted Mac: off by default and turned on only at the Mac, refused while locked, opening and every action that does more than move around ask with the exact target, changed controls, password fields and blocked apps are refused, Stop wins over a later yes, Act on my behalf never answers; negative control: ignoring the answer, dropping the re-checks after it, the password refusal or the at-the-Mac rule fails seven of its tests"},
   "suite-simulator-pool-idle": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SimulatorPoolIdleXCTests: the real pool over a scripted simctl shuts down, and hands out, a booted simulator with no lease whose only process is its own launchd; xcodebuild, Maestro, simctl, an app running in it, near misses of that launchd line and a live lease each still protect it; negative control: counting the simulator's own launchd as a user again fails the tidy, acquire and expired-lease tests"},
+  "contract-agent-windows-ask-the-user": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "A background window's action looks at the control again after the answer, only an approval from the tab's own card counts, and the switch can't be turned on from a paired client"},
   "contract-simulator-pool-own-launchd": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "The pool's one test for a simulator in use leaves out the simulator's own launchd, matched whole, and acquire and the cleanup both ask it"},
   "contract-storage-upkeep-xcrun-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "StorageUpkeep.Configuration.standard() runs no command; run() asks for simctl when it reaches the simulator step"},
   "suite-indirect-deletes": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-agent-policy: the real policy denies 32 deletes outside the tab's folder that reach rm through xargs, a loop, a variable, find or a script file, or whose target can't be known, 10 where a function or a variable hides the target or the program, and 33 behind arrays, braces, escapes, combined flags or a script it can't read, and allows 49 commands that delete inside or not at all; negative control: judged by the paths in the command alone, as before, 31 of the 32 run"},
@@ -221,6 +223,7 @@
   "recorded-client-redraws": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "typing, back swipes and unchanged values don't rebuild transcript or rows: a finished pass of ios-tests and mac-home-tests for these very client sources"},
   "recorded-windows-turn-contract": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the Windows host replays the shared turn fixtures and checkpoints scripted turns: a finished pass of windows-tests for these very client sources"},
   "recorded-windows-hook-tests": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the Windows hook engine and helper tests: a finished pass of windows-tests for these very client sources"},
+  "recorded-agent-windows": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the iPhone, Mac Home and Windows clients list background windows, ask only for the pictures on screen, say why there are none, and never bring a stopped window back"},
   "recorded-paste-sign-in-clients": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the iPhone, Mac Home and Windows clients ask for a pasted-code sign-in, send the code once and offer Terminal after a failed attempt; an older Mac is asked as before"},
   "recorded-waiting-prompts-in-live": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the real clients list a question, a permission ask and a child action in Live, drop each once answered, and answer as the chat does: a finished pass of ios-tests and mac-home-tests and windows-tests for these very client sources"},
   "recorded-cluster-clients": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the Windows host's cluster suites and the Apple clients' approvals: a finished pass of ios-tests and mac-home-tests and windows-tests for these very client sources"},
@@ -2332,6 +2335,25 @@
    ]
   },
   {
+   "id": "agent-background-windows",
+   "title": "Agents use Mac apps in windows of their own without taking the screen, the pointer or the keyboard, and the user can watch, show and stop each one",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "pending install",
+    "evidence": "2026-12-29: the opt-in live test passed on the Mac mini: Calculator and an empty TextEdit document were used and pictured while the pointer and the front app stayed as they were. Broken implementations, caught: ignoring the answer, dropping the re-checks after it, the password refusal or the at-the-Mac rule fails seven host tests; undoing what the security review led to (the context on the card and its re-check, a look that keeps the numbers, Stop reaching a queued action, restored windows, Forward, the log, the switch in the policy gate) fails eight; without its guard a slow list read brings a stopped window back in the client test."
+   },
+   "obligations": [
+    "suite-agent-windows",
+    "recorded-agent-windows",
+    "contract-agent-windows-ask-the-user"
+   ]
+  },
+  {
    "id": "simulator-pool-booted-always-busy",
    "title": "A pool simulator left booted without a lease was never shut down, and acquire called it busy and made a copy: its own launchd names its UDID, which counted as someone using it",
    "refs": {
@@ -2908,6 +2930,14 @@
    "summary": "No installed host or client has it yet, and no real Claude Code or Antigravity sign-in has been finished this way: only stub CLIs.",
    "evidence": "2026-12-28: not in an installed build.",
    "closes_when": "A host and client with this change are installed and a person signs one of the two in from a phone."
+  },
+  {
+   "id": "agent-background-windows-pending-install",
+   "entry": "agent-background-windows",
+   "kind": "external wait",
+   "summary": "No installed host or client has it yet, no real agent turn has used it, and whether every backend passes a tool's picture on to its model is not known.",
+   "evidence": "2026-12-29: not in an installed build. In a probe Discord came to the front when opened and gave no window.",
+   "closes_when": "A host and client with this change are installed, and an agent on each backend reads and pictures an app while the user watches it from a paired device."
   },
   {
    "id": "telemetry-cost-window-pending-install",

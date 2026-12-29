@@ -39,7 +39,7 @@ SWIFT_FILTER = "|".join([
     "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterKernelLogXCTests", "ClusterStandbyXCTests", "ClusterStandbyTwoDevicesXCTests", "ClusterStoreXCTests", "ClusterStoreSimulationXCTests", "ClusterTraceXCTests", "ClusterRecoveryTraceXCTests", "ClusterVotersXCTests", "ClusterVotersTwoDevicesXCTests", "ClusterClientsXCTests", "ClusterClientKeysXCTests", "ClusterClientsTwoDevicesXCTests", "ClusterTakeoverXCTests", "RemoteLANTokenXCTests", "RemoteLANClientKeysXCTests", "ClusterHostXCTests",
     "MainThreadWatchXCTests", "ProcessRunnerInputXCTests",
     "ClusterDevicesPageXCTests", "ClusterSettingsXCTests", "SingleDeviceSettingsParityXCTests",
-    "VoiceDisplayXCTests", "VoiceDisplayRelayXCTests", "AnswerDisplayXCTests", "VoiceFoodXCTests", "NearMeTextXCTests", "UberEatsCardAddressXCTests",
+    "AgentWindowsXCTests", "VoiceDisplayXCTests", "VoiceDisplayRelayXCTests", "AnswerDisplayXCTests", "VoiceFoodXCTests", "NearMeTextXCTests", "UberEatsCardAddressXCTests",
     "HomeCalendarXCTests",
     "ClusterPAKEXCTests", "ClusterAdoptionXCTests", "ClusterAdoptionHostXCTests", "AppAttestXCTests", "ActionCardFromAnywhereXCTests",
     "OpenApprovalsXCTests", "WaitingPromptsWebXCTests",
@@ -172,6 +172,12 @@ def run_make_check(root: Path, work: Path) -> dict:
             "artifacts": {}, "log_tail": "" if code == 0 else _tail(log, 40)}
 
 
+def printed(text: str, *starts: str) -> list:
+    """Result lines with one of these starts. Suites run side by side, so another one's unfinished line can stand before it."""
+    found = (min((at for at in map(line.find, starts) if at >= 0), default=None) for line in text.splitlines())
+    return [line[at:] for line, at in zip(text.splitlines(), found) if at is not None]
+
+
 def run_host_fast(root: Path, work: Path) -> dict:
     log = work / "host-fast.log"
     code = _run(["make", "-k", "-j", "3", "test-host-fast"], root, log, timeout=1800)
@@ -182,14 +188,13 @@ def run_host_fast(root: Path, work: Path) -> dict:
     caught = (broken.read_text() != makefile
               and _run(["make", "-f", str(broken), "test-cantrip-paths"], root, control_log, timeout=600) != 0
               and "cannot find 'ClaudeCostLedger' in scope" in control_log.read_text(errors="replace"))
-    tab_runner = [line for line in log.read_text(errors="replace").splitlines() if line.startswith("Session tab runner")]
-    temp_home = [line for line in log.read_text(errors="replace").splitlines()
-                 if line.startswith(("with-temp-home: ", "mktemp and a trap: "))]
+    text = log.read_text(errors="replace")
+    tab_runner = printed(text, "Session tab runner")
+    temp_home = printed(text, "with-temp-home: ", "mktemp and a trap: ")
     return {"passed": code == 0, "exit": code,
             "detail": "Cantrip CI's small host suites " + ("passed" if code == 0 else f"exit {code}"),
             "artifacts": {"missing_source_caught": caught, "tab_runner": tab_runner, "temp_home": temp_home,
-                          "indirect_deletes": [line for line in log.read_text(errors="replace").splitlines()
-                                               if line.startswith("indirect deletes, ")]}, "log_tail": "" if code == 0 else _tail(log, 40)}
+                          "indirect_deletes": printed(text, "indirect deletes, ")}, "log_tail": "" if code == 0 else _tail(log, 40)}
 
 
 # Broken variants of Scripts/mail-refresh, each with the test that must fail on it. None of them touches

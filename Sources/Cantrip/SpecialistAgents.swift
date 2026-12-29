@@ -276,7 +276,7 @@ enum AgentConsultPolicy {
 
     /// Servers excluded from personal agent consults when the target agent has no explicit allowlist.
     static let excludedDefaultServers: Set<String> = [
-        "agent_chrome", "bitwarden", "cantrip_code", "forms", "mobbin", "n8n",
+        "agent_chrome", "bitwarden", "cantrip_code", "cantrip_windows", "forms", "mobbin", "n8n",
         "rea", "revenuecat", "sentry", "supabase", "xcode",
     ]
 

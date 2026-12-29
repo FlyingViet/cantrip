@@ -655,6 +655,12 @@ Responses are never automatically retried after an uncertain connection;
 reload the requests instead. Existing LAN/Tailscale routes work; no relay is
 required. All native clients/host need the updated build.
 
+## Background windows
+
+While agents use Mac apps in [background windows](agent-windows.md), paired devices can watch each
+one live, bring it to the front on the Mac, open its tab or stop it. The feature is off by default
+and can only be turned on at the Mac.
+
 ## Mac attention, View Mac and Face ID
 
 Open **Mac Permissions & View Mac** from the Remote tab menu, or **Mac permissions** in

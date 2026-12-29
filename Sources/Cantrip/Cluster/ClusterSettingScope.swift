@@ -47,7 +47,7 @@ enum ClusterSettingScope: String, CaseIterable {
             "simulatorPoolPhone", "simulatorPoolPhoneOS", "simulatorPoolDuoOS", "simulatorPoolMaxBooted",
             "simulatorPoolMinFreeMemoryGB", "simulatorPoolWaitMinutes", "simulatorPoolIdleMinutes",
         ],
-        .pinned: ["memoryPath", "memorySearchIndex", "agyMemoryConsolidation", "fileRAGEnabled", "shareCalendar", "shareLocation", "remoteDesktopEnabled"],
+        .pinned: ["memoryPath", "memorySearchIndex", "agyMemoryConsolidation", "fileRAGEnabled", "shareCalendar", "shareLocation", "remoteDesktopEnabled", "agentWindowsEnabled"],
         .secret: ["localAPIKey", "makeOpenAIEndpointKey", "removeOpenAIEndpointKey"],
     ]
 

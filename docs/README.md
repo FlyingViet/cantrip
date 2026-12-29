@@ -18,6 +18,7 @@ only when you want the agent to make changes.
 | Ask about a screenshot, document, or selected text | [Files and screen context](files-and-screen-context.md) |
 | Keep projects separate, resume work, or compare models | [Sessions and council mode](sessions-and-council.md) |
 | Control my Mac from Cantrip Agent or another Mac | [Remote control](remote-control.md) |
+| Let agents use Mac apps without taking my screen | [Background windows](agent-windows.md) |
 | Run Cantrip with no windows on a cloud, remote-desktop or SSH-only Mac | [Headless host](headless.md) |
 | Run scheduled tasks, trackers, or hand off work from one conversation | [Cantrip Home](cantrip-home.md) |
 | Have Home build a dashboard or status board that stays current | [Views](views.md) |

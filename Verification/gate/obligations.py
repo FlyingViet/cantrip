@@ -1650,6 +1650,11 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "cantrip tab model reads and sets a tab's model through the real CLI socket and HostControl with no "
               "pairing token: pin, tier and default, revision-checked, unknown models and backends refused, another "
               "tab refused; re-saving an inherited model keeps it inherited and the wire selection has no new keys"),
+        suite("suite-agent-windows", ["AgentWindowsXCTests"],
+              "background windows with a scripted Mac: off until turned on at the Mac, refused while it is locked, opening "
+              "and every action that does more than move around ask and name the exact target, a changed control, a "
+              "password field and a blocked app are refused, Stop wins over a later yes, Act on my behalf never answers, "
+              "and a paired client can see, show and stop windows but not open, act in or turn them on"),
         suite("suite-main-thread-watch", ["MainThreadWatchXCTests"],
               "a command run on the main thread is reported with its caller, and a main thread that leaves a ping "
               "unanswered logs one stall with one sample"),

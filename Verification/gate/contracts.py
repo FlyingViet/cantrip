@@ -906,6 +906,21 @@ CONTRACTS = [
          "                simulators: StorageUpkeep.findSimctl() ? simulators : nil,\n"),
     ),
     Contract(
+        "contract-agent-windows-ask-the-user",
+        "a background window's action looks at the control again after the answer, only an approval from the tab's own "
+        "card counts, and the switch can't be turned on from a paired client",
+        [("Sources/Cantrip/AgentWindows.swift",
+          ["guard started == generation, enabled else {",
+           "if let context, try await self.context(action, lease, index) != context { throw stale }",
+           "guard let current = await driver.current(lease.handle, index), current.identity == before.identity,",
+           "continuation.resume(returning: answer.decision == .approve)"]),
+         ("Sources/Cantrip/SettingsManifest.swift", ["agentWindows.access = .atMac"]),
+         ("Sources/Cantrip/AgentWindowsMCP.swift", ["guard caller.policy.privacy == nil,"])],
+        ("Sources/Cantrip/AgentWindows.swift",
+         "continuation.resume(returning: answer.decision == .approve)",
+         "continuation.resume(returning: true)"),
+    ),
+    Contract(
         "contract-simulator-pool-own-launchd",
         "the pool's one test for a simulator in use leaves out the simulator's own launchd, matched whole, and "
         "acquire and the cleanup both ask it",

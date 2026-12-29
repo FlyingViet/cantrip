@@ -1791,6 +1791,8 @@ struct CantripSessionsResponse: Decodable {
     var clusterClients: Bool?
     /// Moves whenever one of the Mac's settings changes (`/api/v1/settings`); nil from older Macs.
     var settingsRevision: String?
+    /// Mac apps agents use in background windows; nil from older Macs.
+    var agentWindows: Int?
     var privateMascotRevision: String?
     var privateMascotError: String?
     var mascotProfile: CantripHostMascotProfile?

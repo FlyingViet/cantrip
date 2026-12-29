@@ -597,6 +597,15 @@ struct ChatView: View {
                 )
                 .frame(maxWidth: usesWideReadingColumn ? CantripHomeTheme.wideContentMaxWidth : .infinity)
             }
+            #if os(iOS)
+            if vm.activeLane.usesCantripRemote, remote.agentWindowCount > 0 {
+                CantripAgentWindowsStrip(count: remote.agentWindowCount) {
+                    composerFocused = false
+                    remote.showingAgentWindows = true
+                }
+                .frame(maxWidth: usesWideReadingColumn ? CantripHomeTheme.wideContentMaxWidth : .infinity)
+            }
+            #endif
             inputBar
         }
         .background(vm.activeLane.usesCantripRemote ? CantripHomeTheme.canvasBackground : Color(.systemBackground))

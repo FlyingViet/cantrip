@@ -125,6 +125,9 @@ so everything you send runs on the Mac, the same as the iPhone and Mac apps.
   (the Mac's one skills library: switch a skill on or off for every backend, see which backends
   see it and its problems, Relink, the folder rules, and a rules drift check with **Check now**;
   older Macs say to update Cantrip).
+- **Background windows.** While agents on the Mac use apps in the background, a button in the
+  toolbar shows them live, with Open Tab, Show on Mac and Stop
+  ([docs](../../../docs/agent-windows.md)).
 - **Voice.** Dictation from the composer's microphone and Voice Mode (hold the microphone),
   with speech recognition running on this PC after a one-time model download, and replies
   read aloud with a Windows voice.

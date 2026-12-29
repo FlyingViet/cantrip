@@ -128,3 +128,15 @@ details.sh-output .sh-pre { max-height: 260px; overflow: auto; padding: 8px 10px
 .sk-warning > .icon { flex: none; margin-top: 1px; }
 .sk-button { min-height: 44px; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
 .skills-sheet code { font-family: var(--mono); font-size: 11px; }
+.sh-windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.sh-windows.large { grid-template-columns: minmax(0, 1fr); }
+.sh-window { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--separator); border-radius: var(--radius-l); }
+.sh-window.waiting { border-color: var(--active-tint); }
+.sh-window .headline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-window-picture { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 3 / 2; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-m); background: #000; color: #fff; cursor: pointer; }
+.sh-window-picture:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sh-window-picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.sh-window-picture img.old { opacity: 0.45; }
+.sh-window-problem { position: relative; max-width: 90%; padding: 8px 10px; border-radius: var(--radius-s); background: rgba(0, 0, 0, 0.75); font-size: 12px; }
+.sh-windows-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 60px 24px; text-align: center; }
+.sh-windows-empty p { margin: 0; max-width: 460px; }

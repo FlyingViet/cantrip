@@ -139,6 +139,10 @@ REQUIREMENTS = [
                 "the clients ask for a pasted-code sign-in, show its link and field, send the code once and offer Terminal",
                 {"ios-tests": ("CantripBackendsTests",), "mac-home-tests": ("CantripBackendsTests",),
                  "windows-tests": _vitest("backends")}),
+    Requirement("recorded-agent-windows",
+                "the clients list background windows, ask only for the pictures on screen, and never bring a stopped window back",
+                {"ios-tests": ("CantripAgentWindowsTests",), "mac-home-tests": ("CantripAgentWindowsTests",),
+                 "windows-tests": _vitest("agent-windows")}),
     Requirement("recorded-waiting-prompts-in-live",
                 "the real clients list a question, a permission ask and a child action in Live, drop each once answered, and answer as the chat does",
                 {suite: tuple(f"CantripApprovalsTests/{test}" for test in (

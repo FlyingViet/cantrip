@@ -88,6 +88,7 @@ extension CantripRemoteModel {
             }
             if clusterDevices != listing.devices ?? [] { clusterDevices = listing.devices ?? [] }
             clusterFollower?.enrollIfOffered(listing.clusterClients == true)
+            if agentWindowCount != listing.agentWindows ?? 0 { agentWindowCount = listing.agentWindows ?? 0 }
             if settingsRevision != listing.settingsRevision { settingsRevision = listing.settingsRevision }
             privateMascot.update(revision: listing.privateMascotRevision, hostError: listing.privateMascotError) { [weak self] revision in
                 guard let self else { throw CancellationError() }

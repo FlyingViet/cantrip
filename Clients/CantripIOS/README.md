@@ -1235,6 +1235,13 @@ temporary code. GitHub Builds points to the same row when the Mac isn't signed i
 the CLI's successful exit confirms login. The Mac may store the resulting
 credential through the normal GitHub CLI credential store.
 
+### Background windows
+
+While agents use Mac apps in the background, a strip above the message box says how many; **Watch**
+opens them live. Each has **Open Tab** (**Answer in Tab** while it waits for you), **Show on Mac** and
+**Stop**. The same screen is in **Settings > About & Updates > Background Windows**. It is turned on
+at the Mac only. See [Background windows](../../docs/agent-windows.md).
+
 ### Face ID, Mac Permissions and View Mac
 
 Cantrip Agent requires **Face ID or Touch ID** before approvals, action confirmations,

@@ -166,6 +166,8 @@ final class RemoteControlServer {
     /// Single-use MCP App view addresses (main actor), valid for a minute.
     var mcpAppViewTokens: [String: (sessionID: UUID, appID: String, expires: Date)] = [:]
     let desktopOverride: RemoteDesktop?
+    let agentWindowsOverride: AgentWindows?
+    @MainActor var agentWindows: AgentWindows { agentWindowsOverride ?? .shared }
     let messageIdempotencyOverride: RemoteMessageIdempotencyStore?
     @MainActor
     var messageIdempotency: RemoteMessageIdempotencyStore {
@@ -202,6 +204,7 @@ final class RemoteControlServer {
          liveStatus: RemoteLiveStatus = RemoteLiveStatus(),
          maintenance: RemoteMaintenance? = nil,
          desktop: RemoteDesktop? = nil,
+         agentWindows: AgentWindows? = nil,
          messageIdempotency: RemoteMessageIdempotencyStore? = nil,
          goalEngine: GoalEngine? = nil,
          resourceLeases: ResourceLeaseManager? = nil,
@@ -220,6 +223,7 @@ final class RemoteControlServer {
         self.liveStatus = liveStatus
         self.maintenance = maintenance
         desktopOverride = desktop
+        agentWindowsOverride = agentWindows
         messageIdempotencyOverride = messageIdempotency
         goalEngineOverride = goalEngine
         resourceLeasesOverride = resourceLeases

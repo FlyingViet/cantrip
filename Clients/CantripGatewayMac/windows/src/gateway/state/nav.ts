@@ -28,6 +28,7 @@ export type SheetState =
   | { kind: "modelSettings"; sessionID: string }
   | { kind: "inputRequests"; sessionID: string }
   | { kind: "macAccess" }
+  | { kind: "agentWindows" }
   | { kind: "mcpServers"; tabID?: string }
   | { kind: "skills" }
   | { kind: "usage" }
