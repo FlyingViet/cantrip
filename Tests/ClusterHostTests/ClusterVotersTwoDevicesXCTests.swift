@@ -173,9 +173,15 @@ final class ClusterVotersTwoDevicesXCTests: TwoDevicesTestCase {
         host.voting.resume()
         ClusterSettings.refresh()
         device.server.start(port: device.port, token: device.token, servesLAN: false)
-        XCTAssertThrowsError(try hold("late"))
+        // Refused, or it has stepped down by now and has no records to write to. Either way "late" is written nowhere.
+        do {
+            let written = try host.withKernel { k in try k.setHold(scope: "cluster", source: "person", reason: "late", until: nil); return true }
+            XCTAssertNil(written, "it wrote under its old epoch")
+            print("VOTERS: the old main device had stepped down before its late change")
+        } catch { print("VOTERS: the old main device's late change was refused: \(error)") }
         try await wait("this device to step down", seconds: 40) { !self.host.hasCluster && ClusterSettings.membership?.coordinatorId == self.other && ClusterSettings.member.online }
         XCTAssertTrue(SplitSnapshot.all(host, now: ClusterSettings.now()).isEmpty, "with voters nothing is changed alone")
+        XCTAssertEqual(reasons(kernelOfB()), ["before"], "the late change reached nobody")
         try await wait("three voters under desk-b", seconds: 60) { ((try? PrivateFile.read(ClusterVoting.Status.self, from: self.clusterOfB.appendingPathComponent("voter/status.json"))) ?? nil)?.isWhole == true }
         XCTAssertThrowsError(try hold("later"), "nor once it has stepped down")
 
