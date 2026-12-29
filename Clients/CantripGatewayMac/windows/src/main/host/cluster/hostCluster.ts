@@ -265,7 +265,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     kernel: open,
     status: (now) => {
       const m = member.membership();
-      if (m) return memberStatus(m, member.state.steps, options.hostName());
+      if (m) return memberStatus(m, member.state.steps, options.hostName(), now);
       const k = open();
       return k ? clusterStatus(k, now, voting.status) : singleDeviceStatus(options.hostName());
     },

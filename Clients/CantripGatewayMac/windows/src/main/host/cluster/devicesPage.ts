@@ -4,6 +4,7 @@
 import { fingerprint } from "./crypto";
 import { type ClusterClient, clientsOf } from "./clients";
 import type { ClusterKernel } from "./kernel";
+import { ago, reports } from "./reporting";
 import type { ServiceData } from "./services";
 import { standbyHeard, standbyId } from "./standby";
 import { COPY_CAPABILITY } from "./standbyFeed";
@@ -85,15 +86,6 @@ export interface ServiceView {
 export const SIGNED_REASON = "Approve on a paired device.";
 export const BACKEND_NAMES: Array<[string, string]> = [["claude", "Claude Code"], ["copilot", "Copilot"], ["codex", "Codex"], ["antigravity", "Antigravity"]];
 const ROLE_NAMES: Record<string, string> = { coordinator: "Coordinator", runner: "AI sessions", executor: "Jobs", service: "Services", storage: "Storage" };
-const OFFLINE_AFTER_MS = 60_000;
-
-export function ago(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86_400) return `${Math.floor(s / 3600)} h ago`;
-  return `${Math.floor(s / 86_400)} d ago`;
-}
 
 export function until(ms: number): string {
   const m = Math.max(1, Math.ceil(ms / 60_000));
@@ -245,12 +237,12 @@ export function devicesSections(v: DevicesView): Json[] {
     const p = d.probe as { os?: string; osVersion?: string; arch?: string; cores?: number; totalRamGB?: number; freeRamGB?: number; disk?: { totalGB?: number; freeGB?: number } | null; gpu?: string; xcode?: string[]; simulatorRuntimes?: string[]; toolchain?: string[]; docker?: { engine?: string | null }; pendingManualSteps?: string[]; build?: string };
     const isCoordinator = d.id === v.coordinator;
     const linux = d.tier === "linux-member";
-    const offline = !isCoordinator && v.now - d.lastSeen > OFFLINE_AFTER_MS;
-    const state = offline ? "Offline" : ({ ready: "Ready", canary: "Trial period", cordoned: "Cordoned", draining: "Draining", drained: "Drained" } as Record<string, string>)[d.state] ?? d.state;
+    const offline = !reports(d, v.coordinator, v.now);
+    const state = offline ? "Not reporting" : ({ ready: "Ready", canary: "Trial period", cordoned: "Cordoned", draining: "Draining", drained: "Drained" } as Record<string, string>)[d.state] ?? d.state;
     const roles = d.roles.filter((r) => r !== "coordinator" || isCoordinator).map((r) => ROLE_NAMES[r] ?? r).join(", ");
     const ready = d.state === "ready" && !offline;
     const fields: Json[] = [
-      info(`cluster.${d.id}.state`, "Status", offline ? `Offline · last seen ${ago(v.now - d.lastSeen)}` : d.state === "cordoned" || d.state === "drained" ? `${state} · takes no new work` : state, offline ? { tone: "warning" } : {}),
+      info(`cluster.${d.id}.state`, "Status", offline ? `Not reporting · last report ${ago(v.now - d.lastSeen)}` : d.state === "cordoned" || d.state === "drained" ? `${state} · takes no new work` : state, offline ? { tone: "warning" } : {}),
       info(`cluster.${d.id}.roles`, "Does", roles || "Nothing yet"),
     ];
     if (p.build) fields.push(info(`cluster.${d.id}.version`, "Version", versionTitle(p.build)));

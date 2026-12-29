@@ -18,6 +18,7 @@ import type { ConfirmOwner } from "./ownerPresence";
 import { probeLocal, type ProbeReport } from "./probe";
 import { approvalText, approverRevokeText, approverText, CLUSTER_PROTOCOL_VERSION, type JoinApproval, removalText, settingText } from "./protocol";
 import { isClusterScope, scopeOf, SCOPES, UNLISTED } from "./scopes";
+import { reports } from "./reporting";
 import type { ClusterService } from "./service";
 import { chooseStandby, setStandby, standbyHeard, standbyId } from "./standby";
 import { COPY_CAPABILITY } from "./standbyFeed";
@@ -226,7 +227,7 @@ export class ClusterSettings implements ClusterSettingsView {
     return hashHex(
       sortedJSON([
         k.epoch, k.settingsRevision, k.hasRecoveryKey(), standbyId(k), !!standbyHeard(k), this.d.voters?.() ?? null,
-        k.devices().map((d) => [d.id, d.state, d.roles, d.probe, d.signins, d.id !== k.coordinatorId && at - d.lastSeen > 60_000]),
+        k.devices().map((d) => [d.id, d.state, d.roles, d.probe, d.signins, reports(d, k.coordinatorId, at)]),
         k.pendingRequests(at).map((r) => r.id), k.approvers().map((a) => a.id), k.approverRequests(at).map((a) => a.id), clientsOf(k).map((c) => [c.id, c.name, c.revokedAt]),
         k.secretList(), k.auditEntries().length, k.leases(at).map((l) => [l.resource, l.generation]), k.holds(at).map((h) => h.id), this.share(), ...(found ? [found] : []),
       ]),

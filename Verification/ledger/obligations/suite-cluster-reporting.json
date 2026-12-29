@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-reporting",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterReportingXCTests: the shared rules for a device that stopped reporting: when it shows as not reporting and with which last report"
+}

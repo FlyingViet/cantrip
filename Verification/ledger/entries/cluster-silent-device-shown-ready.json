@@ -1,0 +1,20 @@
+{
+ "id": "cluster-silent-device-shown-ready",
+ "title": "A cluster device whose Cantrip had stopped was still listed as ready, with no time of its last report",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-28: ClusterHostXCTests.testStatusShowsASilentDeviceWithItsLastReportUntilItReportsAgain reads text and JSON through the real CLI code; cluster-reporting.test.ts does the same on Windows; both follow reporting.json. Negative control seen on both hosts: showing the stored state fails the shared rule and the status test."
+ },
+ "obligations": [
+  "suite-cluster-reporting",
+  "suite-cluster-host",
+  "suite-cluster-devices-page",
+  "recorded-windows-cluster-reporting"
+ ]
+}

@@ -13,7 +13,12 @@ cantrip cluster status --json
 ```
 
 With a cluster it lists each device with its roles, state, protocol, load, capabilities, probe
-and sign-ins, then pending join requests, secret names (never values), leases and deploy holds.
+and sign-ins, then when it last reported, pending join requests, secret names (never values), leases and deploy holds.
+
+A device that hasn't reported for a minute shows as **not reporting** with the time of its last report, here and on every
+Devices page, and as `ready` again with its next report. A device you cordoned or drained keeps that state. The JSON has
+`state` (`not-reporting`), `reporting`, `lastReportAt` (milliseconds) and `lastReport` for each device. On a member, the
+main device shows as not reporting after three minutes.
 
 ## Add a device
 

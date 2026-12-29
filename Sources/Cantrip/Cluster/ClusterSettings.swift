@@ -280,7 +280,7 @@ enum ClusterSettings {
         return host.withKernel { k in
             var lines = [votes, "\(k.standbyId ?? "")/\(k.standbyHeard != nil)", "\(k.epoch)/\(k.settingsRevision)/\(k.hasRecoveryKey)", found ?? ""]
             for d in k.devices() {
-                lines.append("\(d.id)|\(d.state.rawValue)|\(d.roles.map(\.rawValue))|\(ClusterCrypto.hashHex(d.probeJSON))|\(d.signins.map { "\($0.key)=\($0.value.rawValue)" }.sorted())|\(d.id != k.coordinatorId && at - d.lastSeen > 60_000)")
+                lines.append("\(d.id)|\(d.state.rawValue)|\(d.roles.map(\.rawValue))|\(ClusterCrypto.hashHex(d.probeJSON))|\(d.signins.map { "\($0.key)=\($0.value.rawValue)" }.sorted())|\(ClusterReporting.reports(d, coordinator: k.coordinatorId, now: at))")
             }
             lines += k.pendingRequests(now: at).map(\.id) + k.approvers().map(\.id) + k.approverRequests(now: at).map(\.id)
             lines += k.clients().map { "\($0.id)|\($0.name)|\($0.revokedAt ?? 0)" }

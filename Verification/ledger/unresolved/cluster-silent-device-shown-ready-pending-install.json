@@ -1,0 +1,8 @@
+{
+ "id": "cluster-silent-device-shown-ready-pending-install",
+ "entry": "cluster-silent-device-shown-ready",
+ "kind": "external wait",
+ "summary": "No installed host shows a silent device as not reporting yet.",
+ "evidence": "2026-12-28: not in an installed build.",
+ "closes_when": "The device that runs the cluster has a build with this change."
+}

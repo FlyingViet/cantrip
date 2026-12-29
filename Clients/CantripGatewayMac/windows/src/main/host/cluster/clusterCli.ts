@@ -204,13 +204,13 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
       return 0;
     }
     if (sub === "status" && membership) {
-      const status = memberStatus(membership, member.state.steps, hostname());
-      io.out(json ? JSON.stringify(status, null, 2) : renderStatus(status));
+      const status = memberStatus(membership, member.state.steps, hostname(), now);
+      io.out(json ? JSON.stringify(status, null, 2) : renderStatus(status, now));
       return 0;
     }
     if (sub === "status") {
       const status = hasKernel ? withKernel(paths, (k) => clusterStatus(k, now, votingStatus(paths.dir)), keys) : singleDeviceStatus(hostname());
-      io.out(json ? JSON.stringify(status, null, 2) : renderStatus(status));
+      io.out(json ? JSON.stringify(status, null, 2) : renderStatus(status, now));
       if (hasKernel && !json) {
         const line = withKernel(paths, (k) => (standby.standbyId(k) ? standbyLine(k, now) : null));
         if (line) io.out(line);

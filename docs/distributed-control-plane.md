@@ -1171,7 +1171,9 @@ cantrip cluster dissolve                      # back to one device
 ```
 
 Device states: `joining`, `canary`, `ready`, `cordoned`, `draining`, `drained`,
-`suspect`, `asleep`, `offline`, `removed`.
+`suspect`, `asleep`, `offline`, `removed`. As built, a `ready` or `canary` device that
+hasn't reported for a minute shows as `not-reporting` with its last report; the stored
+state stays as it was ([how](cluster.md)).
 
 The same view, with the same actions, is the Devices page in Settings on every
 client ([section 19.4](#194-the-devices-page)). Adopting has no command: it needs

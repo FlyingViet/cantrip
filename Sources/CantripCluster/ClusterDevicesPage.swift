@@ -171,7 +171,6 @@ public enum ClusterDevicesPage {
     static let stateNames = ["ready": "Ready", "canary": "Trial period", "cordoned": "Cordoned", "draining": "Draining", "drained": "Drained"]
     /// A device that can keep a copy and take over says so.
     public static let copyCapability = "kernel-copy"
-    static let offlineAfterMs: Int64 = 60_000
 
     static func ago(_ ms: Int64) -> String {
         let s = max(0, ms / 1000)
@@ -342,13 +341,13 @@ public enum ClusterDevicesPage {
             let p = d.probe
             let isCoordinator = d.id == v.coordinator
             let linux = d.tier == "linux-member"
-            let offline = !isCoordinator && v.now - d.lastSeen > offlineAfterMs
-            let state = offline ? "Offline" : stateNames[d.state] ?? d.state
+            let offline = !ClusterReporting.reports(d.id, d.lastSeen, coordinator: v.coordinator, now: v.now)
+            let state = offline ? "Not reporting" : stateNames[d.state] ?? d.state
             let roles = d.roles.filter { $0 != "coordinator" || isCoordinator }.map { roleNames[$0] ?? $0 }.joined(separator: ", ")
             let ready = d.state == "ready" && !offline
             let id = d.id
             var f = [
-                info("cluster.\(id).state", "Status", offline ? "Offline · last seen \(ago(v.now - d.lastSeen))"
+                info("cluster.\(id).state", "Status", offline ? "Not reporting · last report \(ago(v.now - d.lastSeen))"
                     : d.state == "cordoned" || d.state == "drained" ? "\(state) · takes no new work" : state, tone: offline ? "warning" : nil),
                 info("cluster.\(id).roles", "Does", roles.isEmpty ? "Nothing yet" : roles),
             ]

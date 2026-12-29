@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-reporting",
+ "classes": [
+  "ClusterReportingXCTests"
+ ],
+ "what": "the rules both hosts share for a device that stopped reporting, from one fixture: when it shows as not reporting and with which last report"
+}

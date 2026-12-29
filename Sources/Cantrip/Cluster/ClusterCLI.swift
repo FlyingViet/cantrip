@@ -119,12 +119,15 @@ enum ClusterCLI {
         if sub == "snapshot" { return try snapshot(host, positional) }
         guard host.hasCluster, let k = host.openKernel() else {
             if sub == "status", let m = ClusterMember.shared.membership {
+                let silent = ClusterReporting.coordinatorIsSilent(lastHeartbeat: m.lastHeartbeat, now: nowMs())
                 if json {
                     let body: [String: Any] = ["cluster": true, "clusterId": m.clusterId, "name": m.clusterName, "device": m.deviceId, "coordinator": m.coordinatorId,
-                                               "roles": m.roles, "state": m.state, "lastHeartbeat": m.lastHeartbeat, "pendingManualSteps": m.steps.sorted { $0.key < $1.key }.flatMap(\.value)]
+                                               "roles": m.roles, "state": m.state, "lastHeartbeat": m.lastHeartbeat, "coordinatorReporting": !silent,
+                                               "pendingManualSteps": m.steps.sorted { $0.key < $1.key }.flatMap(\.value)]
                     print(String(decoding: try JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
                 } else {
                     print("Member of \(m.clusterName) · coordinated by \(m.coordinatorName) · \(m.roles.joined(separator: " ")) · \(m.state)")
+                    if silent { print("\(m.coordinatorName) is not reporting · last report \(ClusterReporting.time(m.lastHeartbeat, now: nowMs()))") }
                     for step in m.steps.sorted(by: { $0.key < $1.key }).flatMap(\.value) { print("Needs you: \(step)") }
                 }
                 return 0
@@ -604,9 +607,10 @@ enum ClusterCLI {
             "cluster": true, "clusterId": k.clusterId ?? "", "name": k.clusterName, "epoch": k.epoch, "coordinator": k.coordinatorId ?? "",
             "protocol": ClusterProtocol.version,
             "devices": k.devices().map { d -> [String: Any] in
-                ["id": d.id, "name": d.name, "tier": d.tier.rawValue, "roles": d.roles.map(\.rawValue), "state": d.state.rawValue, "protocol": d.proto,
+                ["id": d.id, "name": d.name, "tier": d.tier.rawValue, "roles": d.roles.map(\.rawValue), "protocol": d.proto,
                  "capabilities": d.capabilities, "backends": d.signins.filter { $0.value == .verified }.keys.sorted(),
                  "probe": (try? JSONSerialization.jsonObject(with: Data(d.probeJSON.utf8))) ?? [:]]
+                    .merging(ClusterReporting.fields(d, coordinator: k.coordinatorId, now: now)) { $1 }
             },
             "holds": k.holds(now: now).map { ["scope": $0.scope, "reason": $0.reason, "source": $0.source] },
             "leases": k.leases(now: now).map { ["resource": $0.resource, "holder": $0.holder, "device": $0.deviceId, "generation": $0.generation] },
@@ -621,7 +625,7 @@ enum ClusterCLI {
 
     static func pad(_ s: String, _ n: Int) -> String { s.count >= n ? s + " " : s + String(repeating: " ", count: n - s.count) }
 
-    static func renderStatus(_ k: ClusterKernel, now: Int64) -> String {
+    static func renderStatus(_ k: ClusterKernel, now: Int64, zone: TimeZone = .current) -> String {
         var lines: [String] = []
         let devices = k.devices()
         let coordinator = devices.first { $0.id == k.coordinatorId }?.name ?? k.coordinatorId ?? "none"
@@ -629,10 +633,13 @@ enum ClusterCLI {
         if k.isReplicated || k.voterPlan != nil { lines.append("Kernel \(ClusterHost.shared.voting.status?.line ?? "state unknown: Cantrip isn't running here")") }
         if let s = k.standbyId.flatMap(k.device) { lines.append("Standby \(s.name) · \(k.standbyHeard.map { "asked \(ago($0.at, now))" } ?? "no copy yet")") }
         lines.append("")
-        lines.append(pad("DEVICE", 16) + pad("ROLES", 44) + pad("STATE", 10) + "PROTO")
+        let many = devices.count > 1
+        lines.append(pad("DEVICE", 16) + pad("ROLES", 44) + pad("STATE", many ? 15 : 10) + (many ? pad("PROTO", 7) + "LAST REPORT" : "PROTO"))
         for d in devices {
             let roles = d.roles.map(\.rawValue).joined(separator: " ") + (d.tier == .linuxMember ? " (linux member)" : d.tier == .witness ? " (witness)" : "")
-            lines.append(pad(d.name, 16) + pad(roles, 44) + pad(d.state.rawValue, 10) + String(d.proto))
+            let state = ClusterReporting.state(d, coordinator: k.coordinatorId, now: now).replacingOccurrences(of: "-", with: " ")
+            lines.append(pad(d.name, 16) + pad(roles, 44) + pad(state, many ? 15 : 10)
+                + (many ? pad(String(d.proto), 7) + ClusterReporting.lastReport(d, coordinator: k.coordinatorId, now: now, zone: zone) : String(d.proto)))
         }
         lines.append("")
         lines.append("CAPABILITIES")

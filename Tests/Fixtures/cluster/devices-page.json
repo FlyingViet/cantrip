@@ -666,13 +666,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -1576,13 +1576,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -2618,13 +2618,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -3574,13 +3574,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -4120,13 +4120,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -4657,13 +4657,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -5195,13 +5195,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -5733,13 +5733,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -6274,13 +6274,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -6653,13 +6653,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -7219,13 +7219,13 @@
      "id": "member.nas",
      "title": "nas",
      "link": true,
-     "summary": "Offline · Linux member · Jobs, Storage",
+     "summary": "Not reporting · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.nas.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -7606,13 +7606,13 @@
      "id": "member.d12",
      "title": "Device 12 failed",
      "link": true,
-     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.1.9 · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d12.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -8472,13 +8472,13 @@
      "id": "member.d0",
      "title": "Device 0 waiting",
      "link": true,
-     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.1.9 · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d0.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -8563,13 +8563,13 @@
      "id": "member.d1",
      "title": "Device 1 waiting",
      "link": true,
-     "summary": "Offline · 1.2.0 (3) · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.2.0 (3) · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d1.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -8654,13 +8654,13 @@
      "id": "member.d2",
      "title": "Device 2 held",
      "link": true,
-     "summary": "Offline · abc1234-dirty · Linux member · Jobs, Storage",
+     "summary": "Not reporting · abc1234-dirty · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d2.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -8745,13 +8745,13 @@
      "id": "member.d3",
      "title": "Device 3 offline",
      "link": true,
-     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.1.9 · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d3.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -8836,13 +8836,13 @@
      "id": "member.d4",
      "title": "Device 4 separate",
      "link": true,
-     "summary": "Offline · 1.2.0 (3) · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.2.0 (3) · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d4.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -8927,13 +8927,13 @@
      "id": "member.d5",
      "title": "Device 5 fetching",
      "link": true,
-     "summary": "Offline · abc1234-dirty · Linux member · Jobs, Storage",
+     "summary": "Not reporting · abc1234-dirty · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d5.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -9018,13 +9018,13 @@
      "id": "member.d6",
      "title": "Device 6 draining",
      "link": true,
-     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.1.9 · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d6.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -9109,13 +9109,13 @@
      "id": "member.d7",
      "title": "Device 7 installing",
      "link": true,
-     "summary": "Offline · 1.2.0 (3) · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.2.0 (3) · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d7.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -9200,13 +9200,13 @@
      "id": "member.d8",
      "title": "Device 8 checking",
      "link": true,
-     "summary": "Offline · abc1234-dirty · Linux member · Jobs, Storage",
+     "summary": "Not reporting · abc1234-dirty · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d8.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -9291,13 +9291,13 @@
      "id": "member.d9",
      "title": "Device 9 soaking",
      "link": true,
-     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.1.9 · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d9.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -9382,13 +9382,13 @@
      "id": "member.d10",
      "title": "Device 10 reverting",
      "link": true,
-     "summary": "Offline · 1.2.0 (3) · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.2.0 (3) · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d10.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -9473,13 +9473,13 @@
      "id": "member.d11",
      "title": "Device 11 done",
      "link": true,
-     "summary": "Offline · abc1234-dirty · Linux member · Jobs, Storage",
+     "summary": "Not reporting · abc1234-dirty · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d11.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -9564,13 +9564,13 @@
      "id": "member.d12",
      "title": "Device 12 failed",
      "link": true,
-     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.1.9 · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d12.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -10112,13 +10112,13 @@
      "id": "member.d12",
      "title": "Device 12 failed",
      "link": true,
-     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.1.9 · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d12.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -10632,13 +10632,13 @@
      "id": "member.d12",
      "title": "Device 12 failed",
      "link": true,
-     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.1.9 · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d12.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {
@@ -11178,13 +11178,13 @@
      "id": "member.d12",
      "title": "Device 12 failed",
      "link": true,
-     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "summary": "Not reporting · 1.1.9 · Linux member · Jobs, Storage",
      "fields": [
       {
        "key": "cluster.d12.state",
        "type": "info",
        "label": "Status",
-       "value": "Offline · last seen 3 min ago",
+       "value": "Not reporting · last report 3 min ago",
        "tone": "warning"
       },
       {

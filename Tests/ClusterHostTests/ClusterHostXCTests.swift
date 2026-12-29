@@ -173,6 +173,47 @@ final class ClusterHostXCTests: XCTestCase {
         XCTAssertEqual(after.body["code"] as? String, "revoked")
     }
 
+    /// A device joined to `host` by its owner's approval, with the key it signs with.
+    func admit(_ host: ClusterHost, _ id: String, now: Int64) throws -> DeviceKeyPair {
+        let key = ClusterCrypto.generateDeviceKey()
+        let join = #"{"deviceId":"\#(id)","name":"\#(id)","publicKey":"\#(key.publicKey)","tier":"member","roles":["executor"],"nonce":"\#(id)","protocol":1}"#
+        let asked = host.handle(method: "POST", path: "/cluster/v1/join", headers: [:], body: Data(join.utf8), now: now)
+        let k = try XCTUnwrap(host.openKernel()), ownerKey = try host.deviceKey()
+        let request = try XCTUnwrap(k.joinRequest(try XCTUnwrap(asked.body["requestId"] as? String)))
+        var approval = k.approvalFor(request, signerId: try XCTUnwrap(k.devices().first { $0.owner }).id, roles: [.executor], now: now, code: try XCTUnwrap(asked.body["code"] as? String))
+        approval.signature = ClusterCrypto.sign(try ClusterText.approval(approval), secretKey: ownerKey.secretKey)
+        try k.admit(approval, now: now)
+        return key
+    }
+
+    /// Two real devices: one stops reporting, and comes back.
+    func testStatusShowsASilentDeviceWithItsLastReportUntilItReportsAgain() throws {
+        let host = makeHost(), t0: Int64 = 1_767_323_045_000 // 2026-01-02 03:04:05 UTC
+        let key = try admit(host, "desk-b", now: t0), k = try XCTUnwrap(host.openKernel()), utc = TimeZone(identifier: "UTC")!
+        func beat(_ at: Int64) { XCTAssertEqual(signed(host, "desk-b", key, "POST", "/cluster/v1/heartbeat", "{}", now: at).status, 200) }
+        func row(_ at: Int64) throws -> [String: Any] {
+            try XCTUnwrap((ClusterCLI.statusJSON(k, now: at)["devices"] as? [[String: Any]])?.first { $0["id"] as? String == "desk-b" })
+        }
+        func line(_ at: Int64) throws -> String { try XCTUnwrap(ClusterCLI.renderStatus(k, now: at, zone: utc).split(separator: "\n").first { $0.hasPrefix("desk-b ") }).description }
+
+        beat(t0)
+        XCTAssertEqual(try row(t0 + 2_000)["state"] as? String, "ready")
+        let later = t0 + 5 * 60_000, silent = try row(later), text = try line(later)
+        XCTAssertEqual(silent["state"] as? String, "not-reporting")
+        XCTAssertEqual(silent["reporting"] as? Bool, false)
+        XCTAssertEqual(silent["lastReportAt"] as? Int64, t0)
+        XCTAssertEqual(silent["lastReport"] as? String, "2026-01-02T03:04:05.000Z")
+        XCTAssertTrue(text.contains("not reporting") && text.contains("2026-01-02 03:04 (5 min ago)"), text)
+        print("CLUSTER-STATUS silent: \(text) · json state=\(silent["state"]!) lastReport=\(silent["lastReport"]!)")
+
+        beat(later + 1_000)
+        let back = try row(later + 2_000), again = try line(later + 2_000)
+        XCTAssertEqual(back["state"] as? String, "ready")
+        XCTAssertEqual(back["reporting"] as? Bool, true)
+        XCTAssertTrue(again.contains("ready") && !again.contains("not reporting"), again)
+        print("CLUSTER-STATUS resumed: \(again) · json state=\(back["state"]!)")
+    }
+
     /// Anyone who reaches a device can ask it to let them join. A member must not found a second cluster for that: its
     /// kernel would be in the way when this device is to coordinate the first one.
     func testAMemberSendsAJoinToItsCoordinatorAndFoundsNothing() throws {

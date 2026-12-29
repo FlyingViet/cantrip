@@ -3,6 +3,7 @@
 import { CLUSTER_PROTOCOL_VERSION, TIER_ROLES, type Role } from "./protocol";
 import type { ClusterKernel, DeviceRecord } from "./kernel";
 import type { Membership } from "./member";
+import { COORDINATOR_SILENT_AFTER_MS, lastReportText, NOT_REPORTING, reportFields } from "./reporting";
 import { isWhole, votingLine, type VotingStatus } from "./votingStatus";
 
 export interface StatusDevice {
@@ -10,7 +11,12 @@ export interface StatusDevice {
   name: string;
   tier: string;
   roles: string[];
+  /** The kernel's state, or "not-reporting" once a device in use is silent for a minute. */
   state: string;
+  /** Absent for the device that answers and on a single device. */
+  reporting?: boolean;
+  lastReportAt?: number;
+  lastReport?: string;
   protocol: number;
   load: string;
   capabilities: string[];
@@ -67,7 +73,8 @@ export function singleDeviceStatus(name: string): ClusterStatus {
 }
 
 /** A member's own view: itself, who coordinates it and what still needs a person here. */
-export function memberStatus(m: Membership, steps: Record<string, string[]>, name: string): ClusterStatus {
+export function memberStatus(m: Membership, steps: Record<string, string[]>, name: string, now: number): ClusterStatus {
+  const heard = m.lastHeartbeat, silent = heard > 0 && now - heard > COORDINATOR_SILENT_AFTER_MS;
   const device = (id: string, label: string, roles: string[], state: string, pending: string[]): StatusDevice => ({ id, name: label, tier: "member", roles, state, protocol: CLUSTER_PROTOCOL_VERSION, load: "—", capabilities: [], backends: [], probe: {}, pending });
   return {
     ...singleDeviceStatus(name),
@@ -77,7 +84,10 @@ export function memberStatus(m: Membership, steps: Record<string, string[]>, nam
     epoch: m.epoch,
     coordinator: m.cluster?.coordinatorId ?? null,
     devices: [
-      device(m.cluster?.coordinatorId ?? "coordinator", m.cluster?.coordinatorName ?? "Coordinator", ["coordinator"], "ready", []),
+      {
+        ...device(m.cluster?.coordinatorId ?? "coordinator", m.cluster?.coordinatorName ?? "Coordinator", ["coordinator"], silent ? NOT_REPORTING : "ready", []),
+        ...(heard > 0 ? { reporting: !silent, lastReportAt: heard, lastReport: new Date(heard).toISOString() } : {}),
+      },
       device(m.deviceId, name, m.roles, m.state, Object.keys(steps).sort().flatMap((k) => steps[k])),
     ],
     recoveryKey: true,
@@ -104,7 +114,7 @@ export function clusterStatus(k: ClusterKernel, now: number, voting: VotingStatu
       name: d.name,
       tier: d.tier,
       roles: d.id === k.coordinatorId ? d.roles : d.roles.filter((r) => r !== "coordinator"),
-      state: d.state,
+      ...reportFields(d, k.coordinatorId, now),
       protocol: d.protocol,
       load: load(d),
       capabilities: d.capabilities,
@@ -135,7 +145,7 @@ function pad(s: string, n: number): string {
   return s.length >= n ? `${s} ` : s + " ".repeat(n - s.length);
 }
 
-export function renderStatus(s: ClusterStatus): string {
+export function renderStatus(s: ClusterStatus, now = Date.now()): string {
   const lines: string[] = [];
   if (!s.cluster) {
     const d = s.devices[0];
@@ -149,8 +159,12 @@ export function renderStatus(s: ClusterStatus): string {
   lines.push(`Cluster ${s.name} · ${s.devices.length} device${s.devices.length === 1 ? "" : "s"} · coordinator ${coord?.name ?? s.coordinator ?? "none"} (epoch ${s.epoch}) · protocol ${s.protocol}`);
   if (s.kernel?.line) lines.push(`Kernel ${s.kernel.line}`);
   lines.push("");
-  lines.push(`${pad("DEVICE", 16)}${pad("ROLES", 44)}${pad("STATE", 10)}${pad("PROTO", 7)}LOAD`);
-  for (const d of s.devices) lines.push(`${pad(d.name, 16)}${pad(roleLabel(d), 44)}${pad(d.state, 10)}${pad(String(d.protocol), 7)}${d.load}`);
+  const many = s.devices.length > 1;
+  // On the coordinator its own row has nobody to report to; on a member that row says when the coordinator last answered.
+  const own = s.kernel ? s.coordinator : null;
+  const last = (d: StatusDevice) => (d.id === own ? "coordinator" : d.lastReportAt ? lastReportText(d.lastReportAt, now) : "—");
+  lines.push(`${pad("DEVICE", 16)}${pad("ROLES", 44)}${pad("STATE", many ? 15 : 10)}${pad("PROTO", 7)}${many ? pad("LAST REPORT", 32) : ""}LOAD`);
+  for (const d of s.devices) lines.push(`${pad(d.name, 16)}${pad(roleLabel(d), 44)}${pad(d.state.replace("-", " "), many ? 15 : 10)}${pad(String(d.protocol), 7)}${many ? pad(last(d), 32) : ""}${d.load}`);
   lines.push("", "CAPABILITIES");
   for (const d of s.devices) lines.push(`${pad(d.name, 16)}${d.capabilities.join(" ") || "—"}`);
   const probed = s.devices.filter((d) => d.probe && (d.probe as { arch?: string }).arch);

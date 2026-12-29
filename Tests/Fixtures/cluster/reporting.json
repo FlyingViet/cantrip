@@ -1,0 +1,104 @@
+{
+ "generatedBy": "by hand; both hosts read it",
+ "t0": 1766300000000,
+ "status": [
+  {
+   "device": {
+    "id": "desk-b",
+    "name": "Desk B",
+    "state": "ready",
+    "lastSeen": 1766300000000
+   },
+   "coordinator": "desk-a",
+   "now": 1766300060000,
+   "state": "ready",
+   "reporting": true,
+   "lastReportAt": 1766300000000,
+   "lastReport": "2025-12-21T06:53:20.000Z"
+  },
+  {
+   "device": {
+    "id": "desk-b",
+    "name": "Desk B",
+    "state": "ready",
+    "lastSeen": 1766300000000
+   },
+   "coordinator": "desk-a",
+   "now": 1766300060001,
+   "state": "not-reporting",
+   "reporting": false,
+   "lastReportAt": 1766300000000,
+   "lastReport": "2025-12-21T06:53:20.000Z"
+  },
+  {
+   "device": {
+    "id": "desk-b",
+    "name": "Desk B",
+    "state": "canary",
+    "lastSeen": 1766300000000
+   },
+   "coordinator": "desk-a",
+   "now": 1766300120000,
+   "state": "not-reporting",
+   "reporting": false,
+   "lastReportAt": 1766300000000,
+   "lastReport": "2025-12-21T06:53:20.000Z"
+  },
+  {
+   "device": {
+    "id": "desk-b",
+    "name": "Desk B",
+    "state": "cordoned",
+    "lastSeen": 1766300000000
+   },
+   "coordinator": "desk-a",
+   "now": 1766300120000,
+   "state": "cordoned",
+   "reporting": false,
+   "lastReportAt": 1766300000000,
+   "lastReport": "2025-12-21T06:53:20.000Z"
+  },
+  {
+   "device": {
+    "id": "desk-b",
+    "name": "Desk B",
+    "state": "drained",
+    "lastSeen": 1766300000000
+   },
+   "coordinator": "desk-a",
+   "now": 1766300120000,
+   "state": "drained",
+   "reporting": false,
+   "lastReportAt": 1766300000000,
+   "lastReport": "2025-12-21T06:53:20.000Z"
+  },
+  {
+   "device": {
+    "id": "desk-a",
+    "name": "Desk A",
+    "state": "ready",
+    "lastSeen": 1766300000000
+   },
+   "coordinator": "desk-a",
+   "now": 1766300540000,
+   "state": "ready",
+   "reporting": true,
+   "lastReportAt": 1766300000000,
+   "lastReport": "2025-12-21T06:53:20.000Z"
+  },
+  {
+   "device": {
+    "id": "desk-b",
+    "name": "Desk B",
+    "state": "ready",
+    "lastSeen": 1766300180000
+   },
+   "coordinator": "desk-a",
+   "now": 1766300180000,
+   "state": "ready",
+   "reporting": true,
+   "lastReportAt": 1766300180000,
+   "lastReport": "2025-12-21T06:56:20.000Z"
+  }
+ ]
+}
