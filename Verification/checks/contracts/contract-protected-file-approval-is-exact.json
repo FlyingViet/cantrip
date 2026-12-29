@@ -1,0 +1,23 @@
+{
+ "id": "contract-protected-file-approval-is-exact",
+ "summary": "an approval of a protected file counts only for the same file, base content and new content, and the hold runs before anything of the child's",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ProtectedFileApproval.swift",
+   "snippets": [
+    "(path, baseSHA256, sha256) == (edit.path, edit.baseSHA256, edit.sha256)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/ActionBroker.swift",
+   "snippets": [
+    "guard proposal.kind != .gatesTrust || fromHost else {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ProtectedFileApproval.swift",
+  "old": "(path, baseSHA256, sha256) == (edit.path, edit.baseSHA256, edit.sha256)",
+  "new": "path == edit.path"
+ }
+}

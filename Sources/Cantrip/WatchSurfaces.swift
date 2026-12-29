@@ -451,20 +451,34 @@ enum WatchSurfaceBuilder {
         "action-broker-\(actionID.uuidString)"
     }
 
-    static func fromActionBrokerCard(_ card: ActionBrokerCard, now: Date = Date()) -> WatchSurface {
-        let surfaceID = actionBrokerSurfaceID(for: card.id)
-        let nowISO = isoFormatter.string(from: now)
-        let publishISO = publishISOFormatter.string(from: now)
+    static let actionDetailLimit = 800
+    /// A change to what runs before a merge is approved only where all of it can be read.
+    static func isTooLongToApprove(_ card: ActionBrokerCard) -> Bool {
+        card.kind == .gatesTrust && actionDetail(card).count > actionDetailLimit
+    }
+
+    private static func actionDetail(_ card: ActionBrokerCard) -> String {
         let preview = card.payload.previewLines(kind: card.kind).prefix(3).joined(separator: "\n")
         var detail = card.kind.riskLabel
         if let notice = card.privacyNotice { detail += "\n\(notice)" }
         if !preview.isEmpty { detail += "\n\n\(preview)" }
+        return detail
+    }
+
+    static func fromActionBrokerCard(_ card: ActionBrokerCard, now: Date = Date()) -> WatchSurface {
+        let surfaceID = actionBrokerSurfaceID(for: card.id)
+        let nowISO = isoFormatter.string(from: now)
+        let publishISO = publishISOFormatter.string(from: now)
         var block = WatchSurface.Block(type: "approval")
         block.id = "action-broker-\(card.id.uuidString)"
         block.requestId = card.id.uuidString
         block.source = "Action Broker"
         block.title = card.explicitHeadline
-        block.detail = String(detail.prefix(800))
+        block.detail = String(actionDetail(card).prefix(actionDetailLimit))
+        if isTooLongToApprove(card) {
+            block = WatchSurface.Block(type: "text")
+            block.text = "\(card.payload.subject ?? card.explicitHeadline)\nThe change is too long to show here. Answer on your iPhone or Mac."
+        }
         block.approveLabel = "Approve"
         block.denyLabel = "Cancel"
         block.expiresAt = card.expiresAt.timeIntervalSince1970

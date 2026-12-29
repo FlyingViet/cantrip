@@ -1,0 +1,8 @@
+{
+ "id": "protected-file-approval-unproven-on-host",
+ "entry": "child-makefile-change-needed-a-hand-push",
+ "kind": "external wait",
+ "summary": "No installed host has asked for approval of a child's Makefile change yet.",
+ "evidence": "2026-12-29: on scratch repositories with the real merge check and card. Pending install.",
+ "closes_when": "On an installed host the next child that changes the Makefile raises one card with its diff and lands after the owner approves it."
+}

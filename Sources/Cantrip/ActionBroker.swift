@@ -14,7 +14,8 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
     case reminderCreate = "reminder_create"
     case serviceRestart = "service_restart"
     case safeScript = "safe_script"
-    /// A changed `.cantrip/gates.json` on a merge's target branch. Only the host raises it
+    /// A changed `.cantrip/gates.json` on a merge's target branch, or a child tab's change to a file
+    /// its merge check depends on (`ProtectedFileApproval`). Only the host raises it
     /// (`GatesApprovalCards`); nothing an agent can call proposes, edits or cancels one.
     case gatesTrust = "gates_trust"
 
@@ -349,7 +350,8 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
         case .reminderCreate: return "Add reminder: \(targetSummary)"
         case .serviceRestart: return "Restart \(targetSummary)"
         case .safeScript: return "Run script: \(targetSummary)"
-        case .gatesTrust: return "Approve the new merge checks for \(targetSummary)"
+        case .gatesTrust:
+            return payload.args?["path"].map { "Approve the changed \($0) for \(targetSummary)" } ?? "Approve the new merge checks for \(targetSummary)"
         }
     }
 
@@ -369,6 +371,7 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
     /// What Cancel means where it does more than leave this card unrun.
     var cancelNote: String? {
         guard isOpen, kind == .gatesTrust else { return nil }
+        if payload.args?["path"] != nil { return "If you cancel, the child tab doesn't land with this change. Try Again on the child tab asks again." }
         return "If you cancel, Cantrip won't ask again about this version, and merges that need it keep waiting. "
             + "You can still approve it later with \"cantrip gates trust\" in a terminal."
     }
@@ -1186,6 +1189,7 @@ final class ActionBroker {
         persist()
         appendAudit(event: "cancelled", card: card, actor: actor)
         resolved(card)
+        if card.kind == .gatesTrust, !["host", "owner_cli"].contains(actor) { GatesApprovalCards.shared.declined(card) }
         return card
     }
 
@@ -1205,7 +1209,7 @@ final class ActionBroker {
         case .safeScript:
             guard let id = payload.scriptID, !id.isEmpty else { throw ActionBrokerError(422, "safe_script requires an allowlisted `scriptID`.") }
         case .gatesTrust:
-            guard GatesApproval.Version(payload) != nil else { throw ActionBrokerError(422, "gates_trust requires a repository, commit and hash.") }
+            guard GatesApproval.Version(payload) != nil || ProtectedFileApproval.Edit(payload) != nil else { throw ActionBrokerError(422, "gates_trust requires a repository, commit and hash.") }
         }
     }
 

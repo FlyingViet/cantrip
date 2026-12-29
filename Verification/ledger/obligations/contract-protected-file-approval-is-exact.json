@@ -1,0 +1,6 @@
+{
+ "id": "contract-protected-file-approval-is-exact",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "an approval of a protected file counts only for the same file, base content and new content, and the hold runs before anything of the child's"
+}

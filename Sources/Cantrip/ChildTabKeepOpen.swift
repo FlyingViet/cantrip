@@ -53,6 +53,7 @@ extension ChildTabCoordinator {
 
     /// A settled child leaves the tab list; its card still replays its full conversation.
     func archive(_ record: ChildTab) {
+        if record.state.isSettled { GatesApprovalCards.shared.childSettled(record.id) }
         resources.release(record.id)
         childSubscriptions[record.id] = nil
         guard let manager, let child = manager.sessions.first(where: { $0.id == record.id }) else { return }

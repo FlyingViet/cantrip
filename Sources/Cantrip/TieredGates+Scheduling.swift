@@ -949,7 +949,7 @@ extension TieredGatesEngine {
             log("[\(gate.id)] gets \(Int(limited.effectiveTimeout)) s instead of \(Int(gate.effectiveTimeout)) s: load \(String(format: "%.1f", load)) per core")
         }
         let raw = executeCommandGate(limited, repoRoot: snapshot.path, tier: tier, baseCommit: baseCommit, verbose: verbose,
-                                     sandboxModeOverride: sandboxMode, extraEnvironment: extra)
+                                     sandboxModeOverride: sandboxMode, extraEnvironment: extra, approvalsOf: snapshot.sourceRoot)
         var outcome = finish(gate, outcome: raw, snapshot: checkSnapshot ? snapshot : nil, machine: localName)
         // A build that starts from nothing in the verification checkout may not fit a timeout sized
         // for a warm one. Its first timeouts there are tries, not verdicts; after that, and once the
@@ -1152,7 +1152,7 @@ extension TieredGatesEngine {
             )
         }
         if let baseCommit = baseCommitForTamperCheck, !baseCommit.isEmpty {
-            try assertMatchesBaseCommit(relativePath: Self.configRelativePath, repoRoot: snapshot.path, baseCommit: baseCommit)
+            try assertMatchesBaseCommit(relativePath: Self.configRelativePath, repoRoot: snapshot.path, baseCommit: baseCommit, approvalsOf: sourceRoot)
         }
 
         // The base as the real repository names it (the checkout only has `main` and `origin/*`).

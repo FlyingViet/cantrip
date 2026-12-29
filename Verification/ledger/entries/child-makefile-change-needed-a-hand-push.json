@@ -1,0 +1,18 @@
+{
+ "id": "child-makefile-change-needed-a-hand-push",
+ "title": "A child tab that changed the Makefile could only land by a push by hand. Its owner now gets a card with the diff, and the merge goes on after a yes to exactly that content (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-29: ProtectedFileApprovalXCTests pass (12 tests) on scratch repositories with the real merge check, coordinator, release train and card. Negative controls seen failing, each beside a passing run of the same build: an approval that ignores the content, one that is always there, no hold before the check, a Cancel that isn't kept, an agent allowed to propose the card, a respelled script taken as removed, a changed executable bit let through, a commit hidden from the copy on disk, a chosen side of a conflict let through, a configured make not looked at, and the Watch approving a cut-off diff."
+ },
+ "obligations": [
+  "suite-protected-file-approval",
+  "contract-protected-file-approval-is-exact"
+ ]
+}

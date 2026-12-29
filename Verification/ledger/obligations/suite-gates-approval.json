@@ -2,5 +2,5 @@
  "id": "suite-gates-approval",
  "tier": "EXISTING SUITE",
  "exercises": "real-code",
- "summary": "GatesApprovalXCTests: two worktrees on an older and a newer approved gates.json both pass the trust check, a version nobody approved is refused, a new version on the target branch raises one card with the diff and both waiting child merges land after the owner approves it, a child's own edit is refused without a card, a declined version isn't asked about again, and no agent path proposes, answers or approves one"
+ "summary": "GatesApprovalXCTests: two worktrees on an older and a newer approved gates.json both pass the trust check, a version nobody approved is refused, a new version on the target branch raises one card with the diff and both waiting child merges land after the owner approves it, a child's own edit is refused until it is approved on its own card, a declined version isn't asked about again, and no agent path proposes, answers or approves one"
 }

@@ -131,8 +131,12 @@ struct ChildTab: Codable, Equatable, Identifiable {
         }
     }
 
-    /// Its merge waits for the owner to approve the repository's merge checks, on a card.
-    var waitsForApproval: Bool { state == .finished && note != nil && checksRunning == nil && lastGateLabel == GatesApproval.label }
+    /// Its merge waits for the owner to approve the repository's merge checks, or its own change to
+    /// a file they depend on, on a card.
+    var waitsForApproval: Bool {
+        guard state == .finished, let note, checksRunning == nil else { return false }
+        return note.hasPrefix(GatesApproval.notePrefix) || lastGateLabel == GatesApproval.label
+    }
 
     var statusLine: String {
         let base = target

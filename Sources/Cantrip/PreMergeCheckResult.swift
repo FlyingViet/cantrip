@@ -55,7 +55,7 @@ extension ChildTabMerge {
 
     /// The note on a merge whose gates couldn't judge the commit yet (see `PreMergeCheckResult.deferred`).
     static func deferredNote(label: String, detail: String) -> String {
-        label == GatesApproval.label ? "Waiting for your approval: \(detail)"
+        GatesApproval.isApproval(label) ? GatesApproval.notePrefix + detail
             : "Waiting: pre-merge check (\(label)) hasn't finished: \(detail). Cantrip tries again on its own; the gates that passed are kept."
     }
 }

@@ -271,6 +271,7 @@ extension CantripCLI {
             let root = try engine.resolveRepoRoot(from: dir)
             if revoke {
                 try engine.trustStore.revoke(repoRoot: root)
+                try ProtectedFileApproval.store.revoke(repo: ProtectedFileApproval.repository(root))
                 if json {
                     printJSON(["repoRoot": root, "trusted": false])
                 } else {

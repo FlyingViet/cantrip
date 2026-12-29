@@ -213,7 +213,13 @@ enum PreMergeGateLoader {
 
         guard fallbackToMake else { return nil }
         let rootEntries = Set((try? fm.contentsOfDirectory(atPath: canonicalRoot)) ?? [])
-        for name in ["GNUmakefile", "makefile", "Makefile"] where rootEntries.contains(name) {
+        // Without its Makefile a child would have no check at all.
+        if let baseCommit, !baseCommit.isEmpty {
+            for name in ProtectedFileApproval.makefiles where !rootEntries.contains(name) {
+                try assertFileMatchesBaseCommit(relativePath: name, worktreeRoot: canonicalRoot, baseCommit: baseCommit, presentOnDisk: false)
+            }
+        }
+        for name in ProtectedFileApproval.makefiles where rootEntries.contains(name) {
             let makefilePath = (canonicalRoot as NSString).appendingPathComponent(name)
             let makefileExists = fm.fileExists(atPath: makefilePath, isDirectory: &isDir) && !isDir.boolValue
             guard makefileExists else { continue }
@@ -308,7 +314,8 @@ enum PreMergeGateLoader {
     }
 
     /// Ensures a child branch did not add, edit, or delete gate files compared to `baseCommit`.
-    /// If the file differs from `baseCommit`, fails closed with 403 so merge holds for human review.
+    /// If the file differs from `baseCommit`, fails closed with 403 so merge holds for human review,
+    /// unless the owner approved exactly this change (`ProtectedFileApproval`).
     private static func assertFileMatchesBaseCommit(
         relativePath: String,
         worktreeRoot: String,
@@ -328,6 +335,7 @@ enum PreMergeGateLoader {
             return
         }
         if existsInBase != presentOnDisk {
+            if ProtectedFileApproval.isApproved(relativePath, in: worktreeRoot, base: baseCommit) { return }
             throw CantripHomeError(
                 403,
                 "Child branch \(presentOnDisk ? "added" : "removed") '\(relativePath)' relative to base commit; manual review required before auto-merge."
@@ -337,6 +345,7 @@ enum PreMergeGateLoader {
         guard let diskData = try? Data(contentsOf: URL(fileURLWithPath: diskPath)),
               let baseData = gitShow?.output,
               diskData == baseData else {
+            if ProtectedFileApproval.isApproved(relativePath, in: worktreeRoot, base: baseCommit) { return }
             throw CantripHomeError(
                 403,
                 "Child branch modified '\(relativePath)' relative to base commit; manual review required before auto-merge."

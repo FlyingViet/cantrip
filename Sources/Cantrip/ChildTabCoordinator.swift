@@ -57,7 +57,8 @@ final class ChildTabCoordinator {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.gateStarted(tabID, label: label) } }
         }
         GatesApprovalCards.shared.attach(home: { [weak manager] in manager?.homeSession },
-                                         approved: { [weak self] in self?.retryAfterGatesApproval() })
+                                         childTitle: { [weak self] in self?.store.record($0)?.title },
+                                         answered: { [weak self] in self?.retryAfterGatesApproval() })
     }
 
     // MARK: - Checks running
@@ -760,7 +761,7 @@ final class ChildTabCoordinator {
         }
     }
 
-    /// The owner approved a `.cantrip/gates.json`: waiting merges run now, those it had failed too.
+    /// The owner answered a card about the merge checks: waiting merges run now, those it had failed too.
     func retryAfterGatesApproval() {
         for var record in store.records.values where Self.isWaiting(record) {
             if record.lastGateLabel == GatesApproval.label, record.heldSignature != nil {
@@ -861,6 +862,7 @@ final class ChildTabCoordinator {
             record.note = "\(ChildTab.leftUnmergedPrefix)\(record.branch ?? "its branch")."
             save(record)
         case "retry", "merge":
+            try? ProtectedFileApproval.store.forgetDeclined(tab: childID)
             record.state = .finished
             record.note = nil
             record.heldSignature = nil
@@ -1467,7 +1469,9 @@ enum ChildTabMerge {
             if let tabID { gateStarted?(tabID, "pre-merge check") }
             return override(worktree, baseCommit)
         }
-        guard FileManager.default.fileExists(atPath: worktree) else { return .skipped }
+        guard FileManager.default.fileExists(atPath: worktree) else { return .failed(label: "its folder", detail: "\(worktree) is gone, so nothing can be checked") }
+        // Nothing of the child's runs before the owner has seen its change to what runs.
+        if let hold = ProtectedFileApproval.hold(in: worktree, base: baseCommit, tab: tabID ?? ProtectedFileApproval.boardingChild) { return hold }
         var passedLabel: String? = nil
         do {
             if let gate = try PreMergeGateLoader.resolve(in: worktree, baseCommit: baseCommit) {
@@ -1744,6 +1748,7 @@ enum ChildTabMerge {
                 }
             }
         }
+        if option != nil, let held = ProtectedFileApproval.held(record, base: ChildTabGit.head(repo) ?? base) { return held }
         switch ChildTabGit.merge(repo: repo, branch: branch, message: "Merge child tab: \(record.title)", option: option) {
         case .merged(let commit):
             return merged(record, commit: commit, repo: repo, branch: branch)
@@ -1976,6 +1981,7 @@ enum ChildTabMerge {
                     break
                 }
             }
+            if option != nil, let held = ProtectedFileApproval.held(record, base: target.trackingRef) { return held }
             switch ChildTabGit.push(worktree: worktree, branch: branch, to: target) {
             case .pushed:
                 return merged(record, commit: ChildTabGit.commit(worktree, branch), repo: repo, branch: branch, landed: true)

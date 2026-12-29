@@ -1,0 +1,6 @@
+{
+ "id": "suite-protected-file-approval",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ProtectedFileApprovalXCTests: a child tab that changes the Makefile is refused with one card showing its diff, lands after the owner approves that exact content, and is refused again after a later edit; no agent path approves, proposes or cancels it; a declined change waits for Try Again; an added or removed Makefile, gate.json, gates.json and the scripts they name are asked about too; a release train leaves the child behind until the approval; a respelled script, a changed executable bit, a link and a commit that differs from the copy on disk stay refused; a side chosen for a conflict still asks; the Watch approves only a diff it shows whole"
+}

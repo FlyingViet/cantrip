@@ -12,10 +12,12 @@ final class GatesApprovalXCTests: ReleaseTrainTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         GatesApproval.trustStore = store
+        ProtectedFileApproval.store = ProtectedFileStore(fileURL: tempRoot.appendingPathComponent("answers.json"))
     }
 
     override func tearDownWithError() throws {
         GatesApproval.trustStore = .shared
+        ProtectedFileApproval.store = .shared
         try super.tearDownWithError()
     }
 
@@ -204,7 +206,7 @@ final class GatesApprovalXCTests: ReleaseTrainTestCase {
     }
 
     @MainActor
-    func testAChildsOwnEditIsRefusedAndNeverAskedAbout() async throws {
+    func testAChildsOwnEditIsRefusedUntilItIsApprovedOnItsOwnCard() async throws {
         resetBroker()
         let manager = SessionManager()
         _ = ChildTabCoordinator(manager: manager, store: ChildTabStore(url: tempRoot.appendingPathComponent("child-tabs.json")))
@@ -214,16 +216,25 @@ final class GatesApprovalXCTests: ReleaseTrainTestCase {
         let base = try git(["rev-parse", "HEAD"], in: repo)
         let child = try worktree("child", at: "main", in: repo)
         try commitGates(try gates("mine", command: "true"), in: child)
-        let refused = await check(child, base: base)
-        guard case .failed(let label, let detail) = refused else { return XCTFail("\(refused)") }
-        XCTAssertEqual(label, GatesApproval.label)
-        XCTAssertTrue(detail.contains("is not trusted yet"), detail)
-        try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertTrue(ActionBroker.shared.cards.isEmpty)
-        // Going back to an older approved version is an edit too.
+        // Going back to an older approved version is an edit too: trusting the version isn't enough.
         try store.trust(repoRoot: root, configSHA256: try engine().loadConfig(in: child.path).sha256)
-        guard case .failed(_, let tampered) = await check(child, base: base) else { return XCTFail("a changed file merged") }
-        XCTAssertTrue(tampered.contains("was modified relative to base commit"), tampered)
+        for _ in 0..<2 {
+            guard case .deferred(let label, _) = await check(child, base: base) else { return XCTFail("a changed file merged") }
+            XCTAssertEqual(label, ProtectedFileApproval.labelPrefix + GatesApproval.label)
+        }
+        do {
+            _ = try await engine().run(in: child.path, tier: .ship, base: base, includeSpecialists: false, baseCommitForTamperCheck: base)
+            XCTFail("the engine ran a changed file")
+        } catch {
+            XCTAssertTrue("\((error as? CantripHomeError)?.message ?? "")".contains("was modified relative to base commit"), "\(error)")
+        }
+        await wait("the card") { !self.openCards().isEmpty }
+        XCTAssertEqual(ActionBroker.shared.cards.count, 1)
+        let card = try XCTUnwrap(openCards().first)
+        XCTAssertTrue(card.payload.body?.contains("\"mine\"") == true, card.payload.body ?? "")
+        _ = try await ActionBroker.shared.approve(id: card.id, revision: card.revision, payloadDigest: card.payloadDigest,
+                                                  approvalNonce: card.approvalNonce, gesture: "mac_panel", executorLabel: "Test")
+        guard case .passed = await check(child, base: base) else { return XCTFail("the approved change was refused") }
     }
 
     @MainActor

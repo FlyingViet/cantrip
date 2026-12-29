@@ -419,10 +419,24 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   changed since the version you approved last; approve it there or run
   `cantrip gates trust --ref origin/main` in a terminal (it touches no
   checkout), and the waiting merges go on by themselves. Cancel means no: that
-  version isn't asked about again, and the command still works. A version only
-  the child tab has is refused and never asked about, and `cantrip gates trust`
-  refuses to run from a tab, an agent or a hook. `--revoke` takes every
-  approval of the repository back.
+  version isn't asked about again, and the command still works.
+  `cantrip gates trust` refuses to run from a tab, an agent or a hook.
+  `--revoke` takes every approval of the repository back.
+- **When a child changes what the check runs:** nothing of the child's runs and
+  nothing lands. The child reads *Waiting for your approval* and Cantrip Home
+  shows one card per file with its diff against the branch it lands on. It
+  covers the Makefile (also added or removed), `.cantrip/gate.json` and the
+  scripts it names, `.cantrip/pre-merge-check`, and the child's own
+  `.cantrip/gates.json` and its scripts. Your yes covers that file from exactly
+  that base to exactly that content, so any later edit asks again; the merge
+  then goes on by itself. Cancel means no: the merge stays refused until the
+  file changes or you choose Try Again. Only the card approves, never a command
+  or an agent. Still refused without a card: `.cantrip/hooks.json` and the
+  scripts it names, a deleted `.cantrip/gates.json`, a link in place of a file,
+  a changed executable bit, and a copy on disk that isn't the committed one. A
+  card doesn't cover files the Makefile or a script calls or includes. The
+  Watch approves only a diff short enough to show whole. Choosing a side of a
+  conflict asks too.
 - **Checks running:** while a child's merge or its pre-merge gates run, the
   child and the parent whose queue it holds list under **Active** with a
   checklist mark and **Checks running** (the row reads, for example,

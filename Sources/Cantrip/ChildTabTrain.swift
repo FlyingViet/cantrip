@@ -109,7 +109,7 @@ enum ChildTabTrain {
         func waiting(_ car: Car, _ reason: String, trainID: String) {
             var record = car.record
             record.state = .finished
-            record.note = "Waiting: \(reason)"
+            record.note = reason.hasPrefix(GatesApproval.notePrefix) ? reason : "Waiting: \(reason)"
             record.heldSignature = nil
             if car.quiet, record.note == car.record.note {
                 arrival.unchanged.append(record.id)

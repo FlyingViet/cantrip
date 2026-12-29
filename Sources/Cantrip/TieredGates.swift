@@ -1078,13 +1078,15 @@ final class TieredGatesEngine: @unchecked Sendable {
         tabID: UUID? = nil,
         parentTabID: UUID? = nil,
         sandboxModeOverride: WorkspaceSandboxMode? = nil,
-        extraEnvironment: [String: String] = [:]
+        extraEnvironment: [String: String] = [:],
+        approvalsOf repository: String? = nil
     ) -> CommandExecOutcome {
         let t0 = Date()
         var buildMS: Int?
         if let step = GateBuildStep.step(for: gate) {
             let built = executeCommandGate(step, repoRoot: repoRoot, tier: tier, baseCommit: baseCommit, verbose: false, tabID: tabID,
-                                           parentTabID: parentTabID, sandboxModeOverride: sandboxModeOverride, extraEnvironment: extraEnvironment)
+                                           parentTabID: parentTabID, sandboxModeOverride: sandboxModeOverride, extraEnvironment: extraEnvironment,
+                                           approvalsOf: repository)
             if built.timedOut {
                 return CommandExecOutcome(status: .failed, durationMS: built.durationMS, exitCode: 124,
                                           summary: built.summary + " while compiling, before its tests ran", output: built.output,
@@ -1104,7 +1106,8 @@ final class TieredGatesEngine: @unchecked Sendable {
                 gate,
                 repoRoot: repoRoot,
                 baseCommit: baseCommit,
-                sandboxMode: sandboxMode
+                sandboxMode: sandboxMode,
+                approvalsOf: repository
             )
             // Re-verify executable identity (device/inode/SHA-256) and stage any mutable non-root
             // standalone executable or repo script into an immutable 0500 private snapshot to close TOCTOU.
@@ -1257,7 +1260,8 @@ final class TieredGatesEngine: @unchecked Sendable {
         baseCommit: String? = nil,
         policyOverride: AgentPolicyDocument? = nil,
         approvalOverride: CantripHomeApproval? = nil,
-        sandboxMode: WorkspaceSandboxMode = .workspaceWriteOffline
+        sandboxMode: WorkspaceSandboxMode = .workspaceWriteOffline,
+        approvalsOf repository: String? = nil
     ) throws -> ResolvedGateCommand {
         let args = gate.arguments ?? []
         for arg in args {
@@ -1289,7 +1293,7 @@ final class TieredGatesEngine: @unchecked Sendable {
             }
             if let baseCommit, !baseCommit.isEmpty {
                 let rel = String(canonicalScript.dropFirst(repoRoot.count + 1))
-                try assertMatchesBaseCommit(relativePath: rel, repoRoot: repoRoot, baseCommit: baseCommit)
+                try assertMatchesBaseCommit(relativePath: rel, repoRoot: repoRoot, baseCommit: baseCommit, approvalsOf: repository)
             }
             try enforceAgentPolicy(executable: canonicalScript, arguments: args, workdir: canonicalCwd,
                                    policyOverride: policyOverride, approvalOverride: approvalOverride, sandboxMode: sandboxMode)
@@ -1989,11 +1993,13 @@ final class TieredGatesEngine: @unchecked Sendable {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    func assertMatchesBaseCommit(relativePath: String, repoRoot: String, baseCommit: String) throws {
+    /// `repository`: whose approvals count when `repoRoot` is a verification checkout of it.
+    func assertMatchesBaseCommit(relativePath: String, repoRoot: String, baseCommit: String, approvalsOf repository: String? = nil) throws {
         guard let res = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "diff", "--name-only", "\(baseCommit)...HEAD", "--", relativePath],
                                                errorOutput: .discard, timeout: 10),
               res.succeeded else { return }
-        if !res.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !res.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !ProtectedFileApproval.isApproved(relativePath, in: repoRoot, base: baseCommit, approvalsOf: repository) {
             throw CantripHomeError(
                 403,
                 "\(relativePath) was modified relative to base commit \(baseCommit.prefix(8)); hold for explicit human review before running."

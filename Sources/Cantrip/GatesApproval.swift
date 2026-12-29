@@ -3,12 +3,17 @@ import Foundation
 
 /// Approving a changed `.cantrip/gates.json`. A merge check that meets a version nobody approved
 /// asks the owner once, with what changed, when that version is the one committed on the branch the
-/// merge lands on. A version only the child tab has is refused as before and never asked about.
+/// merge lands on.
 /// Nothing here approves on its own: the owner does, on the card or with `cantrip gates trust`.
+/// A child's own change to this file, the Makefile or another file its merge check depends on is asked
+/// about on the same card (`ProtectedFileApproval`).
 /// Docs: sessions-and-council.md "Checks before the merge".
 enum GatesApproval {
     /// The merge check's label, on a waiting child too (`ChildTab.lastGateLabel`).
     static let label = ".cantrip/gates.json"
+    /// Starts the note of a child whose merge waits for the owner's yes on a card.
+    static let notePrefix = "Waiting for your approval: "
+    static func isApproval(_ label: String) -> Bool { label == self.label || label.hasPrefix(ProtectedFileApproval.labelPrefix) }
     /// Tests substitute their own store.
     nonisolated(unsafe) static var trustStore = TieredGatesTrustStore.shared
 
@@ -23,7 +28,7 @@ enum GatesApproval {
         }
 
         init?(_ payload: ActionBrokerPayload) {
-            guard let args = payload.args, let repo = args["repo"], let commit = args["commit"], let sha256 = args["sha256"],
+            guard let args = payload.args, args["path"] == nil, let repo = args["repo"], let commit = args["commit"], let sha256 = args["sha256"],
                   repo.hasPrefix("/"), !commit.isEmpty, sha256.count == 64 else { return nil }
             self.init(repo: repo, commit: commit, sha256: sha256)
         }
@@ -40,7 +45,7 @@ enum GatesApproval {
 
     // MARK: - Reading versions
 
-    private static func git(_ repo: String, _ arguments: [String]) -> Data? {
+    static func git(_ repo: String, _ arguments: [String]) -> Data? {
         guard let result = try? ProcessRunner.run("/usr/bin/git", ["-C", repo] + arguments, errorOutput: .discard, timeout: 15),
               result.succeeded else { return nil }
         return result.output
@@ -78,21 +83,36 @@ enum GatesApproval {
         }
         // Without an approved version, the whole file is new (git's empty tree).
         let base = approved ?? "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-        guard let raw = text(repo, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U2", base, commit, "--", path]) else {
+        guard let found = diff(repo: repo, from: base, to: commit, path: path) else {
             return Change(summary: "Cantrip couldn't read what changed.", diff: "Look at \(path) in \(commit.prefix(9)) before approving.")
         }
+        let summary = approved.map { "\(found.added) lines added, \(found.removed) removed since the version you approved (\($0.prefix(9)))." }
+            ?? "No earlier version is approved, so this is the whole file (\(found.added) lines)."
+        return Change(summary: summary, diff: found.text)
+    }
+
+    /// What `path` differs in between two commits, as a card shows it.
+    static func diff(repo: String, from base: String, to commit: String, path: String) -> (added: Int, removed: Int, text: String)? {
+        guard let raw = text(repo, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-U2", base, commit, "--", path]) else { return nil }
         // The file header says nothing the card doesn't.
         let lines = raw.components(separatedBy: "\n").drop { !$0.hasPrefix("@@") }
+        guard !lines.isEmpty else { return nil }
         let added = lines.filter { $0.hasPrefix("+") }.count, removed = lines.filter { $0.hasPrefix("-") }.count
-        var diff = lines.joined(separator: "\n").trimmingCharacters(in: .newlines)
+        var diff = visible(lines.joined(separator: "\n").trimmingCharacters(in: .newlines))
         if diff.count > diffLimit {
             let shown = diff.prefix(diffLimit).components(separatedBy: "\n").dropLast()
             diff = shown.joined(separator: "\n")
                 + "\n… \(lines.count - shown.count) more lines not shown. See them all: git diff \(base.prefix(9)) \(commit.prefix(9)) -- \(path)"
         }
-        let summary = approved.map { "\(added) lines added, \(removed) removed since the version you approved (\($0.prefix(9)))." }
-            ?? "No earlier version is approved, so this is the whole file (\(added) lines)."
-        return Change(summary: summary, diff: diff)
+        return (added, removed, diff)
+    }
+
+    /// Characters that hide or reorder what a card shows are written out.
+    static func visible(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.flatMap { scalar -> [Unicode.Scalar] in
+            let hidden = scalar != "\n" && scalar != "\t" && [.control, .format, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory)
+            return hidden ? Array("\\u{\(String(scalar.value, radix: 16))}".unicodeScalars) : [scalar]
+        }))
     }
 
     // MARK: - A merge that waits
@@ -114,12 +134,13 @@ enum GatesApproval {
 
     /// Runs only from an approved card (`ActionBroker.approve`): the version is read again first.
     static func approve(_ payload: ActionBrokerPayload) throws -> ActionBrokerExecutionReceipt {
+        if payload.args?["path"] != nil { return try ProtectedFileApproval.approve(payload) }
         guard let version = Version(payload), committed(version.repo, version.commit)?.sha256 == version.sha256 else {
             throw ActionBrokerError(409, "That version of \(label) isn't in the repository any more. Nothing was approved.")
         }
         try trustStore.trust(repoRoot: version.repo, configSHA256: version.sha256)
         Log.write("gates: the owner approved \(version.sha256.prefix(12)) for \((version.repo as NSString).lastPathComponent) on its card")
-        DispatchQueue.main.async { MainActor.assumeIsolated { GatesApprovalCards.shared.approved() } }
+        DispatchQueue.main.async { MainActor.assumeIsolated { GatesApprovalCards.shared.answered() } }
         return ActionBrokerExecutionReceipt(detail: "Approved. Waiting merges continue now.", reference: String(version.sha256.prefix(16)))
     }
 
@@ -148,21 +169,24 @@ enum GatesApproval {
     }
 }
 
-/// The one card per version, in Cantrip Home.
+/// The one card per version, and per changed file of a child tab, in Cantrip Home.
 @MainActor
 final class GatesApprovalCards {
     static let shared = GatesApprovalCards()
     static let replaced = "A newer version replaced this one. Nothing was approved."
+    static let childGone = "The child tab is done. Nothing was approved."
     static let approvedElsewhere = "Approved with `cantrip gates trust`."
 
     private var home: () -> ChatSession? = { nil }
-    private var onApproved: () -> Void = {}
+    private var onAnswered: () -> Void = {}
+    private var childTitle: (UUID) -> String? = { _ in nil }
     private var preparing: Set<String> = []
     private var broker: ActionBroker { .shared }
 
-    func attach(home: @escaping () -> ChatSession?, approved: @escaping () -> Void) {
+    func attach(home: @escaping () -> ChatSession?, childTitle: @escaping (UUID) -> String?, answered: @escaping () -> Void) {
         self.home = home
-        onApproved = approved
+        self.childTitle = childTitle
+        onAnswered = answered
     }
 
     private func cards(_ repo: String) -> [(card: ActionBrokerCard, version: GatesApproval.Version)] {
@@ -202,22 +226,73 @@ final class GatesApprovalCards {
             guard !newer, !store.isTrusted(repoRoot: version.repo, configSHA256: version.sha256),
                   !self.isAsked(version), let home = self.home() else { return }
             for id in older { _ = try? self.broker.cancel(id: id, actor: "host", detail: Self.replaced) }
-            let name = (version.repo as NSString).lastPathComponent
-            var payload = ActionBrokerPayload(subject: change.summary, body: change.diff)
-            payload.title = name
-            payload.args = version.arguments
-            do {
-                try self.broker.propose(ActionBrokerProposal(kind: .gatesTrust, title: "Merge checks changed", payload: payload,
-                                                             expiresInMinutes: nil), attachTo: home, fromHost: true)
-                if !home.isStreaming { home.persistTranscript() }
-                Log.write("gates: asked the owner to approve \(version.sha256.prefix(12)) for \(name)")
-            } catch {
-                Log.write("gates: couldn't ask for approval: \(error.localizedDescription)")
+            self.raise(change, title: "Merge checks changed", repo: version.repo, arguments: version.arguments, in: home)
+        }
+    }
+
+    private func raise(_ change: GatesApproval.Change, title: String, repo: String, arguments: [String: String], in home: ChatSession) {
+        let name = (repo as NSString).lastPathComponent
+        var payload = ActionBrokerPayload(subject: change.summary, body: change.diff)
+        payload.title = name
+        payload.args = arguments
+        do {
+            try broker.propose(ActionBrokerProposal(kind: .gatesTrust, title: title, payload: payload,
+                                                    expiresInMinutes: nil), attachTo: home, fromHost: true)
+            if !home.isStreaming { home.persistTranscript() }
+            Log.write("gates: asked the owner to approve \(arguments["path"] ?? GatesApproval.label) \((arguments["sha256"] ?? "").prefix(12)) for \(name)")
+        } catch {
+            Log.write("gates: couldn't ask for approval: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - A child's own changes
+
+    private func openEdits() -> [(card: ActionBrokerCard, edit: ProtectedFileApproval.Edit)] {
+        broker.cards.values.compactMap { card in
+            guard card.kind == .gatesTrust, card.isOpen, card.expiresAt > broker.now(),
+                  let edit = ProtectedFileApproval.Edit(card.payload) else { return nil }
+            return (card, edit)
+        }
+    }
+
+    /// One card per changed file. A later version of the same child's change replaces its card.
+    func ask(_ edits: [ProtectedFileApproval.Edit]) {
+        for edit in edits {
+            let key = [edit.repo, edit.path, edit.baseSHA256, edit.sha256].joined(separator: "\n")
+            let open = openEdits()
+            for old in open where edit.tab != nil && old.edit.tab == edit.tab && old.edit.path == edit.path && !old.edit.isSameChange(as: edit) {
+                _ = try? broker.cancel(id: old.card.id, actor: "host", detail: Self.replaced)
+            }
+            guard !open.contains(where: { $0.edit.isSameChange(as: edit) }), !preparing.contains(key), home() != nil else { continue }
+            preparing.insert(key)
+            let title = edit.tab.flatMap(childTitle), store = ProtectedFileApproval.store
+            Task { [weak self] in
+                let (change, answered) = await Task.detached(priority: .utility) {
+                    (ProtectedFileApproval.change(edit, by: title), store.isApproved(edit) || store.isDeclined(edit))
+                }.value
+                guard let self else { return }
+                self.preparing.remove(key)
+                guard !answered, let home = self.home() else { return }
+                self.raise(change, title: "\((edit.path as NSString).lastPathComponent) changed", repo: edit.repo, arguments: edit.arguments, in: home)
             }
         }
     }
 
-    func approved() { onApproved() }
+    /// The owner chose Cancel (`ActionBroker.cancel`): the child is told, and isn't asked about again.
+    func declined(_ card: ActionBrokerCard) {
+        guard let edit = ProtectedFileApproval.Edit(card.payload) else { return }
+        do { try ProtectedFileApproval.store.decline(edit) } catch { Log.write("gates: couldn't save a declined change: \(error.localizedDescription)") }
+        onAnswered()
+    }
+
+    /// The child landed or was discarded: its open cards have nothing left to approve.
+    func childSettled(_ tab: UUID) {
+        for old in openEdits() where old.edit.tab == tab {
+            _ = try? broker.cancel(id: old.card.id, actor: "host", detail: Self.childGone)
+        }
+    }
+
+    func answered() { onAnswered() }
 
     /// Closes cards for versions approved in a terminal meanwhile.
     func closeApprovedElsewhere() {

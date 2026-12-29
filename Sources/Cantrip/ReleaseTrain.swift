@@ -371,7 +371,7 @@ enum ReleaseTrain {
             }
             guard let after = head() else { return ChildResult(child: child, outcome: .waiting("the train's checkout lost its HEAD")) }
             let commits = ChildTabGit.commitLines(plan.checkout, base: before, branch: after, limit: ChildTabMerge.commitLimit)
-            let gate = environment.gates(plan.checkout, base)
+            let gate = ProtectedFileApproval.$boardingChild.withValue(child.id) { environment.gates(plan.checkout, base) }
             switch gate.verdict {
             case .passed, .none:
                 boarded.append(Boarded(child: child, head: after, commits: commits, ran: gate.ran, reused: gate.reused))
@@ -393,7 +393,8 @@ enum ReleaseTrain {
             case .deferred(let reason):
                 _ = reset(to: before)
                 log("“\(child.title)” waits for the next train: \(reason)")
-                return ChildResult(child: child, outcome: .waiting("its gates couldn't finish (\(reason)); it boards the next train"),
+                return ChildResult(child: child, outcome: .waiting(
+                    reason.hasPrefix(GatesApproval.notePrefix) ? reason : "its gates couldn't finish (\(reason)); it boards the next train"),
                                    gatesRan: gate.ran, gatesReused: gate.reused)
             }
         }
@@ -639,7 +640,7 @@ enum ReleaseTrain {
         case .timedOut(let label, let detail):
             return GateOutcome(verdict: .timedOut(gate: label, detail: detail), ran: box.ran, reused: box.reused)
         case .deferred(let label, let detail):
-            return GateOutcome(verdict: .deferred("\(label): \(detail)"), ran: box.ran, reused: box.reused)
+            return GateOutcome(verdict: .deferred(GatesApproval.isApproval(label) ? GatesApproval.notePrefix + detail : "\(label): \(detail)"), ran: box.ran, reused: box.reused)
         }
     }
 
