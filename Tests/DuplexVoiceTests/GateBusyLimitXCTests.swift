@@ -6,6 +6,13 @@ import XCTest
 /// stopped at its 60 s limit before it had exited, and the merge was refused as if the check had failed.
 final class GateBusyLimitXCTests: XCTestCase {
     private var root: URL!
+    private final class Lines: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lines: [String] = []
+        func add(_ line: String) { lock.withLock { lines.append(line) } }
+        func take() -> [String] { lock.withLock { defer { lines = [] }; return lines } }
+    }
+    private let logged = Lines()
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("cantrip-gate-busy-\(UUID().uuidString)", isDirectory: true)
@@ -44,7 +51,8 @@ final class GateBusyLimitXCTests: XCTestCase {
         engine.buildSlots = { _, _, _, _ in GateBuildSlots.Hold(index: 0, descriptors: []) }
         engine.loadPerCore = { load }
         engine.cantripBinary = nil
-        engine.logSink = { _ in }
+        let logged = self.logged
+        engine.logSink = { logged.add($0) }
         let loaded = try engine.loadConfig(in: repo.path)
         try engine.trustStore.trust(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)
         return {
@@ -88,10 +96,18 @@ final class GateBusyLimitXCTests: XCTestCase {
     func testAQuietMacOrAnotherLaneFailsAtTheLimitAsBefore() async throws {
         for (load, lane) in [(0.3, GateSchedule.Lane.light), (20, .build)] {
             let run = try gate(stoppedAsItFinishes, load: load, lane: lane)
-            _ = try await run()
+            let broken = try await run().0
+            XCTAssertNil(broken.timedOut)
+            XCTAssertTrue(logged.take().contains { $0.hasPrefix("[check] failed on ") })
             let stopped = try await run().0
             XCTAssertEqual(stopped.status, .failed, "\(lane) at \(load): \(stopped.summary)")
             XCTAssertEqual(stopped.exitCode, 124)
+            // Shown as what it is: nothing failed, it was stopped.
+            XCTAssertEqual(stopped.statusText, "timed out")
+            let lines = logged.take()
+            XCTAssertTrue(lines.contains { $0.hasPrefix("[check] timed out on ") }, "\(lines)")
+            XCTAssertTrue(lines.contains { $0.hasPrefix("timed out for ") && $0.hasSuffix(", 1 timed out") }, "\(lines)")
+            XCTAssertFalse(lines.contains { $0.contains("failed") }, "\(lines)")
         }
     }
 }

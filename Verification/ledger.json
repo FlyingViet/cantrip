@@ -163,7 +163,9 @@
   "suite-gate-busy-limit": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GateBusyLimitXCTests: the real gate engine on a scratch repository: a light check that needs longer than its limit passes on a busy Mac, one stopped by its limit there after it printed that it passed is put off and runs again, at most four times, a check's own failing exit status stays a failure, and on a quiet Mac or in another lane the limit fails it at once"},
   "contract-gate-busy-limit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a light gate's limit is stretched by the Mac's load before it starts, and only a timeout, only in the light lane and only on a busy Mac puts it off"},
   "suite-gate-build-step": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GateBuildStepXCTests: the real gate engine with a stand-in for `swift` on a clock of its own: a compile of 300 s and tests of 54 s pass a 240 s limit because the compile runs first under a limit of its own, tests past 240 s are still stopped, a compile that never ends is stopped and no tests run, a broken build is reported by the gate's own command, and a command with an option that could change the build gets no such step"},
+  "suite-gate-timed-out": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GateTimedOutXCTests: the merge check on a real repository: a gate stopped at its limit times out and says so without the compiler's last words, a real failure beside it is the one reported, and a release train says so too"},
   "contract-gate-build-step": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "every gate command compiles a `swift test` first, under the step's own limit, and the gate's own command and limit stay what gates.json says"},
+  "contract-gate-timed-out-is-shown": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a gate stopped at its limit is logged and noted as timed out on every way a child merges, and its card still waits for the user"},
   "contract-gates-approval-is-the-owners": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a merge asks for approval only of the version committed on its target branch, only the host raises the card, and the CLI refuses tabs, agents and hooks before it approves"},
   "contract-windows-test-hosts-skip-tailscale": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Windows test hosts are given a Tailscale answer instead of asking this computer's, and the settings test checks that it was used"},
   "contract-linux-member-unreadable-reply-is-no-answer": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Linux member reads a check-in's reply inside the step whose failure means no answer, so an empty or cut-off one is asked again; the packaged program is run against such replies by its test"},
@@ -1203,6 +1205,27 @@
    "obligations": [
     "suite-gate-build-step",
     "contract-gate-build-step"
+   ]
+  },
+  {
+   "id": "gate-timeout-shown-as-failure",
+   "title": "A pre-merge gate stopped at its time limit was logged and shown as failed, with the compiler warnings it was printing at that moment as the reason",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-29: broken on purpose, each caught: the merge check's own timed-out result, the word in the log line, the note's word, and the waiting card's rule."
+   },
+   "obligations": [
+    "suite-gate-timed-out",
+    "suite-gate-busy-limit",
+    "suite-tab-checks-running",
+    "suite-open-approvals",
+    "contract-gate-timed-out-is-shown"
    ]
   },
   {
@@ -2887,6 +2910,7 @@
   {"id": "cluster-upgrade-pending-install", "entry": "cluster-upgrade", "kind": "external wait", "summary": "No real device was upgraded this way: the tests run three hosts on one computer, without the menu bar app's own restart through Launch Services and launchd.", "evidence": "2026-12-23: ClusterUpgradeRolloutXCTests with three processes and three homes.", "closes_when": "Both Macs run a build with this, and after the owner's go an upgrade reaches both with a turn running on each."},
   {"id": "windows-settings-test-outside-gate", "entry": "windows-settings-test-read-real-tailscale", "kind": "missing proof", "summary": "This gate runs no Windows client tests; the pre-merge check and the Gateway Windows workflow do.", "evidence": "2026-12-24: the test and its control were run by hand on the Mac.", "closes_when": "The gate requires a recorded result of the Windows suite."},
   {"id": "gate-build-step-pending-install", "entry": "swift-test-gate-stopped-while-compiling", "kind": "external wait", "summary": "The installed host still compiles and tests under one 240 s limit.", "evidence": "2026-12-29: not in an installed build yet.", "closes_when": "A host with this change is installed, and Cantrip.log shows no host-swift-ship run stopped at its time limit."},
+  {"id": "gate-timed-out-pending-install", "entry": "gate-timeout-shown-as-failure", "kind": "external wait", "summary": "The installed host still calls a gate stopped at its limit failed.", "evidence": "2026-12-29: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "gate-busy-limit-pending-install", "entry": "passed-check-failed-at-its-limit", "kind": "external wait", "summary": "The installed host still stops light checks at their written limit.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "cluster-upgrade-needs-replication", "entry": "cluster-upgrade", "kind": "open gap", "summary": "The coordinator restarts last without handing over, and the majority rule has only the coordinator as a real voter: both need phase 3.", "evidence": "docs/distributed-control-plane.md, section 16, phase 5.", "closes_when": "Phase 3 names real voters in ClusterKernel.voters(), and a rollout test hands the coordinator over before restarting it."},
   {"id": "cluster-upgrade-macs-only", "entry": "cluster-upgrade", "kind": "open gap", "summary": "A Windows host and a Linux member are listed with how to update them, not upgraded.", "evidence": "docs/cluster.md, Upgrade every device.", "closes_when": "A Windows device installs an approved Windows build through the same rollout, or the owner decides it stays with its installer."},

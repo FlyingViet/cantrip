@@ -33,7 +33,7 @@ SWIFT_FILTER = "|".join([
     "ReleaseTrainXCTests", "ChildTabTrainXCTests", "DoneWhenGradingXCTests", "DoneWhenEvidenceXCTests", "DoneWhenLandingXCTests",
     "HandoffDependencyXCTests", "HandoffReleaseXCTests", "ChildTabWaitQueueXCTests", "ClosedTabUpcomingXCTests", "ChildTabKeepOpenXCTests",
     "SmartTierRoutingXCTests", "HomeRunBlobCleanupXCTests", "StorageUpkeepMainThreadXCTests", "TemporaryFolderSweepXCTests", "ApprovedDeletionXCTests", "SimulatorPoolIdleXCTests",
-    "MainThreadWorkXCTests", "GatesApprovalXCTests", "GateBusyLimitXCTests", "GateBuildStepXCTests", "GatePackageClonesXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",
+    "MainThreadWorkXCTests", "GatesApprovalXCTests", "GateBusyLimitXCTests", "GateBuildStepXCTests", "GateTimedOutXCTests", "GatePackageClonesXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",
     "TabModelCLIXCTests", "TabChecksXCTests",
     "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests", "ReplyCheckpointsXCTests",
     "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterKernelLogXCTests", "ClusterStandbyXCTests", "ClusterStandbyTwoDevicesXCTests", "ClusterStoreXCTests", "ClusterStoreSimulationXCTests", "ClusterTraceXCTests", "ClusterRecoveryTraceXCTests", "ClusterVotersXCTests", "ClusterVotersTwoDevicesXCTests", "ClusterClientsXCTests", "ClusterClientKeysXCTests", "ClusterClientsTwoDevicesXCTests", "ClusterTakeoverXCTests", "RemoteLANTokenXCTests", "RemoteLANClientKeysXCTests", "ClusterHostXCTests",

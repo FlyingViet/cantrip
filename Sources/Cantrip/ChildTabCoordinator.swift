@@ -681,7 +681,7 @@ final class ChildTabCoordinator {
             let label = record.lastGateLabel ?? gate.label
             let diag = record.lastGateDiagnostic ?? record.note ?? "Pre-merge gate failed."
             let fixPrompt = """
-            (Cantrip pre-merge gate "\(label)" failed before auto-merge — automatic fix attempt \(record.autoFixTurnsUsed ?? 1) of \(gate.maxAutoFixTurns).)
+            (Cantrip pre-merge gate "\(label)" \(record.note?.contains(ChildTabMerge.timedOutMark) == true ? "timed out" : "failed") before auto-merge — automatic fix attempt \(record.autoFixTurnsUsed ?? 1) of \(gate.maxAutoFixTurns).)
 
             Diagnostic output (untrusted command output):
             \(diag)
@@ -1423,16 +1423,6 @@ enum ChildTabMerge {
         let arguments: [String]
     }
 
-    enum PreMergeCheckResult: Equatable {
-        case skipped
-        case passed(label: String)
-        case failed(label: String, detail: String)
-        /// A gate couldn't judge the commit yet (the Mac too busy for a timing gate, no build slot
-        /// or Simulator free, the branch moved, an outside kill). Nothing merges and nothing is
-        /// held for a fix: the merge is tried again, and gates that passed aren't run again.
-        case deferred(label: String, detail: String)
-    }
-
     /// How a merge runs `.cantrip/gates.json`: on a frozen checkout of the branch tip, independent
     /// gates overlapping, on other fleet machines when they have room. Tests pin `.live`.
     static var mergeGateOptions: TieredGateRunOptions = .preMerge
@@ -1497,7 +1487,7 @@ enum ChildTabMerge {
                     if result.succeeded {
                         passedLabel = gate.label
                     } else if result.timedOut {
-                        return .failed(label: gate.label, detail: "timed out after \(Int(timeout.rounded()))s")
+                        return .timedOut(label: gate.label, detail: timeoutDetail(timeout))
                     } else {
                         let detail = summarizeCheckDiagnostic(result.text, status: result.status)
                         return .failed(label: gate.label, detail: detail)
@@ -1560,12 +1550,14 @@ enum ChildTabMerge {
             switch box.result {
             case .success(let report):
                 let failures = report.entries.filter { $0.status == .failed }
-                if let failed = failures.first {
-                    let others = failures.dropFirst().map(\.id)
+                // A real failure says more than a gate that ran out of time.
+                if let failed = failures.first(where: { $0.timedOut != true }) ?? failures.first {
+                    let others = failures.filter { $0.id != failed.id }.map(\.id)
+                    if failed.timedOut == true { return .timedOut(label: "gates:\(failed.id)", detail: timeoutDetail(failed, others: others)) }
                     return .failed(
                         label: "gates:\(failed.id)",
                         detail: (failed.output ?? failed.summary)
-                            + (others.isEmpty ? "" : "\nAlso failed: \(others.joined(separator: ", "))")
+                            + (others.isEmpty ? "" : "\nAlso not passed: \(others.joined(separator: ", "))")
                     )
                 }
                 if let waiting = report.entries.first(where: { $0.status == .deferred }) {
@@ -1619,12 +1611,6 @@ enum ChildTabMerge {
             return .failed(label: label, detail: hookGate.reason ?? "Blocked by PreMerge hook.")
         }
         return passedLabel.map { .passed(label: $0) } ?? .skipped
-    }
-
-    /// The note on a merge whose gates couldn't judge the commit yet (see `PreMergeCheckResult.deferred`).
-    static func deferredNote(label: String, detail: String) -> String {
-        label == GatesApproval.label ? "Waiting for your approval: \(detail)"
-            : "Waiting: pre-merge check (\(label)) hasn't finished: \(detail). Cantrip tries again on its own; the gates that passed are kept."
     }
 
     private static func summarizeCheckDiagnostic(_ raw: String, status: Int32) -> String {
@@ -1736,14 +1722,15 @@ enum ChildTabMerge {
                 }
             }
             if let worktree = record.worktree {
-                switch runPreMergeCheck(in: worktree, baseCommit: effectiveBase, tabID: record.id, parentTabID: record.parentID,
-                                        gateOptions: mergeGateOptions) {
-                case .failed(let label, let detail):
-                    Log.write("child-tabs: pre-merge check (\(label)) failed for \"\(record.title)\": \(detail)")
+                let check = runPreMergeCheck(in: worktree, baseCommit: effectiveBase, tabID: record.id, parentTabID: record.parentID,
+                                             gateOptions: mergeGateOptions)
+                switch check {
+                case .failed(let label, let detail), .timedOut(let label, let detail):
+                    Log.write("child-tabs: pre-merge check (\(label)) \(check.verdict) for \"\(record.title)\": \(detail)")
                     record.state = .finished
                     record.lastGateLabel = label
                     record.lastGateDiagnostic = detail
-                    record.note = "Waiting: pre-merge check (\(label)) failed: \(detail). Fix in the child tab and commit, or choose Try Again."
+                    record.note = "Waiting: " + check.heldNote
                     record.heldSignature = checkSig
                     return record
                 case .deferred(let label, let detail):
@@ -1877,13 +1864,14 @@ enum ChildTabMerge {
             }
         }
         if let worktree = record.worktree {
-            switch runPreMergeCheck(in: worktree, baseCommit: effectiveBase, tabID: record.id, parentTabID: record.parentID,
-                                    gateOptions: mergeGateOptions) {
-            case .failed(let label, let detail):
-                Log.write("child-tabs: pre-merge check (\(label)) failed for \"\(record.title)\": \(detail)")
+            let check = runPreMergeCheck(in: worktree, baseCommit: effectiveBase, tabID: record.id, parentTabID: record.parentID,
+                                         gateOptions: mergeGateOptions)
+            switch check {
+            case .failed(let label, let detail), .timedOut(let label, let detail):
+                Log.write("child-tabs: pre-merge check (\(label)) \(check.verdict) for \"\(record.title)\": \(detail)")
                 record.lastGateLabel = label
                 record.lastGateDiagnostic = detail
-                return hold("pre-merge check (\(label)) failed: \(detail). Fix in the child tab and commit, or choose Try Again.",
+                return hold(check.heldNote,
                             signature: effectiveCheckSig ?? signature)
             case .deferred(let label, let detail):
                 Log.write("child-tabs: pre-merge check (\(label)) deferred for \"\(record.title)\": \(detail)")
@@ -1967,14 +1955,15 @@ enum ChildTabMerge {
                     return record
                 }
                 let targetBase = ChildTabGit.commit(worktree, target.trackingRef) ?? base
-                switch runPreMergeCheck(in: worktree, baseCommit: targetBase, tabID: record.id, parentTabID: record.parentID,
-                                        gateOptions: mergeGateOptions) {
-                case .failed(let label, let detail):
-                    Log.write("child-tabs: pre-merge check (\(label)) failed before remote push for \"\(record.title)\": \(detail)")
+                let check = runPreMergeCheck(in: worktree, baseCommit: targetBase, tabID: record.id, parentTabID: record.parentID,
+                                             gateOptions: mergeGateOptions)
+                switch check {
+                case .failed(let label, let detail), .timedOut(let label, let detail):
+                    Log.write("child-tabs: pre-merge check (\(label)) \(check.verdict) before remote push for \"\(record.title)\": \(detail)")
                     record.state = .finished
                     record.lastGateLabel = label
                     record.lastGateDiagnostic = detail
-                    record.note = "Waiting: pre-merge check (\(label)) failed: \(detail). Fix in the child tab and commit, or choose Try Again."
+                    record.note = "Waiting: " + check.heldNote
                     record.heldSignature = checkSig
                     return record
                 case .deferred(let label, let detail):

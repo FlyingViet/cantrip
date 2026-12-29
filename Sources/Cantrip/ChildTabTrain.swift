@@ -216,7 +216,7 @@ enum ChildTabTrain {
                 record.lastGateLabel = stage
                 record.lastGateDiagnostic = output.isEmpty ? reason : output
                 record.heldSignature = returnSignature(tip: entry.tip)
-                record.note = "Waiting: release train \(report.trainID) returned it: \(stage) failed with it on board (\(what)). "
+                record.note = "Waiting: release train \(report.trainID) returned it: \(stage) \(ReleaseTrain.ended(reason)) with it on board (\(what)). "
                     + (count <= returnLimit
                         ? "Its tab has the failing output; it boards the next train once a fix is committed."
                         : "It has come back \(count) times, so its tab wasn't asked again. Fix it there, or Discard.")
@@ -247,7 +247,7 @@ enum ChildTabTrain {
     static func returnMessage(trainID: String, target: String, branch: String, stage: String, reason: String,
                               tests: [String], output: String, shipped: [String], attempt: Int) -> String {
         var lines = ["(Cantrip release train \(trainID) returned this tab's work, time \(attempt) of \(returnLimit): "
-            + "\(stage) failed with it on board" + (tests.isEmpty ? "" : " (failing: \(tests.joined(separator: ", ")))")
+            + "\(stage) \(ReleaseTrain.ended(reason)) with it on board" + (tests.isEmpty ? "" : " (failing: \(tests.joined(separator: ", ")))")
             + ". Nothing of yours was pushed to \(target); your branch \(branch) is as you left it.)", "", reason + "."]
         if !shipped.isEmpty {
             lines.append("These left on the same train and are on \(target) now: " + shipped.map { "“\($0)”" }.joined(separator: ", ") + ".")

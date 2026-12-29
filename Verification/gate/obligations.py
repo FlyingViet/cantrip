@@ -1336,7 +1336,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-tab-checks-running", ["TabChecksXCTests"],
               "a child's merge gate on a real repository marks the child and the parent it holds as Checks running "
               "while it runs, clears on failure and on a pass, and a retry's card shows the running state instead of "
-              "the failure it replaces; a relaunch drops a stale running line"),
+              "the failure it replaces; one stopped at its time limit reads timed out, never failed, and waits for Try Again; a relaunch drops a stale running line"),
         suite("suite-handoff-proved-later", ["HandoffProvedLaterXCTests"],
               "a handoff's later proofs on the real delegations and Upcoming: done now met plus waiting (not notMet) "
               "with nothing sent back, one step per proof however often Home refreshes, a due step runs Cantrip's "
@@ -1623,6 +1623,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "the real gate engine on a scratch repository: a light check that needs longer than its limit passes on a busy Mac, one stopped by its limit there after it printed that it passed is put off and runs again, at most four times, a check's own failing exit status stays a failure, and on a quiet Mac or in another lane the limit fails it at once"),
         suite("suite-gate-build-step", ["GateBuildStepXCTests"],
               "the real gate engine with a stand-in for `swift` on a clock of its own: a compile of 300 s and tests of 54 s pass a 240 s limit because the compile runs first under a limit of its own, tests past 240 s are still stopped, a compile that never ends is stopped and no tests run, a broken build is reported by the gate's own command, and a command with an option that could change the build gets no such step"),
+        suite("suite-gate-timed-out", ["GateTimedOutXCTests"],
+              "the merge check on a real repository: a gate stopped at its limit times out and says so without the compiler's last words, a real failure beside it is the one reported, and a release train says so too"),
         suite("suite-gate-package-clones", ["GatePackageClonesXCTests"],
               "the real cleanup keeps a SwiftPM folder a gate snapshot points into or a snapshot or worktree has a "
               "used copy of, and removes an unused one; a real gate run restores missing package files before it "

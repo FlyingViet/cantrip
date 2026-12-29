@@ -182,7 +182,7 @@ extension CantripCLI {
             if json {
                 printEncodedJSON(report)
             } else {
-                let verdict = report.passed ? "PASS" : (report.failedCount == 0 && deferred > 0 ? "DEFERRED" : "FAIL")
+                let verdict = report.passed ? "PASS" : (report.failedCount == 0 && deferred > 0 ? "DEFERRED" : report.onlyTimedOut ? "TIMED OUT" : "FAIL")
                 print("Cantrip gates (\(report.tier.rawValue)) — \(verdict) in \(report.durationMS)ms · ran=\(report.ranCount) cached=\(report.cachedCount) skipped=\(report.skippedCount) failed=\(report.failedCount)"
                     + (deferred > 0 ? " deferred=\(deferred)" : "")
                     + (report.snapshotPath.map { " · commit \(report.headSHA.prefix(10)) in \($0)" } ?? ""))
@@ -190,7 +190,7 @@ extension CantripCLI {
                     let badge: String
                     switch entry.status {
                     case .passed: badge = "PASS "
-                    case .failed: badge = "FAIL "
+                    case .failed: badge = entry.timedOut == true ? "TIME " : "FAIL "
                     case .cached: badge = "CACHE"
                     case .skipped: badge = "SKIP "
                     case .deferred: badge = "WAIT "

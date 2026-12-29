@@ -331,6 +331,7 @@ final class OpenApprovalsXCTests: XCTestCase {
         for state in [ChildTab.State.conflict, .failed, .stopped, .unmerged] { XCTAssertTrue(waits(state), state.rawValue) }
         for state in [ChildTab.State.working, .needsInput, .finished, .merging, .merged, .noChanges, .discarded, .requeued] { XCTAssertFalse(waits(state), state.rawValue) }
         XCTAssertTrue(waits(.finished, "Waiting: pre-merge check (make check) failed: 1 error. Fix in the child tab and commit, or choose Try Again."))
+        XCTAssertTrue(waits(.finished, "Waiting: " + ChildTabMerge.PreMergeCheckResult.timedOut(label: "make check", detail: ChildTabMerge.timeoutDetail(60)).heldNote), "its time ran out: Try Again is the user's")
         XCTAssertFalse(waits(.finished, ChildTabMerge.deferredNote(label: "make check", detail: "busy")), "Cantrip tries it again by itself")
         XCTAssertFalse(waits(.finished, "Waiting: uncommitted changes in sample-app. \(ChildTabMerge.retryNote)"))
         XCTAssertFalse(waits(.finished, "Waiting: pre-merge check (gates) failed: x. y") { $0.lastGateLabel = GatesApproval.label }, "its approval card is listed instead")

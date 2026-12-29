@@ -84,7 +84,8 @@ extension ChildTab {
         case .unmerged: return note?.hasPrefix(Self.leftUnmergedPrefix) != true
         case .finished:
             guard let note else { return false }
-            return keepOpen != nil ? note == Self.keptOpenUnconfirmed : note.hasPrefix("Waiting: pre-merge check (") && note.contains(") failed: ")
+            return keepOpen != nil ? note == Self.keptOpenUnconfirmed : note.hasPrefix("Waiting: pre-merge check (")
+                && (note.contains(ChildTabMerge.failedMark) || note.contains(ChildTabMerge.timedOutMark))
         case .working, .needsInput, .merging, .merged, .noChanges, .discarded, .requeued: return false
         }
     }

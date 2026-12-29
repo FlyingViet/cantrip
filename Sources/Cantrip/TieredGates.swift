@@ -145,6 +145,11 @@ struct TieredGateRunEntry: Codable, Equatable, Identifiable, Sendable {
     var toolchain: String? = nil
     /// Milliseconds it waited before its clock started (a build slot, CPU headroom, syncing to a worker).
     var waitMS: Int? = nil
+    /// Failed because it was stopped at its time limit: nothing merges, and nothing is known about the code.
+    var timedOut: Bool? = nil
+
+    /// Its status as shown: "timed out" for one stopped at its limit.
+    var statusText: String { status == .failed && timedOut == true ? "timed out" : status.rawValue }
 }
 
 struct TieredGateRunReport: Codable, Equatable, Sendable {
@@ -167,6 +172,11 @@ struct TieredGateRunReport: Codable, Equatable, Sendable {
     var log: [String]? = nil
 
     var deferredCount: Int { entries.filter { $0.status == .deferred }.count }
+    /// Something failed, and all that did was stopped at its time limit.
+    var onlyTimedOut: Bool {
+        let failed = entries.filter { $0.status == .failed }
+        return !failed.isEmpty && failed.allSatisfy { $0.timedOut == true }
+    }
 }
 
 // MARK: - Glob Matcher
@@ -806,7 +816,8 @@ final class TieredGatesEngine: @unchecked Sendable {
                 id: gate.id, label: gate.label, kind: "command", status: execResult.status,
                 durationMS: execResult.durationMS, exitCode: execResult.exitCode,
                 summary: execResult.summary, output: execResult.output,
-                rawLogPath: execResult.rawLogPath, stampKey: entry.stampKey, matchedFiles: entry.matchedFiles
+                rawLogPath: execResult.rawLogPath, stampKey: entry.stampKey, matchedFiles: entry.matchedFiles,
+                timedOut: execResult.status == .failed && execResult.timedOut ? true : nil
             ))
         }
 

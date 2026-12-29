@@ -761,6 +761,14 @@ CONTRACTS = [
         ("Sources/Cantrip/TieredGates.swift", "if let step = GateBuildStep.step(for: gate) {", "if let step = Optional<TieredCommandGate>.none {"),
     ),
     Contract(
+        "contract-gate-timed-out-is-shown",
+        "a gate stopped at its limit is logged and noted as timed out on every way a child merges, and its card still waits for the user",
+        [("Sources/Cantrip/ChildTabCoordinator.swift", ["if failed.timedOut == true { return .timedOut("]),
+         ("Sources/Cantrip/TieredGates+Scheduling.swift", ['outcome.timedOut ? "timed out" : outcome.status.rawValue']),
+         ("Sources/Cantrip/RemoteControl/WaitingPrompts.swift", ["note.contains(ChildTabMerge.timedOutMark)"])],
+        ("Sources/Cantrip/ChildTabCoordinator.swift", "if failed.timedOut == true { return .timedOut(", "if false { return .timedOut("),
+    ),
+    Contract(
         "contract-action-card-dialog-off-main",
         "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac",
         [("Sources/Cantrip/ActionBroker.swift", ["DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: prompt(card)) }", "var presencePrompt: @Sendable (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt"]),

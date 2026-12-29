@@ -163,6 +163,8 @@ enum ReleaseTrain {
             /// The repository has no gates.
             case none
             case failed(gate: String, output: String)
+            /// Stopped at its time limit: not a pass, and it says nothing about the child.
+            case timedOut(gate: String, detail: String)
             /// The gates couldn't judge it yet (a busy Mac, no Simulator): not a pass, not a failure.
             case deferred(String)
         }
@@ -272,7 +274,7 @@ enum ReleaseTrain {
                 case .merged(let commits):
                     lines.append("  merged   “\(result.child.title)” (\(commits.count) \(commits.count == 1 ? "commit" : "commits")) · \(gates)")
                 case .returned(let stage, let reason, let tests, _):
-                    lines.append("  returned “\(result.child.title)”: \(stage) failed · "
+                    lines.append("  returned “\(result.child.title)”: \(stage) \(ReleaseTrain.ended(reason)) · "
                                  + (tests.isEmpty ? reason : "failing: " + tests.joined(separator: ", ")) + " · \(gates)")
                 case .waiting(let reason):
                     lines.append("  waiting  “\(result.child.title)”: \(reason)")
@@ -383,6 +385,11 @@ enum ReleaseTrain {
                 return ChildResult(child: child, outcome: .returned(
                     stage: "gate \(name)", reason: "its pre-merge gate \(name) fails on top of \(boarded.isEmpty ? plan.target.name : "the children ahead of it")",
                     tests: tests, output: tail(output)), gatesRan: gate.ran, gatesReused: gate.reused)
+            case .timedOut(let name, let detail):
+                _ = reset(to: before)
+                log("“\(child.title)” taken off: gate \(name) timed out with it on board")
+                return ChildResult(child: child, outcome: .returned(
+                    stage: "gate \(name)", reason: timedOutReason + detail, tests: [], output: ""), gatesRan: gate.ran, gatesReused: gate.reused)
             case .deferred(let reason):
                 _ = reset(to: before)
                 log("“\(child.title)” waits for the next train: \(reason)")
@@ -599,6 +606,11 @@ enum ReleaseTrain {
         return names
     }
 
+    /// Starts the reason of a child returned because a gate ran out of time.
+    static let timedOutReason = "timed out: "
+    /// How the stage that returned a child ended, for a sentence about it.
+    static func ended(_ reason: String) -> String { reason.hasPrefix(timedOutReason) ? "timed out" : "failed" }
+
     /// The end of a failing run's output: what a child tab gets back.
     static func tail(_ output: String, limit: Int = 4_000) -> String {
         let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -624,6 +636,8 @@ enum ReleaseTrain {
         case .passed: return GateOutcome(verdict: .passed, ran: box.ran, reused: box.reused)
         case .failed(let label, let detail):
             return GateOutcome(verdict: .failed(gate: label, output: detail), ran: box.ran, reused: box.reused)
+        case .timedOut(let label, let detail):
+            return GateOutcome(verdict: .timedOut(gate: label, detail: detail), ran: box.ran, reused: box.reused)
         case .deferred(let label, let detail):
             return GateOutcome(verdict: .deferred("\(label): \(detail)"), ran: box.ran, reused: box.reused)
         }

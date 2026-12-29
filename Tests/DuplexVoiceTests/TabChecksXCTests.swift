@@ -188,6 +188,23 @@ final class TabChecksXCTests: XCTestCase {
         XCTAssertTrue(store.record(id)?.statusLine.contains("failed: test_one failed") == true)
         XCTAssertNil(coordinator.checksState(for: parentID))
 
+        // TIMED OUT (Try Again once more): stopped at its limit. Still held, but not called a failure.
+        var again = try XCTUnwrap(store.record(id))
+        again.heldSignature = nil
+        store.upsert(again)
+        gate.lock.withLock { gate.outcome = .timedOut(label: "make check", detail: ChildTabMerge.timeoutDetail(60)) }
+        coordinator.queueMerge(id)
+        await wait("the third try's gate") { store.record(id)?.checksRunning != nil }
+        gate.open.signal()
+        await wait("the third try to end") { coordinator.mergingChild == nil && store.record(id)?.checksRunning == nil }
+        let stopped = try XCTUnwrap(store.record(id))
+        XCTAssertEqual(stopped.state, .finished)
+        XCTAssertTrue(stopped.statusLine.contains("pre-merge check (make check) timed out: "), stopped.statusLine)
+        XCTAssertFalse(stopped.statusLine.contains("failed"), stopped.statusLine)
+        XCTAssertEqual(stopped.snapshot["note"] as? String, stopped.note, "the card shows the same words")
+        XCTAssertNotNil(stopped.heldSignature, "it waits for Try Again")
+        XCTAssertTrue(stopped.waitsForUser)
+
         // FINISH: a fix commit, the retry passes and merges; nothing runs for either tab.
         try "child fixed\n".write(toFile: worktree + "/child.txt", atomically: true, encoding: .utf8)
         try git(["commit", "-q", "-am", "Fix"], in: worktree)
@@ -200,7 +217,7 @@ final class TabChecksXCTests: XCTestCase {
         XCTAssertNil(store.record(id)?.checksRunning)
         XCTAssertNil(coordinator.checksState(for: id))
         XCTAssertNil(coordinator.checksState(for: parentID))
-        XCTAssertEqual(gate.lock.withLock { gate.runs }, 3)
+        XCTAssertEqual(gate.lock.withLock { gate.runs }, 4)
         print("finish: \(store.record(id)?.statusLine ?? "-")")
     }
 }

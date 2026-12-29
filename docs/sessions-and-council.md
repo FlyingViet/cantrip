@@ -403,7 +403,8 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   holds up builds). A gate that runs `swift test` compiles first, under a limit
   of its own (four times the gate's, 600 s at most), so its timeout judges its
   tests and not how busy the Mac was while it compiled; the log line gives both
-  times. A gate that can't get the
+  times. One stopped at its timeout holds the merge as *timed out*, not
+  *failed*, until you choose Try Again or the child commits. A gate that can't get the
   Mac (no headroom, slot or Simulator in time), or that something outside
   killed, is not a failure: the card reads *Waiting: pre-merge check (…)
   hasn't finished: …*, and Cantrip tries again within two minutes. A gate

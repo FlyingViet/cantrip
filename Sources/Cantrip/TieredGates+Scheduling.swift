@@ -984,7 +984,8 @@ extension TieredGatesEngine {
             warmth.markWarm()
         }
         let toolchain = job.schedule.fleet.map { GateToolchain.local(environment: fleetEnvironment).describe($0.toolchain) }
-        log("[\(gate.id)] \(outcome.status.rawValue) on \(localName)" + (toolchain.map { " · \($0)" } ?? "")
+        let verdict = outcome.status == .failed && outcome.timedOut ? "timed out" : outcome.status.rawValue
+        log("[\(gate.id)] \(verdict) on \(localName)" + (toolchain.map { " · \($0)" } ?? "")
             + " · \(String(format: "%.1f", Double(outcome.durationMS) / 1000))s"
             + Self.timeParts(waited: waited, outcome: raw))
         return ScheduledResult(outcome: outcome,
@@ -1225,7 +1226,8 @@ extension TieredGatesEngine {
                 durationMS: outcome.durationMS, exitCode: outcome.exitCode, summary: outcome.summary,
                 output: outcome.output, rawLogPath: outcome.rawLogPath, stampKey: job.entry.stampKey,
                 matchedFiles: job.entry.matchedFiles, machine: result.placement.machine,
-                toolchain: result.placement.toolchain, waitMS: result.placement.waitMS)
+                toolchain: result.placement.toolchain, waitMS: result.placement.waitMS,
+                timedOut: outcome.status == .failed && outcome.timedOut ? true : nil)
         }
         // In the order `.cantrip/gates.json` lists them.
         var results = commandGates.compactMap { entries[$0.id] }
@@ -1242,9 +1244,10 @@ extension TieredGatesEngine {
         }
 
         let elapsed = max(1, Int(Date().timeIntervalSince(started) * 1000))
-        log("\(failedCount > 0 ? "failed" : (deferredCount > 0 ? "deferred" : "passed")) for \(commit.prefix(10)) in "
+        let stopped = results.filter { $0.status == .failed && $0.timedOut == true }.count
+        log("\(failedCount > stopped ? "failed" : failedCount > 0 ? "timed out" : (deferredCount > 0 ? "deferred" : "passed")) for \(commit.prefix(10)) in "
             + "\(String(format: "%.1f", Double(elapsed) / 1000))s: \(ranCount) ran, \(cachedCount) kept, \(skippedCount) skipped"
-            + (deferredCount > 0 ? ", \(deferredCount) deferred" : "") + (failedCount > 0 ? ", \(failedCount) failed" : ""))
+            + (deferredCount > 0 ? ", \(deferredCount) deferred" : "") + (failedCount > stopped ? ", \(failedCount - stopped) failed" : "") + (stopped > 0 ? ", \(stopped) timed out" : ""))
         return TieredGateRunReport(
             repoRoot: sourceRoot,
             tier: tier,

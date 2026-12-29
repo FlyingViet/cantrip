@@ -381,7 +381,8 @@ extension TieredGatesEngine {
         if timedOut {
             return CommandExecOutcome(status: .failed, durationMS: durationMS, exitCode: 124,
                                       summary: "✗ [\(gate.id)] timed out after \(Int(gate.effectiveTimeout))s",
-                                      output: TestOutputCompactor.redactSecrets(String(text.suffix(2_000))), rawLogPath: nil)
+                                      output: TestOutputCompactor.redactSecrets(String(text.suffix(2_000))), rawLogPath: nil,
+                                      timedOut: true, limit: gate.effectiveTimeout)
         }
         let compacted = TestOutputCompactor.compact(output: text, command: commandDescription, exitCode: exitCode,
                                                     durationMS: durationMS, runnerHint: gate.runner ?? .auto,
