@@ -421,6 +421,10 @@ sessions and worktrees daily**.
   are deleted. A booted simulator the pool didn't make, one with a lease and
   one a running build or test names (xcodebuild, Maestro, simctl) are never
   touched, and runtimes are never removed.
+- **Leftover temporary folders**: `tmp.*` (from `mktemp -d`) and `cantrip-verify-home-*` (test runs) in
+  your account's temporary folder, once nothing inside changed for 24 hours and no
+  running process has anything in them open. macOS clears that folder only when
+  the Mac restarts. Nothing else in it is touched.
 - **Build caches**, which the next build makes again: Xcode DerivedData
   folders that agents left in `~/.cache/Cantrip/` and nothing used for 6 hours,
   and SwiftPM checkout folders (`.spm`, `SourcePackages`) there unused for 3

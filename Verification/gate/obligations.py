@@ -1189,6 +1189,15 @@ def temp_homes_removed(host_fast: Optional[dict]) -> Result:
         suite="host-fast")
 
 
+def temporary_folder_sweep(swift: Optional[dict], result: Result) -> Result:
+    lines = ((swift or {}).get("artifacts") or {}).get("temporary_folder_sweep") or []
+    blind = "temporary folder sweep, not told what is open: 0 of 1 open folders kept"
+    result.passed = result.passed and "temporary folder sweep: 2 of 2 open folders kept" in lines
+    result.control = Control("a cleanup that isn't told which files are open", blind in lines,
+                             "it removes the open folder" if blind in lines else "did not run")
+    return result
+
+
 def existing_suites(swift: Optional[dict], make_check: Optional[dict],
                     host_fast: Optional[dict] = None, witness: Optional[dict] = None,
                     mail_refresh: Optional[dict] = None) -> List[Result]:
@@ -1244,6 +1253,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "a git or make command of Update, Rebuild or Check ends when it exits, also after its output was handed on"),
         mail_refresh_relaunch(mail_refresh),
         temp_homes_removed(host_fast),
+        temporary_folder_sweep(swift, suite(
+            "suite-temporary-folder-sweep", ["TemporaryFolderSweepXCTests"],
+            "the daily cleanup removes only tmp.* and cantrip-verify-home-* folders of the user's temporary "
+            "folder that are idle for a day and not open")),
         suite("suite-fuzz-child-tab-merge", ["ChildTabMergeFuzzXCTests"], "seeded child-tab merge fuzz"),
         suite("suite-sse-regressions", ["RemoteSSECatchUpPlanXCTests", "RemoteSSEResyncXCTests"], "SSE catch-up and resync regressions"),
         suite("suite-relay-identity-regressions", ["MCPRelayBackendIdentityXCTests"], "MCP relay identity regressions"),

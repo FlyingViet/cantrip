@@ -128,6 +128,7 @@
   "suite-simulator-pool-idle": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SimulatorPoolIdleXCTests: the real pool over a scripted simctl shuts down, and hands out, a booted simulator with no lease whose only process is its own launchd; xcodebuild, Maestro, simctl, an app running in it, near misses of that launchd line and a live lease each still protect it; negative control: counting the simulator's own launchd as a user again fails the tidy, acquire and expired-lease tests"},
   "contract-simulator-pool-own-launchd": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "The pool's one test for a simulator in use leaves out the simulator's own launchd, matched whole, and acquire and the cleanup both ask it"},
   "contract-storage-upkeep-xcrun-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "StorageUpkeep.Configuration.standard() runs no command; run() asks for simctl when it reaches the simulator step"},
+  "suite-temporary-folder-sweep": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TemporaryFolderSweepXCTests: the real cleanup over a stand-in temporary folder removes tmp.* and cantrip-verify-home-* folders idle for a day, and keeps other names, files, links, one with a change anywhere inside, one a real process has open or works in, an open tab's and an unreadable one; a dry run only lists them"},
   "suite-temp-homes-removed": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-temp-home: a real make recipe whose test writes into its home from a process of its own leaves no folder after success, failure, Ctrl-C, a hang-up, a termination (also of make alone) and a kill; negative control: the recipe before, mktemp -d and an EXIT trap, leaves folders"},
   "suite-session-tab-runner": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-session-tabs-runner: the runner of make test-session-tabs names a stand-in test that fails, hangs, exits or throws, and still runs the ones after it"},
   "contract-session-tabs-use-the-runner": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "make test-session-tabs runs its tests through SuiteRunner and exits with an error when one failed"},
@@ -334,6 +335,21 @@
     "evidence": "2026-12-28: 479 leftovers older than a day had been removed by hand two days before, about 160 from each day. Creators: 22 recipes of the Makefile, the gate's Swift suite, Scripts/check-formal.sh, make-icns.sh and cluster-store. Negative control seen: the old recipe leaves its folder after success, failure, Ctrl-C and a kill when the test has a process that outlives its shell."
    },
    "obligations": ["suite-temp-homes-removed"]
+  },
+  {
+   "id": "temporary-folder-never-swept",
+   "title": "Folders that killed test runs and agents' own mktemp -d commands leave in the user's temporary folder stayed until the Mac restarted; the daily cleanup never looked there",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-28: 479 such folders, 4.65 GB, had been removed by hand two days before. Broken implementations, caught: any name in the folder, no age limit, no check for open files, going ahead when open files can't be listed, forgetting open tabs, skipping build folders when looking for changes, trusting a copied file's old date, ignoring what can't be read, and a dry run that removes."
+   },
+   "obligations": ["suite-temporary-folder-sweep"]
   },
   {
    "id": "firewall-refused-exit-status",
@@ -2317,6 +2333,7 @@
   }
  ],
  "unresolved_failures": [
+  {"id": "temporary-folder-sweep-pending-install", "entry": "temporary-folder-never-swept", "kind": "external wait", "summary": "No installed host has the sweep yet.", "evidence": "2026-12-28: not in an installed build.", "closes_when": "Three days after an install, the Mac's temporary folder holds no tmp.* or cantrip-verify-home-* folder older than 24 hours."},
   {"id": "simulator-pool-idle-pending-install", "entry": "simulator-pool-booted-always-busy", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-27: not in an installed build.", "closes_when": "A host with this change is installed, and no pool simulator stays booted without a lease past the idle time."},
   {"id": "firewall-exit-status-pending-install", "entry": "firewall-refused-exit-status", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "After an install, an unattended run of a personal agent runs a command with an unquoted echo exit=$?, and one inside another project's worktree is still refused."},
   {"id": "cluster-live-hand-over-slow-pending-install", "entry": "cluster-live-hand-over-slow", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "The Macs and PCs of a pair have a build with this change."},

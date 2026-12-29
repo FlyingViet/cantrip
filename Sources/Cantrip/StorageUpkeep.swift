@@ -100,6 +100,10 @@ enum StorageUpkeep {
         var caches: BuildCaches.SweepOptions?
         /// Disposable `~/.cache/Cantrip` subdirectories pruned by TTL and size cap; nil skips.
         var disposableCaches: DisposableCacheOptions?
+        /// The user's temporary folder, swept of `temporaryFolderPrefixes`; nil skips it (tests).
+        var temporaryFolder: URL?
+        /// What running processes have open, asked right before each removal there; nil when unknown.
+        var openPaths: () -> [String]? = ProcessSnapshot.openPaths
         /// StateStore holding turn checkpoint metadata + git refs to TTL-prune; nil skips (tests).
         var turnCheckpointStore: StateStore? = nil
         var turnCheckpointRetentionDays: Int = TurnCheckpointEngine.defaultRetentionDays
@@ -136,6 +140,7 @@ enum StorageUpkeep {
                 hasSimulatorTools: { StorageUpkeep.findSimctl() },
                 caches: .standard(home: home, now: now),
                 disposableCaches: DisposableCacheOptions(cacheRoot: cache),
+                temporaryFolder: StorageUpkeep.userTemporaryFolder(),
                 turnCheckpointStore: StateStore.shared,
                 turnCheckpointRetentionDays: TurnCheckpointEngine.defaultRetentionDays
             )
@@ -222,10 +227,12 @@ enum StorageUpkeep {
         var transcriptBytesTrimmed: Int64?
         /// Disposable `~/.cache/Cantrip` entries evicted by TTL or size cap.
         var disposableCaches: DisposableCacheReport?
+        /// Leftover `tmp.*` and `cantrip-verify-home-*` folders in the user's temporary folder.
+        var temporaryFolders: DisposableCacheReport?
 
         enum Category: String, CaseIterable {
             case sessions, transcriptImages, worktrees, worktreeBuildOutput, agentBuildFolders, checkoutBuildOutput,
-                 orphanedBuildFolders, packageCaches, simulators, disposableCaches
+                 orphanedBuildFolders, packageCaches, simulators, disposableCaches, temporaryFolders
 
             var label: String {
                 switch self {
@@ -239,6 +246,7 @@ enum StorageUpkeep {
                 case .packageCaches: return "package caches"
                 case .simulators: return "simulators"
                 case .disposableCaches: return "disposable caches"
+                case .temporaryFolders: return "temporary folders"
                 }
             }
         }
@@ -248,7 +256,7 @@ enum StorageUpkeep {
         var bytesRemoved: Int64 {
             sessionBytesRemoved + (transcriptBytesTrimmed ?? 0) + worktreeBytesRemoved + worktreeOutputBytesRemoved
                 + (simulators?.bytesRemoved ?? 0) + (caches?.bytesRemoved ?? 0)
-                + (disposableCaches?.bytesRemoved ?? 0)
+                + (disposableCaches?.bytesRemoved ?? 0) + (temporaryFolders?.bytesRemoved ?? 0)
         }
 
         func categoryBytes() -> [String: Int64] {
@@ -256,7 +264,8 @@ enum StorageUpkeep {
                                             .worktrees: worktreeBytesRemoved,
                                             .worktreeBuildOutput: worktreeOutputBytesRemoved,
                                             .simulators: simulators?.bytesRemoved ?? 0,
-                                            .disposableCaches: disposableCaches?.bytesRemoved ?? 0]
+                                            .disposableCaches: disposableCaches?.bytesRemoved ?? 0,
+                                            .temporaryFolders: temporaryFolders?.bytesRemoved ?? 0]
             for removal in caches?.removed ?? [] {
                 let category = removal.category.flatMap(Category.init(rawValue:)) ?? .agentBuildFolders
                 bytes[category, default: 0] += removal.bytes
@@ -301,10 +310,15 @@ enum StorageUpkeep {
                 let count = disposable.removed.count == 1 ? "1 disposable cache item" : "\(disposable.removed.count) disposable cache items"
                 parts.append("\(count) (\(StorageUpkeep.format(disposable.bytesRemoved)))")
             }
+            if let folders = temporaryFolders, !folders.removed.isEmpty {
+                let count = folders.removed.count == 1 ? "1 temporary folder" : "\(folders.removed.count) temporary folders"
+                parts.append("\(count) (\(StorageUpkeep.format(folders.bytesRemoved)))")
+            }
             var text = parts.isEmpty
                 ? (dryRun ? "Nothing to clean up right now." : "Nothing needed cleaning up.")
                 : (dryRun ? "Would remove " : "Removed ") + parts.joined(separator: " and ") + "."
             let failed = errors.count + (simulators?.errors.count ?? 0) + (caches?.errors.count ?? 0) + (disposableCaches?.errors.count ?? 0)
+                + (temporaryFolders?.errors.count ?? 0)
             if failed > 0 { text += " \(failed) could not be removed." }
             return text
         }
@@ -471,6 +485,10 @@ enum StorageUpkeep {
         }
         if let disposable = c.disposableCaches {
             report.disposableCaches = sweepDisposableCaches(disposable, now: c.now, dryRun: dryRun, log: log)
+        }
+        if let folder = c.temporaryFolder {
+            report.temporaryFolders = sweepTemporaryFolders(folder, c, keeping: report.worktreesKept.map(\.path),
+                                                            dryRun: dryRun, log: log)
         }
         if let checkpointStore = c.turnCheckpointStore {
             let pruned = TurnCheckpointEngine.pruneExpired(

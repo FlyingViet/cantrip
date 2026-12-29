@@ -32,7 +32,7 @@ SWIFT_FILTER = "|".join([
     "HomeFTS5RetrievalXCTests", "ContextCheckpointXCTests", "SteeringNoteDeliveryXCTests", "DeployHoldXCTests",
     "ReleaseTrainXCTests", "ChildTabTrainXCTests", "DoneWhenGradingXCTests", "DoneWhenEvidenceXCTests", "DoneWhenLandingXCTests",
     "HandoffDependencyXCTests", "HandoffReleaseXCTests", "ChildTabWaitQueueXCTests", "ClosedTabUpcomingXCTests", "ChildTabKeepOpenXCTests",
-    "SmartTierRoutingXCTests", "HomeRunBlobCleanupXCTests", "StorageUpkeepMainThreadXCTests", "SimulatorPoolIdleXCTests",
+    "SmartTierRoutingXCTests", "HomeRunBlobCleanupXCTests", "StorageUpkeepMainThreadXCTests", "TemporaryFolderSweepXCTests", "SimulatorPoolIdleXCTests",
     "MainThreadWorkXCTests", "GatesApprovalXCTests", "GateBusyLimitXCTests", "GatePackageClonesXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",
     "TabModelCLIXCTests", "TabChecksXCTests",
     "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests", "ReplyCheckpointsXCTests",
@@ -138,7 +138,8 @@ def run_swift_host(root: Path, work: Path) -> dict:
     for match in re.finditer(r"Test Case '-\[\w+\.(\w+) (\w+)\]' (passed|failed)", text):
         entry = classes.setdefault(match.group(1), {"passed": 0, "failed": 0})
         entry[match.group(3)] += 1
-    artifacts = {"classes": classes}
+    artifacts = {"classes": classes,
+                 "temporary_folder_sweep": re.findall(r"^temporary folder sweep.*kept$", text, re.M)}
     missing = []
     for name in TRACE_FILES:
         try:

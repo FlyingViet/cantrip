@@ -282,18 +282,18 @@ test-backend-commands:
 test-storage-upkeep:
 	@BIN="/tmp/cantrip-storage-upkeep-tests-$$$$"; H="$$TEST_HOME"; \
 	trap 'rm -f "$$BIN"' EXIT; \
-	swiftc Sources/Cantrip/StorageUpkeep.swift Sources/Cantrip/BuildCaches.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/SimulatorPool.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Tests/StorageUpkeepTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
+	swiftc Sources/Cantrip/StorageUpkeep.swift Sources/Cantrip/BuildCaches.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/SimulatorPool.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Sources/Cantrip/StorageUpkeep+TemporaryFolders.swift Tests/StorageUpkeepTests/StandIns.swift Tests/StorageUpkeepTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 # A fake simctl and a temporary state folder; no real simulator is touched.
 test-build-caches:
 	@BIN="/tmp/cantrip-build-cache-tests-$$$$"; H="$$TEST_HOME"; \
 	trap 'rm -f "$$BIN"' EXIT; \
-	swiftc Sources/Cantrip/BuildCaches.swift Sources/Cantrip/StorageUpkeep.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/SimulatorPool.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Tests/BuildCacheTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
+	swiftc Sources/Cantrip/BuildCaches.swift Sources/Cantrip/StorageUpkeep.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/SimulatorPool.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Sources/Cantrip/StorageUpkeep+TemporaryFolders.swift Tests/StorageUpkeepTests/StandIns.swift Tests/BuildCacheTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 test-simulator-pool:
 	@BIN="/tmp/cantrip-simulator-pool-tests-$$$$"; H="$$TEST_HOME"; \
 	trap 'rm -f "$$BIN"' EXIT; \
-	swiftc Sources/Cantrip/SimulatorPool.swift Sources/Cantrip/StorageUpkeep.swift Sources/Cantrip/BuildCaches.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Tests/SimulatorPoolTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
+	swiftc Sources/Cantrip/SimulatorPool.swift Sources/Cantrip/StorageUpkeep.swift Sources/Cantrip/BuildCaches.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Sources/Cantrip/StorageUpkeep+TemporaryFolders.swift Tests/StorageUpkeepTests/StandIns.swift Tests/SimulatorPoolTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 # Fake skills and repositories in a temporary home (the binary re-runs itself there); no network.
 test-skills:
