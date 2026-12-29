@@ -175,6 +175,8 @@ final class TestDevice {
             return endpoint
         }
         ClusterSettings.ownAddress = { "http://127.0.0.1:\(port)" }
+        // Also what is recorded a second after a turn ends: this process has no backend that is signed in.
+        ClusterSettings.signins = { [weak self] in self?.signins ?? [:] }
         ClusterSettings.probe = { [weak self] in
             // Only the first device can sign and has simulators.
             ClusterProbe(capabilities: ["macos", "backend:claude", TabMoves.capability] + (name == "desk-a" ? ["signing", "simulator"] : []) + ServiceRunner.shared.capabilities() + [StandbyFeed.capability] + (VoterStore.binary == nil ? [] : ["voter"]), signins: self?.signins ?? [:], details: ["address": "http://127.0.0.1:\(port)", "os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": self?.freeRamGB ?? 8])

@@ -688,6 +688,7 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         let cordoned = try await first("cordoned")
         _ = host.withKernel { try? $0.uncordon(self.other) }
         await room(8)
+        ClusterSettings.recordOwnSignins() // As a second after any turn ended: the sign-ins are still this device's own.
         let equal = try await first("again")
         XCTAssertEqual([off, best, isPrivate, pinned, measured, cordoned, equal], ["here", "there", "here", "here", "here", "here", "here"])
         print("TWO-DEVICES placement: off \(off), 3 against 8 GB free \(best), private \(isPrivate), pinned \(pinned), benchmark \(measured), cordoned \(cordoned), equal room \(equal)")

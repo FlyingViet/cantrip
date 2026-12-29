@@ -769,6 +769,16 @@ CONTRACTS = [
         ("Sources/Cantrip/ChildTabCoordinator.swift", "if failed.timedOut == true { return .timedOut(", "if false { return .timedOut("),
     ),
     Contract(
+        "contract-two-device-tests-own-signins",
+        "the probe and the later record of a backend's status read the same sign-ins, which the two-device tests replace; those tests' late write counts as made only when a kernel took it",
+        [("Sources/Cantrip/Cluster/ClusterSettings.swift", ["let signins = Self.signins()\n        let serves", "static func recordOwnSignins() {\n        let signins = Self.signins()"]),
+         ("Tests/ClusterHostTests/TwoDevices.swift", ["ClusterSettings.signins = { [weak self] in self?.signins ?? [:] }"]),
+         ("Tests/ClusterHostTests/ClusterTwoDevicesXCTests.swift", ["await room(8)\n        ClusterSettings.recordOwnSignins()"]),
+         ("Tests/ClusterHostTests/ClusterVotersTwoDevicesXCTests.swift", ["until: nil) }) != nil else {", 'XCTAssertThrowsError(try hold("later")'])],
+        ("Sources/Cantrip/Cluster/ClusterSettings.swift", "static func recordOwnSignins() {\n        let signins = Self.signins()",
+         "static func recordOwnSignins() {\n        let signins = ClusterProbe.signins(BackendStatusMonitor.shared.statuses)"),
+    ),
+    Contract(
         "contract-action-card-dialog-off-main",
         "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac",
         [("Sources/Cantrip/ActionBroker.swift", ["DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: prompt(card)) }", "var presencePrompt: @Sendable (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt"]),

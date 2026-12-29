@@ -166,6 +166,7 @@
   "suite-gate-timed-out": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GateTimedOutXCTests: the merge check on a real repository: a gate stopped at its limit times out and says so without the compiler's last words, a real failure beside it is the one reported, and a release train says so too"},
   "contract-gate-build-step": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "every gate command compiles a `swift test` first, under the step's own limit, and the gate's own command and limit stay what gates.json says"},
   "contract-gate-timed-out-is-shown": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a gate stopped at its limit is logged and noted as timed out on every way a child merges, and its card still waits for the user"},
+  "contract-two-device-tests-own-signins": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the probe and the later record of a backend's status read the same sign-ins, which the two-device tests replace; those tests' late write counts as made only when a kernel took it"},
   "contract-gates-approval-is-the-owners": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a merge asks for approval only of the version committed on its target branch, only the host raises the card, and the CLI refuses tabs, agents and hooks before it approves"},
   "contract-windows-test-hosts-skip-tailscale": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Windows test hosts are given a Tailscale answer instead of asking this computer's, and the settings test checks that it was used"},
   "contract-linux-member-unreadable-reply-is-no-answer": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Linux member reads a check-in's reply inside the step whose failure means no answer, so an empty or cut-off one is asked again; the packaged program is run against such replies by its test"},
@@ -1226,6 +1227,26 @@
     "suite-tab-checks-running",
     "suite-open-approvals",
     "contract-gate-timed-out-is-shown"
+   ]
+  },
+  {
+   "id": "two-device-tests-fail-by-chance",
+   "title": "Two two-device tests failed by chance: one read a device that had already stepped down as a late write by an old main device, the other lost its test sign-in to the real status record a second after a turn",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "n/a",
+    "clients": "n/a",
+    "evidence": "2026-12-29: both reproduced at will: waiting until the old main device had stepped down makes the late write raise nothing (its helper dropped the missing kernel), and two seconds after the last turn desk-a's sign-in had gone from verified to unknown and the tab went to desk-b. Fixed, the voters test passed 12 of 12 runs and the placement test 20 of 20; with either fix taken out its test fails. A write acknowledged on a retired kernel was looked for in 3,000 rounds and never found; deleting the kernel outside its lock is caught."
+   },
+   "obligations": [
+    "suite-cluster-two-devices",
+    "suite-cluster-voters-two-devices",
+    "suite-cluster-host",
+    "contract-two-device-tests-own-signins"
    ]
   },
   {

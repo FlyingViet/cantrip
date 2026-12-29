@@ -20,10 +20,10 @@ class TwoDevicesTestCase: XCTestCase {
             try FileManager.default.createDirectory(at: dir.appendingPathComponent("b"), withIntermediateDirectories: true)
             let s = AppSettings.shared
             let before = (s.copilotPath, s.claudePath, s.codexPath, s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork, s.claudeWorkdir)
-            let hooks = (ClusterSettings.probe, ClusterSettings.confirmOwner, ClusterSettings.checkBackend, TabMoves.shared.fleet, TabMoves.shared.leases)
+            let hooks = (ClusterSettings.signins, ClusterSettings.probe, ClusterSettings.confirmOwner, ClusterSettings.checkBackend, TabMoves.shared.fleet, TabMoves.shared.leases)
             restore = {
                 (s.copilotPath, s.claudePath, s.codexPath, s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork, s.claudeWorkdir) = before
-                (ClusterSettings.probe, ClusterSettings.confirmOwner, ClusterSettings.checkBackend, TabMoves.shared.fleet, TabMoves.shared.leases) = hooks
+                (ClusterSettings.signins, ClusterSettings.probe, ClusterSettings.confirmOwner, ClusterSettings.checkBackend, TabMoves.shared.fleet, TabMoves.shared.leases) = hooks
             }
             ClusterHost.shared.eraseForTests()
             ClusterSettings.confirmOwner = { _ in true }

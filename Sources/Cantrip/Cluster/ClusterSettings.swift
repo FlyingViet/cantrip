@@ -23,9 +23,12 @@ enum ClusterSettings {
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
+    /// The AI backends this Mac is signed in to. The full probe and every later change of a backend's
+    /// status record the same ones; tests replace it.
+    static var signins: () -> [String: SigninState] = { ClusterProbe.signins(BackendStatusMonitor.shared.statuses) }
     /// What this Mac can do; tests replace it.
     static var probe: () async -> ClusterProbe = {
-        let signins = ClusterProbe.signins(BackendStatusMonitor.shared.statuses)
+        let signins = Self.signins()
         let serves = RemoteControlServer.activeServer?.activePort != nil
         let lanPort = AppSettings.shared.remoteLANStatus?.port
         return await Task.detached(priority: .utility) {
@@ -437,8 +440,8 @@ enum ClusterSettings {
         }
     }
 
-    private static func recordOwnSignins() {
-        let signins = ClusterProbe.signins(BackendStatusMonitor.shared.statuses)
+    static func recordOwnSignins() {
+        let signins = Self.signins()
         _ = host.withKernel { k in
             guard let id = k.coordinatorId, let d = k.device(id), d.signins != signins else { return }
             let caps = d.capabilities.filter { !$0.hasPrefix("backend:") } + signins.filter { $0.value == .verified }.map { "backend:\($0.key)" }
