@@ -120,7 +120,8 @@
   "exec-witness-smoke-accepts-a-good-image": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the witness image's real start-up test (Witness/smoke.sh), with docker stubbed, accepts an image whose programs answer as the real ones do and refuses one whose store doesn't start, that runs as root or that speaks another protocol; negative control: the script as it was, reading only standard output, refuses the good image"},
   "exec-cluster-commands-reach-the-app": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "every cluster command the app's own help lists is sent to the app by the real cantrip script; negative control: the list as it was sends join, leave and service to an agent"},
   "exec-release-build-carries-stamp": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real release-mac.sh, with compiling and signing stubbed, makes an app that --check-app verifies and refuses sources without a stamp; negative controls: the script without the gate's steps, without the build record, and without the cluster store"},
-  "diff-streaming-ui-gate-ignores-load": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real iOS streaming UI gate script gives the wanted verdict for 10 recorded or altered runs: hitch time and frozen-frame runs (which follow machine load) never fail it; anchor drift, scroll jumps and reversals, flicker, blank spans, a crash and a probe that never ran do"},
+  "contract-no-ui-smoothness-gate": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the gates file, its scheduling, the Makefile and the TestFlight workflow name no UI smoothness gate, and no UI test file is one; each removed piece put back is found"},
+  "recorded-streaming-reply-behaviour": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the behaviour the removed UI smoothness tests also checked, as unit tests that wait on state: a dropped stream resumes with its last event ID and ends as the final text and card in a real text view, the status line follows the stream, progress never opens the reasoning section, and scrolling keeps its place while a reply streams or a cold tab opens"},
   "contract-home-run-blob-prune-deferred": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "deleteSession queues the unreferenced-blob cleanup instead of running it inline, and a session event's blob is stored inside the transaction that references it"},
   "suite-gate-package-clones": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GatePackageClonesXCTests: the real cleanup keeps a SwiftPM folder that a gate snapshot points into, or that a snapshot or worktree has a used copy of, and removes an unused one; a real gate run restores missing package files before it builds, puts a gate off as this Mac's problem when nobody has the package, and still fails a code error"},
   "contract-cleanup-asks-who-uses-package-clones": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the cleanup asks who uses a checkout's SwiftPM folder before removing it, clones are repaired to use their own files, and gate runs restore packages first"},
@@ -1110,12 +1111,12 @@
    "obligations": ["suite-smart-tier-routes-unpinned", "contract-smart-tier-inherited-pin-not-owner-pin"]
   },
   {
-   "id": "ios-streaming-ui-gate-failed-on-machine-load",
-   "title": "The iOS streaming UI gate failed working builds when the Mac was busy: its 10 ms/s streaming hitch limit, 60 ms/s full-run limit and frozen-run limit follow machine load. Commit 3c39862d measured 11.05 ms/s loaded and 6.18 quiet; 9e940462 measured 12.01 and 6.83. Removed as pass/fail by the owner's decision on 2026-12-21; the numbers are still logged. No obligation covered them. Don't restore them",
+   "id": "ios-ui-smoothness-tests-depend-on-the-machine",
+   "title": "The iOS UI smoothness tests failed on a busy or different Mac and blocked merges and TestFlight uploads. Removed by the owner's decision on 2026-12-29, with their gate, Makefile target, TestFlight step and in-app probe; what they checked that isn't timing is covered by unit tests. Don't add them back",
    "refs": {"handoffs": [], "commits": []},
    "status": "fixed",
-   "install": {"host": "n/a", "clients": "n/a", "evidence": "2026-12-21: in 44 saved runs of this gate's streaming test the checks kept as pass/fail don't follow load: at 38.72 and 63.97 ms/s there was no drift, reversal, jump, flicker or blank span. The gate's 180 s limit on the UI test also followed load: five runs on 2026-12-19 whose UI test passed were failed by it, so it is now a 420 s hang limit. The only other hits are one scroll jump in each of three runs of a 2026-12-16 work in progress, one of them on a quiet Mac (6.77 ms/s). Script tests pass (28), including synthetic recordings through the real analyzer: a blank span and a scroll jump fail, a frozen stretch passes. Negative controls: the hitch limit put back fails the two loaded runs; a gate that fails nothing misses all seven defects."},
-   "obligations": ["diff-streaming-ui-gate-ignores-load"]
+   "install": {"host": "n/a", "clients": "n/a", "evidence": "2026-12-29: broken implementations, caught: a reconnect without its last event ID fails the dropped-stream test (no IDs where 40 and 41 were expected), a status line that never updates fails the status test, and a reasoning section that opens after its first step fails the reasoning test at each of five steps (295 to 512 pt against 118 pt closed). The removed gate's name, Makefile target, TestFlight step and a UI test put back are each found. No longer checked, because it needs recorded frames: flicker, blank spans and jumps in a screen recording, and hitch, stall and frame numbers."},
+   "obligations": ["contract-no-ui-smoothness-gate", "recorded-streaming-reply-behaviour"]
   },
   {
    "id": "home-run-retire-scans-blobs-on-main-thread",
@@ -2950,6 +2951,14 @@
   {
    "id": "island-grass-toys-unproven-in-stamp",
    "reason": "2026-12-20: its entry was retired with the island."
+  },
+  {
+   "id": "diff-streaming-ui-gate-ignores-load",
+   "reason": "2026-12-29: the owner had the iOS UI smoothness tests and the gate script it judged removed. contract-no-ui-smoothness-gate keeps them out; recorded-streaming-reply-behaviour covers what they checked that isn't timing."
+  },
+  {
+   "id": "ios-streaming-ui-gate-failed-on-machine-load",
+   "reason": "2026-12-29: that gate no longer exists; ios-ui-smoothness-tests-depend-on-the-machine replaces this entry."
   }
  ]
 }

@@ -23,7 +23,7 @@ import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location("smoothness", Path(__file__).with_name("ui-smoothness-fixture-host.py"))
+spec = importlib.util.spec_from_file_location("remote_fixture_host", Path(__file__).with_name("remote-fixture-host.py"))
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 

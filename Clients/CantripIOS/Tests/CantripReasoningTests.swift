@@ -250,6 +250,42 @@ final class CantripReasoningTests: XCTestCase {
         #endif
     }
 
+    #if os(iOS)
+    /// Steps and summaries that arrive while a turn runs change the closed row's title, never open it.
+    func testLiveProgressNeverOpensTheClosedReasoningSection() async throws {
+        func view(steps: Int, open: Bool = false) throws -> CantripInlineTurnReasoningDisclosure {
+            let reasoning = (0..<steps).map { ["number": $0 + 1, "title": "Step \($0 + 1)", "text": "What this step found.",
+                                               "timestamp": 10 + $0] as [String: Any] }
+            let message = try JSONDecoder().decode(CantripRemoteMessage.self, from: JSONSerialization.data(withJSONObject: [
+                "id": "progress", "role": "assistant", "text": "", "thinking": "", "activities": [String](), "createdAt": 1,
+                "reasoning": reasoning] as [String: Any]))
+            let activity = CantripTurnActivityModel.make(message: message, sessionID: "s", foldedConsultations: [], streaming: true,
+                                                         isLocalPrivate: false)
+            XCTAssertEqual(activity.timeline.last?.title, "Step \(steps)")
+            return CantripInlineTurnReasoningDisclosure(message: message, sessionID: "s", remote: CantripRemoteModel(), streaming: true,
+                                                        activityModel: activity, initiallyExpanded: open)
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        defer { window.isHidden = true }
+        let size = CGSize(width: 393, height: CGFloat.greatestFiniteMagnitude)
+        let host = UIHostingController(rootView: try view(steps: 1))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        let closed = host.sizeThatFits(in: size).height
+        for steps in 2...6 {
+            host.rootView = try view(steps: steps)
+            host.view.layoutIfNeeded()
+            await Task.yield()
+            XCTAssertEqual(host.sizeThatFits(in: size).height, closed, accuracy: 1, "Opened by progress at step \(steps)")
+        }
+        let opened = UIHostingController(rootView: try view(steps: 6, open: true))
+        XCTAssertGreaterThan(opened.sizeThatFits(in: size).height, closed + 100, "An open section is taller, so the check can tell")
+    }
+    #endif
+
     func testReasoningScreenshotsAtPhoneWidth() async throws {
         let artifactDirectory = ProcessInfo.processInfo.environment["TEST_RUNNER_REASONING_ARTIFACT_DIR"]
         guard let artifactDirectory, !artifactDirectory.isEmpty else {

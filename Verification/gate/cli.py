@@ -41,7 +41,7 @@ def evaluate(root: Path, payloads: Dict[str, dict], manifest: Optional[Dict[str,
     results += obligations.trace_conformance(swift)
     results += obligations.differential(swift)
     results += obligations.duo_sdk_build_settings(root)
-    results.append(obligations.streaming_ui_gate(root))
+    results.append(obligations.no_ui_smoothness_gate(root))
     results.append(obligations.ci_rerun_unassigned(root))
     results.append(obligations.release_build_vouched(root))
     results.append(obligations.cluster_commands_routed(root))

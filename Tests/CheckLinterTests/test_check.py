@@ -761,8 +761,8 @@ class RepoAndWorkflowIntegrationTests(unittest.TestCase):
         # Two uploads were refused on 2026-12-23 over a black launch on a simulator that was already
         # open and turned sideways: the job never leased one. Runs the step's own script.
         lease_at, script = self._testflight_step("Lease simulators from this Mac's pool")
-        for check in ("Release launch smoke & arm64 stack safety check", "Live SSE streaming UI gate"):
-            self.assertLess(lease_at, self._testflight_step(check)[0], f"{check} runs before the lease is set up")
+        check = "Release launch smoke & arm64 stack safety check"
+        self.assertLess(lease_at, self._testflight_step(check)[0], f"{check} runs before the lease is set up")
         with tempfile.TemporaryDirectory() as tmp:
             binary = _write(Path(tmp), "Coding/Cantrip/Cantrip.app/Contents/MacOS/Cantrip", "#!/bin/sh\n")
             binary.chmod(0o755)

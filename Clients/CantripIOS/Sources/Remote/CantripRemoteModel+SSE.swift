@@ -188,11 +188,6 @@ extension CantripRemoteModel {
         guard selectedSessionID == expectedSessionID else { return }
         switch event {
         case .textDelta(_, let payload):
-            #if DEBUG && os(iOS)
-            if CantripSmoothnessProbe.isEnabled {
-                CantripSmoothnessProbe.shared.setStreamingActive(true)
-            }
-            #endif
             guard payload.sessionID == expectedSessionID else { return }
             if holdForSSEResync(payload, sessionID: expectedSessionID) { return }
             guard var session = detailCache[expectedSessionID] ?? selectedSession,
@@ -369,11 +364,6 @@ extension CantripRemoteModel {
             }
 
         case .turnComplete(_, let payload):
-            #if DEBUG && os(iOS)
-            if CantripSmoothnessProbe.isEnabled {
-                CantripSmoothnessProbe.shared.setStreamingActive(false)
-            }
-            #endif
             guard payload.sessionID == expectedSessionID else { return }
             if let mid = payload.messageID {
                 unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(mid)

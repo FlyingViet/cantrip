@@ -355,7 +355,7 @@ final class CantripStreamAppendTests: XCTestCase {
 
     /// For the record: what a frame of a reveal costs in the text view itself, replacing its whole
     /// contents and appending. Nothing is asserted about the times. The Mac view appends; the
-    /// iPhone view doesn't, and its numbers here are why (with the smoothness probe).
+    /// iPhone view doesn't, and its numbers here are why.
     func testWhatARevealFrameCostsInTheTextView() {
         let long = (0..<12).map { _ in markdown }.joined(separator: "\n\n")
         let text = CantripRichText.attributed(long, style: style)

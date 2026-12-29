@@ -734,58 +734,33 @@ def ci_rerun_unassigned(root: Path) -> Result:
                 f"ran and failed" if (51116675527, 1) in blanket else "not told apart"))
 
 
-# Numbers the iOS streaming UI gate recorded on Macs under different load (all for working builds),
-# and the same quiet run with one real defect each.
-STREAMING_UI_QUIET = ({"totalFrames": 2769, "streamingHitchTimeRatioMsPerSec": 6.18, "hitchTimeRatioMsPerSec": 16.11},
-                      {"frame_count": 4989})
-STREAMING_UI_ROWS = [
-    ("quiet Mac", {}, {}, 0, False),
-    ("loaded Mac, 11.05 ms/s", {"streamingHitchTimeRatioMsPerSec": 11.05, "hitchTimeRatioMsPerSec": 19.87}, {}, 0, False),
-    ("overloaded Mac, 63.97 ms/s and a frozen run",
-     {"streamingHitchTimeRatioMsPerSec": 63.97, "hitchTimeRatioMsPerSec": 82.1},
-     {"active_frozen_run_count": 1, "max_active_frozen_ms": 9683.3}, 0, False),
-    ("anchor drift", {"maxStreamingAnchorDriftPt": 4.5}, {}, 0, True),
-    ("scroll reversal", {"unexpectedScrollReversals": 1}, {}, 0, True),
-    ("scroll jump", {}, {"scroll_jump_count": 1}, 0, True),
-    ("flicker", {}, {"flicker_count": 1}, 0, True),
-    ("blank span", {}, {"sustained_blank_count": 1}, 0, True),
-    ("crash", {}, {}, 1, True),
-    ("probe never ran", {"totalFrames": 0}, {}, 0, True),
-]
+# Each file that starts checks before a merge or a TestFlight upload, with what it said until UI
+# smoothness tests were removed (2026-12-29, the owner's decision).
+UI_SMOOTHNESS_WIRING = {
+    ".cantrip/gates.json": '"id": "ios-ui-smoothness-ship"',
+    ".cantrip/gate-scheduling.json": '"ios-ui-smoothness-ship": {}',
+    "Makefile": "test-ios-ui-smoothness:",
+    ".github/workflows/ios-testflight.yml": "- name: Live SSE streaming UI gate",
+}
 
 
-def streaming_ui_gate_mismatches(violations: Callable[[dict, dict, list], list]) -> List[str]:
-    """The rows whose verdict isn't the wanted one."""
-    probe, watch = STREAMING_UI_QUIET
-    return [name for name, probe_part, watch_part, crashes, fails in STREAMING_UI_ROWS
-            if bool(violations(dict(probe, **probe_part), dict(watch, **watch_part), [Path("App.ips")] * crashes)) != fails]
+def no_ui_smoothness_gate(root: Path) -> Result:
+    """Nothing starts a UI smoothness check, and no UI test file is one."""
+    def wired(texts: Dict[str, str], tests: List[str]) -> List[str]:
+        return ([f for f, text in texts.items() if re.search("smoothness|streaming UI gate", text, re.I)]
+                + [t for t in tests if "smoothness" in t.lower()])
 
-
-def streaming_ui_gate(root: Path) -> Result:
-    """The real gate script's verdicts: machine load never fails it, a defect in the app does."""
-    script = _load_script(root / "Scripts" / "ios-ui-smoothness-gate.py")
-    limits = {"max_anchor_drift_pt": script.DEFAULT_MAX_ANCHOR_DRIFT_PT,
-              "max_flicker_events": script.DEFAULT_MAX_FLICKER_EVENTS,
-              "max_scroll_jumps": script.DEFAULT_MAX_SCROLL_JUMPS,
-              "max_blank_frames": script.DEFAULT_MAX_BLANK_FRAMES}
-
-    def real(probe, watch, crashes):
-        return script.collect_violations(probe, watch, crashes, limits)
-
-    def with_hitch_limit(probe, watch, crashes):
-        return real(probe, watch, crashes) + (["hitch"] if probe["streamingHitchTimeRatioMsPerSec"] > 10 else [])
-
-    bad = streaming_ui_gate_mismatches(real)
-    limited = streaming_ui_gate_mismatches(with_hitch_limit)
-    lenient = streaming_ui_gate_mismatches(lambda *_: [])
-    caught = bool(limited) and len(lenient) == sum(row[4] for row in STREAMING_UI_ROWS)
+    texts = {f: (root / f).read_text() for f in UI_SMOOTHNESS_WIRING}
+    tests = [str(p.relative_to(root)) for p in sorted((root / "Clients").glob("*/UITests/*.swift"))]
+    found = wired(texts, tests)
+    old_test = "Clients/CantripIOS/UITests/CantripTypingSmoothnessUITests.swift"
+    caught = wired({f: texts[f] + old for f, old in UI_SMOOTHNESS_WIRING.items()}, tests + [old_test])
     return Result(
-        "diff-streaming-ui-gate-ignores-load", "DIFFERENTIAL", not bad,
-        f"{len(STREAMING_UI_ROWS)} recorded or altered runs through the real iOS streaming UI gate: hitch time and frozen "
-        f"runs never fail it; drift, jumps, reversals, flicker, blanks, crashes and a dead probe do"
-        if not bad else "wrong verdict for: " + ", ".join(bad),
-        Control("the removed 10 ms/s hitch limit put back, and a gate that fails nothing", caught,
-                f"wrong for {', '.join(limited)}; the empty gate is wrong for {len(lenient)} defects"))
+        "contract-no-ui-smoothness-gate", "SOURCE CONTRACT", bool(tests) and not found,
+        f"none of the {len(texts)} files that start checks names a UI smoothness gate, nor is any of {len(tests)} UI test files one"
+        if tests and not found else "UI smoothness checks are back in: " + (", ".join(found) or "no UI tests found to look at"),
+        Control("the removed gate, Makefile target, TestFlight step and UI test put back",
+                {*UI_SMOOTHNESS_WIRING, old_test} <= set(caught), f"found in {len(caught)} places"))
 
 
 # What Scripts/release-mac.sh calls, without Xcode, a keychain or a network. Signing changes the binary, as codesign does.

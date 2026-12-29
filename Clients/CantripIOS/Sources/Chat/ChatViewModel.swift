@@ -384,14 +384,6 @@ final class ChatViewModel: ObservableObject {
     }
 
     func syncRemoteTranscript() {
-        #if DEBUG && os(iOS)
-        let _probeStart = CantripSmoothnessProbe.isEnabled ? CACurrentMediaTime() : 0
-        defer {
-            if _probeStart > 0 {
-                CantripSmoothnessProbe.shared.recordPhase("syncTurns", ms: (CACurrentMediaTime() - _probeStart) * 1000)
-            }
-        }
-        #endif
         guard activeLane.usesCantripRemote else { return }
         let session = remote.selectedSession
         let syncKey = (

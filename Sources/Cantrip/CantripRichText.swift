@@ -1984,7 +1984,7 @@ struct CantripSelectableText: UIViewRepresentable {
             context.coordinator.sizes = [:]
             // The whole text, also for a reply being revealed. Appending to the storage as the Mac
             // view does (`CantripRichTextAppend.swift`) measured worse here: `sizeThatFits` lays a
-            // TextKit 2 text view out whole either way, and the smoothness probe saw more hitches.
+            // TextKit 2 text view out whole either way, and it dropped more frames.
             view.attributedText = text
         }
     }

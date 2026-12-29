@@ -504,12 +504,12 @@ final class SchedulingTieredGatesXCTests: XCTestCase {
         let repo = try makeRepo(
             gates: [
                 TieredCommandGate(id: "launch", label: "Launch", paths: ["src/**"], script: "Scripts/sim.sh"),
-                TieredCommandGate(id: "smoothness", label: "Smoothness", paths: ["src/**"], script: "Scripts/sim.sh"),
+                TieredCommandGate(id: "layout", label: "Layout", paths: ["src/**"], script: "Scripts/sim.sh"),
             ],
             scripts: ["sim.sh": script],
             scheduling: [
                 "launch": GateSchedule(lane: .build, simulator: true, simulatorDevice: "iPhone Duo"),
-                "smoothness": GateSchedule(lane: .build, simulator: true, simulatorDevice: "iPhone Duo"),
+                "layout": GateSchedule(lane: .build, simulator: true, simulatorDevice: "iPhone Duo"),
             ])
         let engine = try makeEngine()
         try trust(engine, repo)
@@ -549,15 +549,15 @@ final class SchedulingTieredGatesXCTests: XCTestCase {
         let report = try await runShip(engine, repo, TieredGateRunOptions(snapshot: true, parallel: true))
         XCTAssertTrue(report.passed, "\(report.entries.map(\.summary))")
         let launchOwner = try String(contentsOf: seen.appendingPathComponent("launch"), encoding: .utf8)
-        let smoothOwner = try String(contentsOf: seen.appendingPathComponent("smoothness"), encoding: .utf8)
+        let layoutOwner = try String(contentsOf: seen.appendingPathComponent("layout"), encoding: .utf8)
         XCTAssertNotNil(UUID(uuidString: launchOwner), "each gate leases as its own owner (CANTRIP_TAB_ID)")
-        XCTAssertNotNil(UUID(uuidString: smoothOwner))
-        XCTAssertNotEqual(launchOwner, smoothOwner, "two gates never lease as the same owner")
+        XCTAssertNotNil(UUID(uuidString: layoutOwner))
+        XCTAssertNotEqual(launchOwner, layoutOwner, "two gates never lease as the same owner")
         XCTAssertEqual(pool.leased.count, 2)
         XCTAssertEqual(Set(pool.leased.map(\.udid)).count, 2, "two gates running together never get the same Simulator")
         XCTAssertFalse(pool.everShared)
-        XCTAssertEqual(Set(pool.leased.map(\.owner)), [launchOwner, smoothOwner])
-        XCTAssertEqual(Set(pool.released), [launchOwner, smoothOwner], "each gate's lease ends with the gate")
+        XCTAssertEqual(Set(pool.leased.map(\.owner)), [launchOwner, layoutOwner])
+        XCTAssertEqual(Set(pool.released), [launchOwner, layoutOwner], "each gate's lease ends with the gate")
         XCTAssertTrue(pool.held.isEmpty)
 
         // No Simulator free in time: the gate is deferred before its clock starts, not failed.
@@ -654,14 +654,11 @@ final class SchedulingTieredGatesXCTests: XCTestCase {
             XCTAssertTrue(shipIDs.contains(id), "\(id) in gate-scheduling.json is not a ship gate")
             XCTAssertEqual(raw.validated, raw, "\(id)'s schedule has a part that would be dropped")
         }
-        XCTAssertEqual(scheduling.schedule(for: "ios-ui-smoothness-ship").effectiveLane, .serial,
-                       "its hitch numbers are informational, so it doesn't wait for a quiet Mac")
-        for id in ["ios-ui-smoothness-ship", "ios-release-launch-ship"] {
-            let schedule = scheduling.schedule(for: id)
-            XCTAssertTrue(schedule.usesSimulator, "\(id) leases its own Simulator")
-            XCTAssertNotNil(schedule.simulatorDevice)
-            XCTAssertNil(schedule.fleet)
-        }
+        let launch = scheduling.schedule(for: "ios-release-launch-ship")
+        XCTAssertEqual(launch.effectiveLane, .serial)
+        XCTAssertTrue(launch.usesSimulator, "the launch check leases its own Simulator")
+        XCTAssertNotNil(launch.simulatorDevice)
+        XCTAssertNil(launch.fleet)
     }
 
     // MARK: - 5. Gates on other fleet machines
@@ -1001,7 +998,7 @@ final class SchedulingTieredGatesXCTests: XCTestCase {
     // MARK: - The merge's side
 
     func testDeferredMergeNoteSaysItRetriesAndIsNotAFailureHold() {
-        let note = ChildTabMerge.deferredNote(label: "gates:ios-ui-smoothness-ship", detail: "mini stayed too busy for a timing gate")
+        let note = ChildTabMerge.deferredNote(label: "gates:ios-release-launch-ship", detail: "mini stayed too busy for a timing gate")
         XCTAssertTrue(note.hasPrefix("Waiting: "), "the merge stays in line (`isWaiting`) and is tried again")
         XCTAssertTrue(note.contains("tries again on its own"))
         XCTAssertFalse(note.contains("failed"))

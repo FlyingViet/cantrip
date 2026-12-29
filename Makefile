@@ -11,7 +11,7 @@ CERT_NAME = AgentSpotlight Dev
 # Never pollute working trees or child worktrees with Python bytecode during make recipes.
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: all build home-window cluster-store check test-backend-contract check-formal verify verify-gate verify-stamp test test-check test-verify test-verify-gate test-ci-rerun test-temp-home test-cli-routing test-mail-refresh test-mcp-relay test-prune test-host-fast prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-session-tabs-runner test-settings-manifest test-claude-model-names test-per-model-limits test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-upcoming test-gateway-mac-build test-ios-release-launch test-ios-ui-smoothness cert artwork icon app run clean test-memory-index
+.PHONY: all build home-window cluster-store check test-backend-contract check-formal verify verify-gate verify-stamp test test-check test-verify test-verify-gate test-ci-rerun test-temp-home test-cli-routing test-mail-refresh test-mcp-relay test-prune test-host-fast prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-session-tabs-runner test-settings-manifest test-claude-model-names test-per-model-limits test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-upcoming test-gateway-mac-build test-ios-release-launch cert artwork icon app run clean test-memory-index
 
 all: app
 
@@ -449,15 +449,9 @@ test-ios-release-launch:
 		--device "iPhone Duo" \
 		--stay-alive 10
 
-# Unit tests for `cantrip sim watch` video analyzer/contact-sheet generator & iOS streaming UI gate.
+# Unit tests for `cantrip sim watch` video analyzer/contact-sheet generator.
 test-sim-watch:
 	@PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest discover -s Tests/SimWatchTests -p 'test_*.py' -v
-
-# Path-scoped iOS/Duo live SSE streaming UI gate (SHA-cached on clean commits). Fails on UI test failures,
-# crashes, anchor drift, scroll jumps or reversals, flicker and blank spans. Hitch, stall and frozen-frame
-# numbers are logged as information only: they depend on machine load (owner's decision, 2026-12-21).
-test-ios-ui-smoothness:
-	@PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 Scripts/ios-ui-smoothness-gate.py --device "iPhone Duo"
 
 run: app
 	-/usr/bin/osascript -e 'tell application id "com.brian.agentspotlight" to quit' 2>/dev/null

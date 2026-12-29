@@ -1,4 +1,8 @@
 import Foundation
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import XCTest
 @testable import Hermes
 
@@ -911,5 +915,153 @@ final class CantripSSETests: XCTestCase {
         XCTAssertTrue(model.pendingRefreshAfterBusy, "turnComplete/messageUpdated arriving during mutation must queue follow-up refresh")
         model.isMutating = false
         XCTAssertFalse(model.pendingRefreshAfterBusy, "Clearing isMutating must consume pendingRefreshAfterBusy")
+    }
+
+    /// The stream drops mid-reply, and the answer ends while the app is away: the next connection names the
+    /// last event it saw, and the finished answer and its card replace the text shown so far, on screen too.
+    func testDroppedStreamResumesAfterTheLastEventAndShowsTheFinishedAnswerAndCard() async throws {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [SSEHomeRevisionURLProtocol.self]
+        let client = URLSession(configuration: cfg)
+        defer { client.invalidateAndCancel() }
+        let suite = "CantripReconnectTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let model = CantripRemoteModel(urlSession: client, servers: ServerProfiles(
+            kind: .cantrip, defaults: defaults,
+            credentials: ServerCredentialStore(read: { _ in nil }, write: { _, _ in }, remove: { _ in })))
+        let configured = await model.configure(url: "https://cantrip.example", pairingToken: "reconnect-token",
+                                               tailscaleOnly: true, startPollingImmediately: false)
+        XCTAssertTrue(configured)
+        model.appIsActive = true
+        defer { model.setAppActive(false); model.clearConfiguration() }
+
+        let tab = "e7a2cee3-0000-4000-8000-000000000021"
+        let prompt = "e7a2cee3-0000-4000-8000-000000000022", reply = "e7a2cee3-0000-4000-8000-000000000023"
+        let live = "The checks pass.\n\n```card\n{\"title\":\"Checks\""
+        let final = "The checks pass. Nothing else is open."
+        let lock = NSLock()
+        var ended = false
+        var lastEventIDs: [String?] = []
+        func session(messages: Bool) -> [String: Any] {
+            var answer: [String: Any] = ["id": reply, "role": "assistant", "text": ended ? final : "", "thinking": "",
+                                         "activities": [], "createdAt": 2]
+            if ended {
+                answer["completedAt"] = 3
+                let blocks: [[String: Any]] = [["type": "header", "title": "Checks"],
+                                               ["type": "keyValue", "rows": [["key": "Status", "value": "Passed"]]]]
+                answer["cards"] = [["id": "card-1", "type": "card", "blocks": blocks] as [String: Any]]
+            }
+            var s: [String: Any] = [
+                "id": tab, "title": "Project", "workdir": "/tmp", "isStreaming": !ended, "canResume": false,
+                "councilMode": false, "queuedCount": 0, "supportsSSE": true, "supportsPagedHistory": true,
+                "supportsSeqSync": true, "latestSeq": ended ? 45 : 40, "historyStartID": prompt,
+                "historyRevision": ended ? "r2" : "r1",
+            ]
+            if messages {
+                s["messages"] = [["id": prompt, "role": "user", "text": "Run the checks", "thinking": "",
+                                  "activities": [], "createdAt": 1] as [String: Any], answer]
+            }
+            return s
+        }
+        SSEHomeRevisionURLProtocol.handler = { request in
+            lock.lock(); defer { lock.unlock() }
+            func event(_ id: Int, _ name: String, _ payload: [String: Any]) throws -> (Int, Data) {
+                let data = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+                return (200, Data("id: \(id)\nevent: \(name)\ndata: \(data)\n\n".utf8))
+            }
+            switch request.url?.path {
+            case "/api/v1/sessions":
+                return (200, try JSONSerialization.data(withJSONObject: ["sessions": [session(messages: false)]]))
+            case "/api/v1/sessions/\(tab)":
+                return (200, try JSONSerialization.data(withJSONObject: ["session": session(messages: true)]))
+            case "/api/v1/sessions/\(tab)/events":
+                lastEventIDs.append(request.value(forHTTPHeaderField: "Last-Event-ID"))
+                if lastEventIDs.count == 1 {
+                    return try event(41, "textDelta", ["sessionID": tab, "messageID": reply, "delta": live, "offset": 0])
+                }
+                ended = true
+                return try event(45, "status", ["sessionID": tab, "isStreaming": false, "queuedCount": 0, "historyRevision": "r2",
+                                                "latestSeq": 45, "latestMessageID": reply, "latestTextLength": final.count])
+            default:
+                return (200, Data("{}".utf8))
+            }
+        }
+
+        let env = HermesEnv()
+        env.select(.cantrip)
+        let vm = ChatViewModel(env: env, remote: model, voice: VoiceController())
+        model.selectedSessionID = tab
+        await model.refresh()
+        for _ in 0..<500 where model.selectedSession?.transcript.last?.text != live {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        vm.syncRemoteTranscript()
+        XCTAssertEqual(vm.turns.last.map { CantripRichText.strippingHiddenProtocolFences($0.text, streaming: true) }, "The checks pass.")
+        for _ in 0..<1000 where model.selectedSession?.transcript.last?.text != final {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(lock.withLock { Array(lastEventIDs.prefix(2)) }, ["40", "41"], "A reconnect names the last event it saw")
+        let message = try XCTUnwrap(model.selectedSession?.transcript.last)
+        XCTAssertEqual(message.text, final)
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [prompt, reply])
+
+        vm.syncRemoteTranscript()
+        let turn = try XCTUnwrap(vm.turns.last)
+        XCTAssertFalse(turn.streaming)
+        XCTAssertEqual(turn.cards?.count, 1)
+        #if canImport(UIKit)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func host(_ message: CantripRemoteMessage, _ turn: ChatTurn) -> (UIWindow, UIHostingController<TurnView>) {
+            let window = UIWindow(windowScene: scene)
+            let controller = UIHostingController(rootView: TurnView(turn: turn, remote: model, cantripSessionID: tab,
+                                                                    remoteMessage: message))
+            window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            controller.view.layoutIfNeeded()
+            return (window, controller)
+        }
+        func texts(in view: UIView) -> [String] {
+            ((view as? UITextView).map { [$0.text ?? ""] } ?? []) + view.subviews.flatMap(texts)
+        }
+        var plainMessage = message, plainTurn = turn
+        plainMessage.cards = nil
+        plainTurn.cards = nil
+        let (window, shown) = host(message, turn)
+        let (plainWindow, plain) = host(plainMessage, plainTurn)
+        defer { window.isHidden = true; plainWindow.isHidden = true }
+        for _ in 0..<250 where !texts(in: shown.view).contains(final) { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(texts(in: shown.view), [final])
+        let size = CGSize(width: 393, height: CGFloat.greatestFiniteMagnitude)
+        XCTAssertGreaterThan(shown.sizeThatFits(in: size).height, plain.sizeThatFits(in: size).height + 40,
+                             "The card is drawn under the answer")
+        #endif
+    }
+
+    /// What a send says while the Mac hasn't started the reply, and that it goes away when the turn ends.
+    func testTheStatusLineShowsWhatTheStreamReportsUntilTheTurnEnds() throws {
+        let model = CantripRemoteModel()
+        let tab = UUID().uuidString, reply = UUID().uuidString
+        model.selectedSessionID = tab
+        model.apply(try JSONDecoder().decode(CantripRemoteSession.self, from: Data("""
+        {"id":"\(tab)","title":"Project","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,
+         "queuedCount":0,"messages":[{"id":"\(reply)","role":"assistant","text":"","thinking":"","activities":[]}]}
+        """.utf8)))
+        let env = HermesEnv()
+        env.select(.cantrip)
+        let vm = ChatViewModel(env: env, remote: model, voice: VoiceController())
+        vm.syncRemoteTranscript()
+        XCTAssertNil(vm.runStatusText)
+        model.applySSEEvent(.status(id: "11", .init(sessionID: tab, isStreaming: true, status: "Sending to Cantrip…", queuedCount: 0,
+                                                    historyRevision: nil, latestMessageID: nil, latestTextLength: nil)),
+                            expectedSessionID: tab)
+        vm.syncRemoteTranscript()
+        XCTAssertEqual(vm.runStatusText, "Sending to Cantrip…")
+        XCTAssertEqual(vm.turns.last?.streaming, true)
+        model.applySSEEvent(.turnComplete(id: "12", .init(sessionID: tab, messageID: reply, outcome: "completed", isStreaming: false,
+                                                          queuedCount: 0, historyRevision: nil)), expectedSessionID: tab)
+        vm.syncRemoteTranscript()
+        XCTAssertNil(vm.runStatusText)
     }
 }

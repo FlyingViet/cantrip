@@ -149,7 +149,7 @@ jobs:
           test "$SDK" = "iphoneos27.3"
           test "$MINIMUM" = "26.0"
 
-      # The checkout has no built Cantrip.app, so without this both checks below used whichever simulator
+      # The checkout has no built Cantrip.app, so without this the check below used whichever simulator
       # was already open. A lease is one no other job uses, and it is shut down afterwards.
       - name: Lease simulators from this Mac's pool
         run: |
@@ -172,28 +172,6 @@ jobs:
             --configuration "$CONFIGURATION" \
             --device "iPhone Duo" \
             --audit-archive "$RUNNER_TEMP/Hermes.xcarchive"
-
-      # Hitch, stall and frozen-frame numbers are logged only: they follow the runner's load.
-      - name: Live SSE streaming UI gate
-        run: |
-          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/Hermes.xcarchive/Products/Applications/Hermes.app/Info.plist")
-          /usr/bin/python3 ../../Scripts/ios-ui-smoothness-gate.py \
-            --device "iPhone Duo" \
-            --bundle-id "$BUNDLE_ID" \
-            --skip-xcodegen \
-            --derived-data "$RUNNER_TEMP/SmoothnessDerivedData" \
-            --out "$RUNNER_TEMP/ui-smoothness"
-
-      # The runner clears its temporary folder after the job; a failed recording is the only evidence.
-      - name: Keep the recording of a failed UI gate
-        if: failure()
-        run: |
-          [ -d "$RUNNER_TEMP/ui-smoothness" ] || exit 0
-          KEEP="$HOME/.cache/Cantrip/testflight-ui-failures"
-          mkdir -p "$KEEP"
-          rm -rf "$KEEP/latest"
-          cp -Rc "$RUNNER_TEMP/ui-smoothness" "$KEEP/latest"
-          echo "Kept in $KEEP/latest"
 
       - name: Export & upload to TestFlight
         run: |

@@ -70,11 +70,6 @@ struct HermesApp: App {
             openNotification()
         }
         #if DEBUG
-        .overlay(alignment: .topLeading) {
-            #if os(iOS)
-            CantripSmoothnessProbeOverlay()
-            #endif
-        }
         .task { await CantripUITestFixtures.pairRemoteIfRequested(remoteModel, env: env) }
         .task { await CantripUITestFixtures.recordLaunchTiming(remoteModel, splash: launchSplash) }
         .task { await CantripUITestFixtures.recordTabTiming(remoteModel) }

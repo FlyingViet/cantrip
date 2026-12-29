@@ -197,14 +197,6 @@ final class CantripTranscriptHostingCell: UICollectionViewCell {
     }
 
     func measureHeight(forWidth targetWidth: CGFloat) -> CGFloat? {
-        #if DEBUG
-        let _probeStart = CantripSmoothnessProbe.isEnabled ? CACurrentMediaTime() : 0
-        defer {
-            if _probeStart > 0 {
-                CantripSmoothnessProbe.shared.recordPhase("cellMeasure", ms: (CACurrentMediaTime() - _probeStart) * 1000)
-            }
-        }
-        #endif
         let safeWidth = max(1, targetWidth)
         if needsLayoutBeforeMeasure {
             needsLayoutBeforeMeasure = false
@@ -885,11 +877,6 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             layout.onWillApplyLayoutOffsetAdjustment = { [weak self] adjY in
                 self?.pendingLayoutOffsetAdjustmentY += adjY
             }
-            #if DEBUG
-            if CantripSmoothnessProbe.isEnabled {
-                CantripSmoothnessProbe.shared.resetForTranscriptMount()
-            }
-            #endif
         }
 
         /// Position cold opens at the bottom before UIKit dequeues any off-screen top rows.
@@ -993,11 +980,6 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
         private func performProgrammaticOffset(_ y: CGFloat, in cv: UICollectionView, animated: Bool = false) {
             let clamped = min(max(minOffsetY(in: cv), y), maxOffsetY(in: cv))
             guard abs(clamped - cv.contentOffset.y) > 0.25 else { return }
-            #if DEBUG
-            if CantripSmoothnessProbe.isEnabled && isUserActivelyScrolling(cv) && abs(clamped - cv.contentOffset.y) > 1.5 {
-                CantripSmoothnessProbe.shared.recordUnexpectedScrollReversal()
-            }
-            #endif
             isProgrammaticScroll = true
             defer {
                 if !animated { isProgrammaticScroll = false }
@@ -1163,23 +1145,6 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                 hasMeasuredContentBelow: hasMeasuredContentBelow
             )
 
-            #if DEBUG
-            if CantripSmoothnessProbe.isEnabled {
-                if activelyScrolling {
-                    // For streaming tail cells (`!hasMeasuredContentBelow`) or already-measured
-                    // visible cells starting at/below the top edge, any non-zero offset shift
-                    // would visibly push text under the reader's finger. (Top-straddling cells
-                    // with measured content below intentionally shift offset by `heightDelta`
-                    // during upward scroll so lower rows stay pixel-locked at 0 pt drift.)
-                    let isTailOrVisibleBelowTop = !hasMeasuredContentBelow || oldFrame.minY >= visibleTopY - 1
-                    if isTailOrVisibleBelowTop && (wasAlreadyMeasured || !hasMeasuredContentBelow) && oldFrame.maxY > visibleTopY + 1 {
-                        CantripSmoothnessProbe.shared.recordStreamingAnchorSample(offsetDriftPt: adj)
-                    }
-                } else if !followsBottom && !sendStage.isHoldingPromptAtTop && !hasMeasuredContentBelow && oldFrame.maxY > visibleTopY + 1 {
-                    CantripSmoothnessProbe.shared.recordStreamingAnchorSample(offsetDriftPt: adj)
-                }
-            }
-            #endif
             return adj
         }
 
@@ -1439,15 +1404,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             for idx in changedIndices {
                 let path = IndexPath(item: idx, section: 0)
                 guard let cell = cv.cellForItem(at: path) as? CantripTranscriptHostingCell else { continue }
-                #if DEBUG
-                let _bindStart = CantripSmoothnessProbe.isEnabled ? CACurrentMediaTime() : 0
-                #endif
                 cell.bind(row: newRows[idx], effectiveRevision: newRevs[idx], env: env, envSignature: envSignature)
-                #if DEBUG
-                if _bindStart > 0 {
-                    CantripSmoothnessProbe.shared.recordPhase("cellBind", ms: (CACurrentMediaTime() - _bindStart) * 1000)
-                }
-                #endif
             }
             if forceRebind {
                 CATransaction.begin()
@@ -1522,15 +1479,6 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                             in: cv
                         )
                     }
-                    #if DEBUG
-                    if CantripSmoothnessProbe.isEnabled {
-                        let afterScreenY = settledFrame.minY - cv.contentOffset.y
-                        CantripSmoothnessProbe.shared.recordPrependAnchorSample(
-                            beforeScreenY: anchor.visualY,
-                            afterScreenY: afterScreenY
-                        )
-                    }
-                    #endif
                 }
             }
             CATransaction.commit()
@@ -1833,11 +1781,6 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-            #if DEBUG
-            if CantripSmoothnessProbe.isEnabled {
-                CantripSmoothnessProbe.shared.setScrollingActive(true)
-            }
-            #endif
             userIsScrolling = true
             bottomFollow.beginUserDrag()
             userInteracted = true
@@ -1923,21 +1866,11 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !decelerate {
                 finishUserScroll(scrollView)
-                #if DEBUG
-                if CantripSmoothnessProbe.isEnabled {
-                    CantripSmoothnessProbe.shared.setScrollingActive(false)
-                }
-                #endif
             }
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             finishUserScroll(scrollView)
-            #if DEBUG
-            if CantripSmoothnessProbe.isEnabled {
-                CantripSmoothnessProbe.shared.setScrollingActive(false)
-            }
-            #endif
         }
 
         func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {

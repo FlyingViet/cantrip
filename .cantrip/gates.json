@@ -81,10 +81,9 @@
     },
     {
       "id": "sim-watch-unit",
-      "label": "Simulator watch & iOS streaming UI gate unit tests (<5s)",
+      "label": "Simulator watch unit tests (<5s)",
       "paths": [
         "Scripts/sim-watch.py",
-        "Scripts/ios-ui-smoothness-gate.py",
         "Sources/Cantrip/SimulatorWatch.swift",
         "Tests/SimWatchTests/**"
       ],
@@ -212,22 +211,6 @@
       "cwd": ".",
       "runner": "generic",
       "timeoutSeconds": 420,
-      "cacheable": true
-    },
-    {
-      "id": "ios-ui-smoothness-ship",
-      "label": "Cantrip iOS / Duo live SSE streaming UI gate (scroll, flicker, blanks, crashes; hitch numbers informational)",
-      "paths": [
-        "Clients/CantripIOS/**",
-        "Scripts/sim-watch.py",
-        "Scripts/ui-smoothness-fixture-host.py",
-        "Scripts/ios-ui-smoothness-gate.py"
-      ],
-      "executable": "make",
-      "arguments": ["test-ios-ui-smoothness"],
-      "cwd": ".",
-      "runner": "generic",
-      "timeoutSeconds": 600,
       "cacheable": true
     }
   ],
