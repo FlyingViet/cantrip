@@ -26,6 +26,8 @@ final class ClusterRelay: @unchecked Sendable {
         var timer: DispatchSourceTimer?
         var seen = Date.distantPast
         var busy: String?
+        /// It knew the names to look for when it said so.
+        var looked = false
     }
     private struct Transfer { var writer: String, reader: String, sizes: [String: Int] = [:] }
 
@@ -56,6 +58,10 @@ final class ClusterRelay: @unchecked Sendable {
 
     /// The protected process a device said it runs.
     func busy(_ device: String) -> String? { lock.withLock { devices[device]?.busy } }
+
+    /// Whether `busy` can be trusted. A device learns the names with its first answer, so what it says before that, or
+    /// before it asked at all, is nothing.
+    func knowsBusy(_ device: String) -> Bool { protected().isEmpty || isOnline(device) && lock.withLock { devices[device]?.looked == true } }
 
     // MARK: Calls
 
@@ -211,7 +217,7 @@ final class ClusterRelay: @unchecked Sendable {
             var d = devices[device] ?? Device()
             let old = d.waiter, changed = d.busy != busy
             d.timer?.cancel()
-            (d.waiter, d.seen, d.busy) = (send, Date(), busy)
+            (d.waiter, d.seen, d.busy, d.looked) = (send, Date(), busy, known)
             let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
             timer.schedule(deadline: .now() + (known ? waitSeconds : 0))
             timer.setEventHandler { [weak self] in self?.pollEnded(device) }

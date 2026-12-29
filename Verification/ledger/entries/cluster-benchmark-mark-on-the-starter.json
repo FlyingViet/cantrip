@@ -1,0 +1,19 @@
+{
+ "id": "cluster-benchmark-mark-on-the-starter",
+ "title": "A benchmark started over SSH marked the Mac that started it as well as the one it ran on, and a device that hadn't said whether it measures could get a service",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-28: ClusterTabRulesXCTests.testABenchmarkStartedOverSSHMarksTheDeviceItRunsOn and testADeviceThatHasNotLookedForABenchmarkIsNotTakenForAFreeOne. Negative controls seen: the old match counts all eight SSH, copy and fleet lines; trusting a device before its first look fails the second test. Limit: between queued runs nothing runs, so only an exclusive lease keeps a service away."
+ },
+ "obligations": [
+  "suite-cluster-tab-rules",
+  "suite-cluster-services",
+  "suite-cluster-services-two-devices"
+ ]
+}

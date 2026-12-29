@@ -72,13 +72,22 @@ final class ClusterRunner: @unchecked Sendable {
     var runningProcess: ([String]) -> String? = { protectedProcess($0) }
 
     /// The first of these names on any command line here, as the fleet's gate hold looks for them: a
-    /// benchmark's script runs under Python, whose own name says nothing. What can't be checked counts as running.
+    /// benchmark's script runs under Python, whose own name says nothing. A command this device only sends to
+    /// another one doesn't count: that one measures. What can't be checked counts as running.
     static func protectedProcess(_ names: [String], lines: () -> String? = { ProcessRunner.output("/bin/ps", ["-axo", "pid=,command="], timeout: 5) }) -> String? {
         guard !names.isEmpty else { return nil }
         guard let text = lines(), !text.isEmpty else { return "something this device couldn't check" }
         let own = "\(ProcessInfo.processInfo.processIdentifier) "
         let running = text.lowercased().split(separator: "\n").filter { !$0.drop { $0 == " " }.hasPrefix(own) }
-        return names.first { name in running.contains { $0.contains(name.lowercased()) } }
+        return names.first { name in
+            running.contains { line in line.range(of: name.lowercased()).map { !sends(line[..<$0.lowerBound]) } ?? false }
+        }
+    }
+
+    /// Whether what comes next on a command line belongs to another device: `ssh host …`, also inside a shell or
+    /// `cantrip fleet ssh`, and a copy up to the shell's next command.
+    private static func sends(_ before: Substring) -> Bool {
+        before.range(of: #"(^|[\s/;&|('"])(ssh\s|fleet (run|fanout)\s|(scp|sftp|rsync)\s[^;&|]*$)"#, options: .regularExpression) != nil
     }
     @MainActor var makeSession: (UUID) -> ChatSession = { ChatSession(id: $0) }
     @MainActor var manager: () -> SessionManager? = { RemoteControlServer.activeServer?.manager ?? HostServices.running?.manager }

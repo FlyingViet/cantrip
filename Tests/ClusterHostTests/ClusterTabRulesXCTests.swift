@@ -182,6 +182,22 @@ final class ClusterTabRulesXCTests: XCTestCase {
         XCTAssertEqual(check(), name)
     }
 
+    /// The Mac that starts a benchmark on another one over SSH isn't the one that measures.
+    func testABenchmarkStartedOverSSHMarksTheDeviceItRunsOn() {
+        func mark(_ line: String) -> String? { ClusterRunner.protectedProcess(["game_boot", "example_bench"]) { "  12 /usr/sbin/cfprefsd\n  14 \(line)\n" } }
+        let work = "rm -f /tmp/x.sock; M=~/Builds/x; cd $M && timeout 500 /opt/bin/python3 tools/example_bench.py run --exe $M/game_boot-1"
+        for sent in ["/usr/bin/ssh -F /tmp/lan.conf desk-b \(work)", "ssh desk-b \(work)", "/bin/zsh -c cd /tmp && ssh desk-b '\(work)'", "timeout 900 ssh desk-b \(work)",
+                     "/Apps/Cantrip fleet ssh desk-b -- \(work)", "/Apps/Cantrip fleet run --cap perf -- \(work)", "scp /tmp/example_bench.py desk-b:/tmp/",
+                     "/usr/bin/rsync -a desk-b:Builds/example_bench/ /tmp/out"] {
+            XCTAssertNil(mark(sent), sent)
+        }
+        // Control: what the other Mac's own list has, and what runs here although a copy or another device is part of it.
+        for here in ["zsh -c \(work)", "timeout 500 /opt/bin/python3 tools/example_bench.py run", "./clock game_boot-1 250 /tmp/clock.jsonl",
+                     "/bin/sh -c rsync -a desk-b:data /tmp/data; python3 example_bench.py", "python3 example_bench.py --copy-to ssh desk-b", "/usr/bin/ssh-agent -l example_bench"] {
+            XCTAssertNotNil(mark(here), here)
+        }
+    }
+
     // MARK: Leaving on purpose
 
     nonisolated static func carry(to coordinator: ClusterHost) -> ClusterMember.Transport {
@@ -217,6 +233,23 @@ final class ClusterTabRulesXCTests: XCTestCase {
     }
 
     // MARK: The relay
+
+    /// A coordinator that just started has heard heartbeats, but not whether anyone measures.
+    func testADeviceThatHasNotLookedForABenchmarkIsNotTakenForAFreeOne() async throws {
+        let cluster = TestCluster()
+        defer { cluster.tearDown() }
+        let b = try await cluster.join("desk-b"), relay = ClusterRelay(), id = b.agent.membership!.deviceId
+        (relay.host, relay.waitSeconds, relay.protected) = (cluster.host, 0.2, { ["example-bench"] })
+        XCTAssertFalse(relay.knowsBusy(id), "it never asked")
+        let first = try await ask(b, relay, "relay/poll", ["nonce": "n1"])
+        XCTAssertNil(relay.busy(id), "it doesn't know the names yet, so it says nothing")
+        XCTAssertFalse(relay.knowsBusy(id))
+        let payload = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data((first.json["payload"] as! String).utf8)) as? [String: Any])
+        _ = try await ask(b, relay, "relay/poll", ["nonce": "n2", "session": payload["session"]!, "seen": 0])
+        XCTAssertTrue(relay.knowsBusy(id), "control: it looked, and nothing runs")
+        relay.protected = { [] }
+        XCTAssertTrue(ClusterRelay().knowsBusy(id), "no names, nothing to wait for")
+    }
 
     private func ask(_ member: TestCluster.Member, _ relay: ClusterRelay, _ route: String, _ body: [String: Any], signer: TestCluster.Member? = nil) async throws -> (status: Int, json: [String: Any]) {
         try await member.ask(relay, route, body, signer: signer)

@@ -1,0 +1,8 @@
+{
+ "id": "cluster-benchmark-mark-on-the-starter-pending-install",
+ "entry": "cluster-benchmark-mark-on-the-starter",
+ "kind": "external wait",
+ "summary": "No installed host has the corrected benchmark mark yet.",
+ "evidence": "2026-12-28: not in an installed build.",
+ "closes_when": "The device that runs the cluster has a build with this change."
+}

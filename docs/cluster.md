@@ -265,6 +265,9 @@ can't read this device's private data; start one that needs it as a private tab.
 `workers.json` protects (`neverInterruptProcesses`, `gateOffload.protectedProcesses`,
 `gateOffload.exclusiveLeases`) and for exclusive cluster leases. The device checks once more itself, so
 one that started a moment ago counts. A benchmark on the main device also keeps tabs from coming home.
+A benchmark counts for the device it runs on: an `ssh`, `scp`, `rsync` or `cantrip fleet run` line that starts or copies one
+elsewhere doesn't mark the device it was typed on. A [service](#services-that-follow-health) doesn't move onto a device that is measuring, nor
+onto one that hasn't said yet whether it is. Between two queued runs nothing is running, so hold an exclusive lease for a series.
 
 If the connection drops during a move, the tab runs on exactly one device: before the hand-over the old
 one, after it the new one, which settles when it reconnects. Closing a tab that runs elsewhere brings its history home first.

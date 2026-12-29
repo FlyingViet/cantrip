@@ -249,6 +249,9 @@ final class ServiceKeeper {
         return host.withKernel { k in
             let devices = k.placementView()
             let offline = Set(devices.map(\.id).filter { $0 != me && silence($0) > 10_000 })
+            for d in devices where d.id != me && left[d.id] == nil && d.capabilities.contains(TabMoves.capability) && !relay.knowsBusy(d.id) {
+                left[d.id] = "hasn't said yet whether it runs a benchmark"
+            }
             return ClusterServices.choose(devices, name: name, d, offline: offline, exclusive: TabMoves.shared.exclusive(k, running: benchmark), not: left, only: only, prefer: prefer)
         } ?? .init(device: nil, reasons: [:])
     }
