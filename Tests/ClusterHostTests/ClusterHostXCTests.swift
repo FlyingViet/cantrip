@@ -31,6 +31,34 @@ final class ClusterHostXCTests: XCTestCase {
                            body: Data(body.utf8), now: now)
     }
 
+    /// A write that says it was made is in the kernel this device retires when it steps down: none
+    /// slips in after the last look at it, on a kernel whose files are gone.
+    func testNoWriteIsAcknowledgedOnceTheKernelIsRetired() throws {
+        for round in 0..<60 {
+            let host = ClusterHost(kernelPath: dir.appendingPathComponent("\(round)/kernel.sqlite").path,
+                                   keyStore: .file(dir.appendingPathComponent("\(round)/device-key.json")), deviceName: { "desk-a" })
+            let member = ClusterCrypto.generateDeviceKey()
+            let join = #"{"deviceId":"nas","name":"nas","publicKey":"\#(member.publicKey)","tier":"linux-member","roles":["executor","storage"],"nonce":"n1","protocol":1}"#
+            XCTAssertEqual(host.handle(method: "POST", path: "/cluster/v1/join", headers: [:], body: Data(join.utf8), now: 1).status, 202)
+            final class Written: @unchecked Sendable { let lock = NSLock(); var reasons: Set<String> = [] }
+            let written = Written(), started = DispatchSemaphore(value: 0), writers = DispatchGroup()
+            for writer in 0..<6 {
+                DispatchQueue.global().async(group: writers) {
+                    for n in 0... {
+                        let reason = "\(writer)-\(n)"
+                        guard (try? host.withKernel({ try $0.setHold(scope: "cluster", source: "person", reason: reason, until: nil) })) != nil else { break }
+                        written.lock.withLock { _ = written.reasons.insert(reason) }
+                        if n == 0 { started.signal() }
+                    }
+                }
+            }
+            started.wait()
+            let kept = try host.retireKernel { Set($0.holds(now: 2).map(\.reason)) }
+            writers.wait()
+            XCTAssertEqual(written.reasons.subtracting(kept), [], "round \(round): acknowledged, and in no kernel")
+        }
+    }
+
     func testSingleDeviceHasNoKernelAndTheSameHealthBody() throws {
         let host = makeHost()
         XCTAssertEqual(String(decoding: host.healthBody(), as: UTF8.self), #"{"protocol":1,"status":"ok"}"#)

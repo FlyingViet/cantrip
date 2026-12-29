@@ -121,7 +121,12 @@ final class ClusterVotersTwoDevicesXCTests: TwoDevicesTestCase {
         try await super.tearDown()
     }
 
-    private func hold(_ reason: String) throws { _ = try host.withKernel { try $0.setHold(scope: "cluster", source: "person", reason: reason, until: nil) } }
+    /// Throws when it isn't written, also because this device has already stepped down and has no kernel left to write to.
+    private func hold(_ reason: String) throws {
+        guard try host.withKernel({ try $0.setHold(scope: "cluster", source: "person", reason: reason, until: nil) }) != nil else {
+            throw ClusterError(code: "no-cluster", message: "This device doesn't coordinate a cluster.", status: 404)
+        }
+    }
     private func reasons(_ k: ClusterKernel?) -> Set<String> { Set(k?.holds(now: ClusterSettings.now()).map(\.reason) ?? []) }
 
     func testTheOthersGoOnWhenTheMainDeviceOrTheWitnessIsLost() async throws {
@@ -172,6 +177,7 @@ final class ClusterVotersTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("this device to step down", seconds: 40) { !self.host.hasCluster && ClusterSettings.membership?.coordinatorId == self.other && ClusterSettings.member.online }
         XCTAssertTrue(SplitSnapshot.all(host, now: ClusterSettings.now()).isEmpty, "with voters nothing is changed alone")
         try await wait("three voters under desk-b", seconds: 60) { ((try? PrivateFile.read(ClusterVoting.Status.self, from: self.clusterOfB.appendingPathComponent("voter/status.json"))) ?? nil)?.isWhole == true }
+        XCTAssertThrowsError(try hold("later"), "nor once it has stepped down")
 
         // Now desk-b loses power, while a turn runs here.
         let mine = try newTab("runs-here")
