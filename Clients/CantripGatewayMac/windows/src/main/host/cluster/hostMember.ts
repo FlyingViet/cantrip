@@ -13,6 +13,7 @@ import type { Approver, SettingRow } from "./kernel";
 import { isSignedSetting } from "./kernel";
 import { memberAddress } from "./leader";
 import { MemberAgent, writePrivate, type Fetch, type Membership } from "./member";
+import type { Away } from "./reporting";
 import type { ProbeReport } from "./probe";
 import { type CopyMember, StandbyCopy } from "./standbyFeed";
 import { ClusterTrust } from "./trust";
@@ -173,6 +174,16 @@ export class HostMember extends MemberAgent implements CopyMember {
   /** Milliseconds since the coordinator answered; null when it hasn't since this start. */
   silence(): number | null {
     return this.heardAt === null ? null : performance.now() - this.heardAt;
+  }
+
+  /** Tells the coordinator that this PC restarts or sleeps, so nobody is told that it is gone. An older one doesn't know
+   *  the question, which changes nothing. Never takes longer than two seconds. */
+  async leaves(kind: Away): Promise<boolean> {
+    const m = this.membership();
+    if (!m?.cluster) return false;
+    const late = new Promise<null>((r) => setTimeout(() => r(null), 2_000).unref());
+    const reply = await Promise.race([this.signed(m, "POST", "/cluster/v1/away", JSON.stringify({ kind })).catch(() => null), late]);
+    return reply?.status === 200;
   }
 
   probeSoon(): void {

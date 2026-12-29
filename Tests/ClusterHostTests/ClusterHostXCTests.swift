@@ -214,6 +214,44 @@ final class ClusterHostXCTests: XCTestCase {
         print("CLUSTER-STATUS resumed: \(again) · json state=\(back["state"]!)")
     }
 
+    /// The coordinator's own watch over real routes and a real kernel file.
+    func testOneAlertPerOutageAndNoneForAnAnnouncedRestart() throws {
+        final class Told: @unchecked Sendable { var titles: [String] = [] }
+        let host = makeHost(), t0: Int64 = 1_767_323_045_000, told = Told()
+        let key = try admit(host, "desk-b", now: t0)
+        func watch() -> OutageWatch { let w = OutageWatch(); w.tell = { title, _ in told.titles.append(title) }; return w }
+        var w = watch(), now = t0
+        func beat() { XCTAssertEqual(signed(host, "desk-b", key, "POST", "/cluster/v1/heartbeat", "{}", now: now).status, 200) }
+        func pass(minutes: Double, reporting: Bool) {
+            for _ in 0..<Int(minutes * 2) { now += 30_000; if reporting { beat() }; w.tick(host, now: now) }
+        }
+        pass(minutes: 10, reporting: true)
+        XCTAssertEqual(told.titles, [])
+        pass(minutes: 60, reporting: false)
+        XCTAssertEqual(told.titles, ["desk-b stopped reporting"], "an hour of silence is one alert")
+        w = watch() // The coordinator restarts in the middle of the outage.
+        pass(minutes: 60, reporting: false)
+        XCTAssertEqual(told.titles.count, 1, "its own restart tells nothing again")
+        pass(minutes: 10, reporting: true)
+        pass(minutes: 10, reporting: false)
+        XCTAssertEqual(told.titles.count, 2, "control: the next outage is told")
+        print("CLUSTER-ALERT outages: \(told.titles)")
+
+        // A restart Cantrip announces.
+        pass(minutes: 10, reporting: true)
+        XCTAssertEqual(signed(host, "desk-b", key, "POST", "/cluster/v1/away", #"{"kind":"restart"}"#, now: now).status, 200)
+        pass(minutes: 12, reporting: false)
+        pass(minutes: 10, reporting: true)
+        XCTAssertEqual(told.titles.count, 2, "a planned restart is no outage")
+        print("CLUSTER-ALERT after a planned restart of 12 minutes: \(told.titles.count - 2) new")
+
+        // Nobody else can say it, and only the two reasons are known.
+        XCTAssertEqual(signed(host, "desk-b", ClusterCrypto.generateDeviceKey(), "POST", "/cluster/v1/away", #"{"kind":"sleep"}"#, now: now).status, 401)
+        XCTAssertEqual(signed(host, "desk-b", key, "POST", "/cluster/v1/away", #"{"kind":"holiday"}"#, now: now).status, 400)
+        pass(minutes: 10, reporting: false)
+        XCTAssertEqual(told.titles.count, 3, "neither refused request silenced the alert")
+    }
+
     /// Anyone who reaches a device can ask it to let them join. A member must not found a second cluster for that: its
     /// kernel would be in the way when this device is to coordinate the first one.
     func testAMemberSendsAJoinToItsCoordinatorAndFoundsNothing() throws {

@@ -1,0 +1,8 @@
+{
+ "id": "cluster-outage-told-nobody-pending-install",
+ "entry": "cluster-outage-told-nobody",
+ "kind": "external wait",
+ "summary": "No installed host alerts about a silent device yet.",
+ "evidence": "2026-12-28: not in an installed build.",
+ "closes_when": "The device that runs the cluster has a build with this change."
+}

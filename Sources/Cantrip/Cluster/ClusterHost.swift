@@ -260,6 +260,11 @@ final class ClusterHost: @unchecked Sendable {
                 clientsChanged = true
                 return Reply(status: 200, body: [:])
             }
+            if method == "POST", sub == "away" {
+                guard let kind = (json["kind"] as? String).flatMap(ClusterOutages.Away.init(rawValue:)) else { throw ClusterError(code: "bad-request", message: "Malformed request.") }
+                k.leaves(device.id, kind, now: now)
+                return Reply(status: 200, body: [:])
+            }
             if method == "POST", sub == "heartbeat" {
                 if let probe = json["probe"] as? [String: Any] {
                     let details = (try? JSONSerialization.data(withJSONObject: probe["details"] ?? [:])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"

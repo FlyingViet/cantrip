@@ -44,7 +44,9 @@ export interface PushKey {
 export type PushAlert =
   | { kind: "completion"; id: string; sessionID: string; title: string; summary: string }
   | { kind: "input"; id: string; sessionID: string; expiresAt: number }
-  | { kind: "resolved"; id: string };
+  | { kind: "resolved"; id: string }
+  /** Something about the cluster, in no tab. */
+  | { kind: "clusterDevice"; id: string; sessionID: string; title: string; summary: string };
 
 const uuid = (x: unknown): string | null => (typeof x === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x) ? x.toUpperCase() : null);
 
@@ -121,7 +123,7 @@ export interface PushRequest {
 
 export function pushRequest(id: string, alert: Exclude<PushAlert, { kind: "resolved" }>, to: PushRegistration, signIn: string, at: number, origin?: string): PushRequest {
   const familiar = to.topic.endsWith(".familiar"), app = familiar ? "Familiar" : "Cantrip Agent";
-  const shown = alert.kind === "input"
+  const shown = alert.kind === "clusterDevice" ? { title: alert.title, body: alert.summary } : alert.kind === "input"
     ? { title: familiar ? "Familiar needs your input" : "Cantrip needs your input", body: `Open ${app} to review the request on your PC.` }
     : familiar ? { title: "Familiar", body: alert.summary } : { title: "Cantrip finished", subtitle: alert.title.slice(0, 80), body: alert.summary };
   const until = alert.kind === "input" ? alert.expiresAt : Math.floor((at + KEEP_MS) / 1000);
@@ -227,6 +229,7 @@ export class ClusterPush {
     if (this.sent.size > 512) this.sent.delete(this.sent.values().next().value!);
     for (const [client, to] of clientPush(c.k)) {
       if (alert.kind === "input" && !to.inputNeeded) continue;
+      if (alert.kind === "clusterDevice" && to.topic.endsWith(".familiar")) continue; // As on a Mac.
       if (this.queue.length < MOST) this.queue.push({ id: randomUUID(), client, alert, attempts: 0, at: Date.now() });
     }
     void this.work();

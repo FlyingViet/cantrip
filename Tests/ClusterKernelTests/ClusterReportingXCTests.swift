@@ -2,11 +2,21 @@
 import Foundation
 import XCTest
 
-/// The macOS half of cluster-reporting.test.ts: which devices report, from one fixture.
+/// The macOS half of cluster-reporting.test.ts: which devices report, and whom the owner is told about, from one fixture.
 final class ClusterReportingXCTests: XCTestCase {
     struct Device: Decodable { var id, name, state: String; var lastSeen: Int64 }
     struct Status: Decodable { var device: Device; var coordinator: String; var now: Int64; var state: String; var reporting: Bool; var lastReportAt: Int64; var lastReport: String }
-    struct Fixture: Decodable { var t0: Int64; var status: [Status] }
+    struct Step: Decodable {
+        var at: Double
+        var tell: [String]
+        var silent, back, gap: [String]?
+        var away: [String: ClusterOutages.Away]?
+        var upgrading: String?
+        var restarted: Bool?
+    }
+    struct Outage: Decodable { var name: String; var steps: [Step]; var states: [String: String]? }
+    struct Text: Decodable { var devices: [Device]; var now: Int64; var title, body: String }
+    struct Fixture: Decodable { var t0: Int64; var status: [Status]; var outages: [Outage]; var text: [Text] }
 
     static func fixture() throws -> Fixture {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -23,5 +33,63 @@ final class ClusterReportingXCTests: XCTestCase {
             let got = ClusterReporting.fields(record(c.device), coordinator: c.coordinator, now: c.now)
             XCTAssertEqual(got as NSDictionary, ["state": c.state, "reporting": c.reporting, "lastReportAt": c.lastReportAt, "lastReport": c.lastReport] as NSDictionary, "\(c)")
         }
+    }
+
+    /// Plays one story: every device reports until it is silent, and the coordinator looks every 30 seconds.
+    func play(_ s: Outage, t0: Int64, keepsWhatItTold: Bool = true) -> [String] {
+        let ms = { (m: Double) in t0 + Int64(m * 60_000) }
+        var saved = ClusterOutages(), listening = ClusterListening(now: t0), silent: Set<String> = [], wrong: [String] = []
+        var seen = ["desk-a": t0, "desk-b": t0, "nas": t0], now = t0 - ClusterListening.everyMs, upgrading: String?
+        for step in s.steps {
+            if step.restarted == true { // Nobody looked while it was off.
+                now = ms(step.at)
+                for id in seen.keys where !silent.contains(id) && step.gap?.contains(id) != true { seen[id] = now }
+                silent.formUnion(step.gap ?? [])
+                listening = ClusterListening(now: now)
+                if !keepsWhatItTold { saved = ClusterOutages() }
+            }
+            var told: [String] = []
+            while now < ms(step.at) || step.restarted == true && now == ms(step.at) {
+                if step.restarted != true || now != ms(step.at) { now += ClusterListening.everyMs }
+                if now == ms(step.at) {
+                    silent.subtract(step.back ?? [])
+                    upgrading = step.upgrading
+                    for (id, kind) in step.away ?? [:] { saved.away[id] = .init(kind: kind, at: now) }
+                }
+                for id in seen.keys where !silent.contains(id) { seen[id] = now }
+                if now == ms(step.at) { silent.formUnion(step.silent ?? []) }
+                let devices = ["desk-a", "desk-b", "nas"].map { record(Device(id: $0, name: $0, state: s.states?[$0] ?? "ready", lastSeen: seen[$0]!)) }
+                listening.tick(now: now)
+                told += saved.check(devices, coordinator: "desk-a", upgrading: upgrading, since: listening.since, now: now).map(\.id)
+                if now == ms(step.at), step.restarted == true { break }
+            }
+            if told != step.tell { wrong.append("\(s.name), minute \(step.at): told \(told), not \(step.tell)") }
+        }
+        return wrong
+    }
+
+    func testOneAlertPerOutageAndNoneForAPlannedRestart() throws {
+        let f = try Self.fixture()
+        XCTAssertEqual(f.outages.count, 11)
+        for s in f.outages { XCTAssertEqual(play(s, t0: f.t0), []) }
+        // Control: a coordinator that forgets what it told says it again after its own restart.
+        let storm = try XCTUnwrap(f.outages.first { $0.name == "the coordinator's restart starts no storm" })
+        XCTAssertFalse(play(storm, t0: f.t0, keepsWhatItTold: false).isEmpty)
+    }
+
+    func testTheAlertNamesTheDeviceAndItsLastReport() throws {
+        for c in try Self.fixture().text {
+            XCTAssertEqual(ClusterOutages.title(c.devices.map(record)), c.title)
+            XCTAssertEqual(ClusterOutages.text(c.devices.map(record), now: c.now, zone: TimeZone(identifier: "UTC")!), c.body)
+        }
+    }
+
+    /// A Mac that slept heard nobody, which says nothing about the others.
+    func testACoordinatorThatSleptListensAgainFromThen() {
+        var l = ClusterListening(now: 0)
+        for at in stride(from: Int64(30_000), through: 300_000, by: 30_000) { l.tick(now: at) }
+        XCTAssertEqual(l.since, 0)
+        l.tick(now: 4_000_000)
+        XCTAssertEqual(l.since, 4_000_000)
     }
 }

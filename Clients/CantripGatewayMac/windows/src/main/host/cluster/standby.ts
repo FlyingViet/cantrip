@@ -211,6 +211,8 @@ export function become(k: ClusterKernel, me: string, grant: RoleGrant, since: Ke
     const back: RoleGrant = { deviceId: old.id, publicKey: old.publicKey, roles: old.roles, epoch: k.epoch, signerId: me, signature: "" };
     save(k, { ...back, signature: sign(roleGrantText(back, k.clusterId ?? "")) });
   }
+  // It reported to nobody. It was there until now, and from here on it is a device like the others.
+  if (old && old.id !== me) k.db.prepare("UPDATE devices SET last_seen = MAX(last_seen, ?) WHERE id = ?").run(Date.now(), old.id);
   k.setMeta("coordinator", me);
   k.setMeta("coordinator_epoch", epoch);
   k.db.prepare("UPDATE devices SET owner = 1 WHERE id = ?").run(me);

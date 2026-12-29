@@ -140,6 +140,7 @@ export class WindowsHostServer {
             },
           },
           clientGone: (id) => this.endConnections(id),
+          notify: this.options.showNotice,
           ...this.options.clusterOverrides,
           adoption: { showScreen: this.options.showAdoption, notify: this.options.showNotice, ...this.options.clusterOverrides?.adoption },
         });
@@ -220,14 +221,19 @@ export class WindowsHostServer {
       busySessionsCount: () => this.sessions.allTabs.filter((t) => t.isStreaming || t.terminal.isRunning).length
         + (this.sessions.homeSession.isStreaming ? 1 : 0),
       fetchImpl: options.fetchImpl,
-      onRestart: options.onRestart,
-      onInstallUpdate: options.onInstallUpdate,
+      onRestart: options.onRestart && (() => void this.leaves("restart").finally(options.onRestart)),
+      onInstallUpdate: options.onInstallUpdate && ((path) => void this.leaves("restart").finally(() => options.onInstallUpdate!(path))),
     });
     this.cliPipe = new HostCliPipeServer(options.dataDir, (cmd, args, body) => this.handleCliCommand(cmd, args, body));
     this.configStore.setOnMutate(() => {
       this.cluster?.settings.settle();
       this.options.onSettingsChanged?.();
     });
+  }
+
+  /** Tells a cluster's main device why this PC goes quiet. A single device has nobody to tell. */
+  async leaves(kind: "restart" | "sleep"): Promise<void> {
+    await this.cluster?.member.leaves(kind);
   }
 
   get loopbackPort(): number {

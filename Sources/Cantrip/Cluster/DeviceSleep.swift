@@ -45,7 +45,9 @@ final class DeviceSleep: @unchecked Sendable {
         guard message == Self.maySleep || message == Self.willSleep else { return }
         guard message == Self.willSleep else { _ = IOAllowPowerChange(root, argument); return }
         Task.detached(priority: .userInitiated) {
+            async let said = ClusterSettings.member.leaves(.sleep)
             await ClusterLink.shared.handOver(seconds: Self.seconds)
+            _ = await said
             _ = IOAllowPowerChange(root, argument)
         }
     }

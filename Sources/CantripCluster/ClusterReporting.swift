@@ -42,3 +42,84 @@ public enum ClusterReporting {
         return "\(f.string(from: Date(timeIntervalSince1970: Double(at) / 1000))) (\(ClusterDevicesPage.ago(now - at)))"
     }
 }
+
+/// Tells the owner once when a device stops reporting. The coordinator keeps what it has told in the kernel, so
+/// neither its own restart nor a takeover tells it again. Windows: `reporting.ts`. Both hosts: `reporting.json`.
+public struct ClusterOutages: Codable, Equatable, Sendable {
+    /// Why a device said it would be quiet.
+    public enum Away: String, Codable, Sendable { case restart, sleep }
+    public struct Leave: Codable, Equatable, Sendable {
+        public var kind: Away
+        public var at: Int64
+    }
+
+    /// A restart by hand or a short network gap is over by then.
+    public static let alertAfterMs: Int64 = 5 * 60_000
+    /// Cantrip restarting or updating itself. One that still isn't back is an outage.
+    public static let restartMs: Int64 = 15 * 60_000
+    /// Requests that were under way still arrive after a device said it goes.
+    static let leavingMs: Int64 = 60_000
+
+    /// Device → when the owner was told.
+    public var told: [String: Int64] = [:]
+    public var away: [String: Leave] = [:]
+
+    public init() {}
+
+    /// The devices to tell the owner about now. `since`: when this coordinator began to listen without a break.
+    public mutating func check(_ devices: [DeviceRecord], coordinator: String?, upgrading: String? = nil, since: Int64, now: Int64) -> [DeviceRecord] {
+        let known = Set(devices.map(\.id))
+        told = told.filter { known.contains($0.key) }
+        away = away.filter { known.contains($0.key) }
+        if let upgrading, known.contains(upgrading), now - (away[upgrading]?.at ?? 0) > Self.leavingMs { away[upgrading] = Leave(kind: .restart, at: now) }
+        return devices.filter { d in
+            if let at = told[d.id], d.lastSeen > at { told[d.id] = nil }
+            if let leave = away[d.id], d.lastSeen > leave.at + Self.leavingMs { away[d.id] = nil }
+            guard d.id != coordinator, told[d.id] == nil, [.ready, .canary, .cordoned].contains(d.state), away[d.id]?.kind != .sleep else { return false }
+            guard now - max(d.lastSeen, since) >= (away[d.id] == nil ? Self.alertAfterMs : Self.restartMs) else { return false }
+            told[d.id] = now
+            return true
+        }
+    }
+
+    public static func title(_ devices: [DeviceRecord]) -> String {
+        devices.count == 1 ? "\(devices[0].name) stopped reporting" : "\(devices.count) devices stopped reporting"
+    }
+
+    public static func text(_ devices: [DeviceRecord], now: Int64, zone: TimeZone = .current) -> String {
+        let when = devices.map { d in (devices.count == 1 ? "Last report: " : "\(d.name): last report ") + ClusterReporting.time(d.lastSeen, now: now, zone: zone) + "." }
+        return (when + ["Check that \(devices.count == 1 ? "it is" : "they are") on and that Cantrip is running there."]).joined(separator: " ")
+    }
+}
+
+/// When the coordinator began to listen. A Mac that slept heard nobody, so it starts again from there.
+public struct ClusterListening: Sendable {
+    public static let everyMs: Int64 = 30_000
+    public private(set) var since: Int64
+    private var last: Int64
+
+    public init(now: Int64) { (since, last) = (now, now) }
+
+    public mutating func tick(now: Int64) {
+        if now - last > 3 * Self.everyMs || now < last { since = now }
+        last = now
+    }
+}
+
+extension ClusterKernel {
+    public internal(set) var outages: ClusterOutages {
+        get { meta("outages").flatMap { Self.decode(ClusterOutages.self, $0) } ?? ClusterOutages() }
+        set { if newValue != outages { try? setMeta("outages", Self.json(newValue)) } }
+    }
+
+    /// A member said it restarts or sleeps.
+    public func leaves(_ id: String, _ kind: ClusterOutages.Away, now: Int64) { outages.away[id] = .init(kind: kind, at: now) }
+
+    /// Saved before anyone is told: a coordinator that dies in between stays silent rather than tell it twice.
+    public func newOutages(since: Int64, now: Int64) throws -> [DeviceRecord] {
+        var next = outages
+        let found = next.check(devices(), coordinator: coordinatorId, upgrading: upgrade()?.active, since: since, now: now)
+        if next != outages { try setMeta("outages", Self.json(next)) }
+        return found
+    }
+}

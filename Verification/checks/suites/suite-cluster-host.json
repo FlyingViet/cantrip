@@ -3,5 +3,5 @@
  "classes": [
   "ClusterHostXCTests"
  ],
- "what": "the macOS host's member routes driven like cantrip-member: one device creates no cluster file and keeps its health body, a Linux member joins, is stripped to its roles, gets only its own secret and is refused after removal; no write and no join is acknowledged on a kernel this device has retired, and one looked up before that is refused after it; forged and two-behind requests are refused; console approval refuses agents; the gate-offload settings migrate exactly; a member founds no second cluster; cantrip cluster status and its JSON show a silent device as not reporting with its last report until it reports again"
+ "what": "the macOS host's member routes driven like cantrip-member: one device creates no cluster file and keeps its health body, a Linux member joins, is stripped to its roles, gets only its own secret and is refused after removal; no write and no join is acknowledged on a kernel this device has retired, and one looked up before that is refused after it; forged and two-behind requests are refused; console approval refuses agents; the gate-offload settings migrate exactly; a member founds no second cluster; cantrip cluster status and its JSON show a silent device as not reporting with its last report until it reports again, and one alert is raised per outage, none for an announced restart"
 }

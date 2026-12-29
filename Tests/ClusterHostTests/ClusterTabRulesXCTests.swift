@@ -182,6 +182,40 @@ final class ClusterTabRulesXCTests: XCTestCase {
         XCTAssertEqual(check(), name)
     }
 
+    // MARK: Leaving on purpose
+
+    nonisolated static func carry(to coordinator: ClusterHost) -> ClusterMember.Transport {
+        { request in
+            let headers = Dictionary(uniqueKeysWithValues: (request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) })
+            let reply = coordinator.handle(method: request.httpMethod ?? "GET", path: request.url!.path, headers: headers, body: request.httpBody ?? Data())
+            return (try JSONSerialization.data(withJSONObject: reply.body), reply.status)
+        }
+    }
+
+    /// What Cantrip calls before it starts itself again, from a real member to a real coordinator.
+    @MainActor
+    func testAMemberSaysItRestartsBeforeCantripRelaunches() async throws {
+        let cluster = TestCluster(), hook = RemoteMaintenance.willRelaunch
+        defer { RemoteMaintenance.willRelaunch = hook; cluster.tearDown() }
+        let b = try await cluster.join("desk-b"), id = b.agent.membership!.deviceId
+        func away() -> ClusterOutages.Away? { cluster.host.withKernel { $0.outages.away[id]?.kind } ?? nil }
+        XCTAssertNil(away())
+        // The app waits on its main thread, so neither the request nor what carries it may need that thread.
+        let quitting = ClusterMember(host: b.host, send: Self.carry(to: cluster.host))
+        RemoteMaintenance.willRelaunch = { quitting.leavesNow(.restart) }
+        RemoteMaintenance.willRelaunch?()
+        XCTAssertEqual(away(), .restart)
+        let answered = DispatchSemaphore(value: 0)
+        Task.detached { _ = try? await ClusterMember.http(URLRequest(url: URL(string: "http://127.0.0.1:1")!)); answered.signal() }
+        XCTAssertEqual(answered.wait(timeout: .now() + 20), .success, "the real one comes back while the main thread waits")
+        let slept = await b.agent.leaves(.sleep)
+        XCTAssertTrue(slept)
+        XCTAssertEqual(away(), .sleep)
+        b.cut = true
+        let reached = await b.agent.leaves(.restart)
+        XCTAssertFalse(reached, "a coordinator that is away stops nothing")
+    }
+
     // MARK: The relay
 
     private func ask(_ member: TestCluster.Member, _ relay: ClusterRelay, _ route: String, _ body: [String: Any], signer: TestCluster.Member? = nil) async throws -> (status: Int, json: [String: Any]) {

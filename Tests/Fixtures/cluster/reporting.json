@@ -100,5 +100,429 @@
    "lastReportAt": 1766300180000,
    "lastReport": "2025-12-21T06:56:20.000Z"
   }
+ ],
+ "outages": [
+  {
+   "name": "one alert per outage, and one for the next",
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 1,
+     "tell": [],
+     "silent": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 4,
+     "tell": []
+    },
+    {
+     "at": 6,
+     "tell": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 7,
+     "tell": []
+    },
+    {
+     "at": 300,
+     "tell": []
+    },
+    {
+     "at": 301,
+     "tell": [],
+     "back": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 302,
+     "tell": [],
+     "silent": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 306,
+     "tell": []
+    },
+    {
+     "at": 307,
+     "tell": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 308,
+     "tell": []
+    }
+   ]
+  },
+  {
+   "name": "a short gap tells nobody",
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 1,
+     "tell": [],
+     "silent": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 5,
+     "tell": []
+    },
+    {
+     "at": 5.5,
+     "tell": [],
+     "back": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 60,
+     "tell": []
+    }
+   ]
+  },
+  {
+   "name": "a planned restart tells nobody",
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 1,
+     "tell": [],
+     "away": {
+      "desk-b": "restart"
+     },
+     "silent": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 7,
+     "tell": []
+    },
+    {
+     "at": 15,
+     "tell": []
+    },
+    {
+     "at": 15.5,
+     "tell": [],
+     "back": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 40,
+     "tell": []
+    }
+   ]
+  },
+  {
+   "name": "a planned restart that never comes back is an outage",
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 1,
+     "tell": [],
+     "away": {
+      "desk-b": "restart"
+     },
+     "silent": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 15,
+     "tell": []
+    },
+    {
+     "at": 16,
+     "tell": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 17,
+     "tell": []
+    }
+   ]
+  },
+  {
+   "name": "an upgrade's restart is planned",
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 1,
+     "tell": [],
+     "upgrading": "desk-b",
+     "silent": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 8,
+     "tell": [],
+     "upgrading": "desk-b"
+    },
+    {
+     "at": 12,
+     "tell": [],
+     "back": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 40,
+     "tell": []
+    }
+   ]
+  },
+  {
+   "name": "a planned restart excuses only itself",
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 1,
+     "tell": [],
+     "away": {
+      "desk-b": "restart"
+     },
+     "silent": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 2,
+     "tell": [],
+     "back": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 10,
+     "tell": []
+    },
+    {
+     "at": 10.5,
+     "tell": [],
+     "silent": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 15,
+     "tell": []
+    },
+    {
+     "at": 15.5,
+     "tell": [
+      "desk-b"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a device that sleeps is no outage",
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 1,
+     "tell": [],
+     "away": {
+      "desk-b": "sleep"
+     },
+     "silent": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 600,
+     "tell": []
+    }
+   ]
+  },
+  {
+   "name": "the coordinator's restart starts no storm",
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 1,
+     "tell": [],
+     "silent": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 6,
+     "tell": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 60,
+     "tell": [],
+     "restarted": true
+    },
+    {
+     "at": 120,
+     "tell": []
+    }
+   ]
+  },
+  {
+   "name": "a coordinator that was off itself waits before it says who is gone",
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 60,
+     "tell": [],
+     "restarted": true,
+     "gap": [
+      "desk-b",
+      "nas"
+     ]
+    },
+    {
+     "at": 64,
+     "tell": []
+    },
+    {
+     "at": 64.5,
+     "tell": [],
+     "back": [
+      "nas"
+     ]
+    },
+    {
+     "at": 65,
+     "tell": [
+      "desk-b"
+     ]
+    },
+    {
+     "at": 66,
+     "tell": []
+    }
+   ]
+  },
+  {
+   "name": "two devices that go together are one alert",
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 1,
+     "tell": [],
+     "silent": [
+      "desk-b",
+      "nas"
+     ]
+    },
+    {
+     "at": 6,
+     "tell": [
+      "desk-b",
+      "nas"
+     ]
+    },
+    {
+     "at": 7,
+     "tell": []
+    }
+   ]
+  },
+  {
+   "name": "a device the owner emptied is expected to go",
+   "states": {
+    "nas": "drained"
+   },
+   "steps": [
+    {
+     "at": 0,
+     "tell": []
+    },
+    {
+     "at": 1,
+     "tell": [],
+     "silent": [
+      "nas"
+     ]
+    },
+    {
+     "at": 90,
+     "tell": []
+    }
+   ]
+  }
+ ],
+ "text": [
+  {
+   "devices": [
+    {
+     "id": "desk-b",
+     "name": "Desk B",
+     "state": "ready",
+     "lastSeen": 1766300000000
+    }
+   ],
+   "now": 1766300300000,
+   "title": "Desk B stopped reporting",
+   "body": "Last report: 2025-12-21 06:53 (5 min ago). Check that it is on and that Cantrip is running there."
+  },
+  {
+   "devices": [
+    {
+     "id": "desk-b",
+     "name": "Desk B",
+     "state": "ready",
+     "lastSeen": 1766300000000
+    },
+    {
+     "id": "nas",
+     "name": "NAS",
+     "state": "ready",
+     "lastSeen": 1766300000000
+    }
+   ],
+   "now": 1766300300000,
+   "title": "2 devices stopped reporting",
+   "body": "Desk B: last report 2025-12-21 06:53 (5 min ago). NAS: last report 2025-12-21 06:53 (5 min ago). Check that they are on and that Cantrip is running there."
+  }
  ]
 }

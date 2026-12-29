@@ -1,6 +1,8 @@
 // Coordinator routes for members (design sections 10 and 11). They are mounted on
 // the host's existing server, so a cluster adds no port; with no kernel file the
 // only answers are discovery "no cluster" and join requests that found one.
+import { deviceLeaves } from "./outageWatch";
+import { isAway } from "./reporting";
 import { randomUUID } from "node:crypto";
 import { ClusterError, ClusterKernel, type DeviceRecord } from "./kernel";
 import { CLUSTER_PROTOCOL_VERSION, CLUSTER_ROUTE_PREFIX, requestAuthText, type DeviceTier, type Role } from "./protocol";
@@ -166,6 +168,11 @@ export class ClusterService {
     const device = this.authenticate(k, method, path, headers, rawBody);
     const now = this.now();
 
+    if (method === "POST" && sub === "away") {
+      if (!isAway(body.kind)) throw new ClusterError("bad-request", "Malformed request.");
+      deviceLeaves(k, device.id, body.kind, now);
+      return { status: 200, body: {} };
+    }
     if (method === "POST" && sub === "heartbeat") {
       if (body.probe && typeof body.probe === "object") {
         const p = body.probe as { capabilities?: string[]; signins?: Record<string, never>; details?: Record<string, unknown>; protocol?: number };

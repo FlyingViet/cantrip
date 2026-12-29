@@ -3,5 +3,5 @@
  "classes": [
   "ClusterReportingXCTests"
  ],
- "what": "the rules both hosts share for a device that stopped reporting, from one fixture: when it shows as not reporting and with which last report"
+ "what": "the rules both hosts share for a device that stopped reporting, from one fixture: when it shows as not reporting and with which last report, and when the owner is told: once per outage, not for a restart or sleep it announced, and not anew after the coordinator restarts"
 }

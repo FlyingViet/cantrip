@@ -298,6 +298,22 @@ final class ClusterMember: @unchecked Sendable {
         copy.stop()
     }
 
+    /// Tells the coordinator that this Mac restarts or sleeps, so nobody is told that it is gone. An older one doesn't know the
+    /// question, which changes nothing.
+    @discardableResult
+    func leaves(_ kind: ClusterOutages.Away, timeout: TimeInterval = 2) async -> Bool {
+        guard let m = membership, let body = try? JSONSerialization.data(withJSONObject: ["kind": kind.rawValue]) else { return false }
+        return (try? await request(m.address, "POST", "/cluster/v1/away", body: body, signedAs: m.deviceId, timeout: timeout))?.status == 200
+    }
+
+    /// The same from the main thread of an app that is about to quit: it waits, but never longer than the request may take.
+    func leavesNow(_ kind: ClusterOutages.Away) {
+        guard membership != nil else { return }
+        let done = DispatchSemaphore(value: 0)
+        Task.detached { await self.leaves(kind); done.signal() }
+        _ = done.wait(timeout: .now() + 2.5)
+    }
+
     func probeSoon() { lock.withLock { wantsProbe = true } }
 
     enum Outcome: Equatable { case ok, removed, unreachable, notMember, busy }

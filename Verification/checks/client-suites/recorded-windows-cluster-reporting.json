@@ -1,9 +1,10 @@
 {
  "id": "recorded-windows-cluster-reporting",
- "what": "the Windows host shows a silent device as not reporting",
+ "what": "the Windows host shows a silent device as not reporting and tells the owner once per outage, here and on the phone",
  "needs": {
   "windows-tests": [
-   "tests/cluster-reporting.test.ts"
+   "tests/cluster-reporting.test.ts",
+   "tests/cluster-push.test.ts"
   ]
  }
 }

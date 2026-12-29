@@ -413,7 +413,11 @@ final class RemoteMaintenance {
         }.value
     }
 
+    /// Cantrip restarts itself, for an update or because it was asked to. Set by a cluster's member.
+    nonisolated(unsafe) static var willRelaunch: (() -> Void)?
+
     static func relaunch(_ app: URL) throws {
+        willRelaunch?()
         // A headless host restarts in place: same arguments and launchd job, never the menu bar app.
         if HostMode.isHeadless { MainActor.assumeIsolated { HeadlessHost.restartInPlace() } }
         let helper = Process()

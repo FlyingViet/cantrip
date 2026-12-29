@@ -204,6 +204,12 @@ describe("alerts of a cluster", () => {
     apple.refuse.delete(letters(5));
     const refused = apple.of(letters(5)).length;
     await until(() => apple.of(letters(5)).length > refused, "a try over a new connection");
+
+    // A device that stopped reporting is in no tab.
+    push.tell({ kind: "clusterDevice", id: randomUUID().toUpperCase(), sessionID: "", title: "desk-b stopped reporting", summary: "Last report: 2026-01-02 03:04 (5 min ago)." });
+    const silent = () => apple.of(letters(5)).filter((b) => (b as Json).cantrip.kind === "clusterDevice");
+    await until(() => silent().length === 1, "the alert about a device");
+    expect(silent()[0]).toMatchObject({ aps: { alert: { title: "desk-b stopped reporting", body: "Last report: 2026-01-02 03:04 (5 min ago)." } } });
     push.close();
 
     // A device that could take over had Apple's key: removing it tells the owner what to replace, and where.

@@ -1,6 +1,6 @@
 import {
   app, BrowserWindow, clipboard, dialog, globalShortcut, Menu, MenuItemConstructorOptions, ipcMain, IpcMainEvent, IpcMainInvokeEvent,
-  nativeImage, nativeTheme, net, protocol, safeStorage, session, shell, Tray, Notification,
+  nativeImage, nativeTheme, net, protocol, safeStorage, session, shell, Tray, Notification, powerMonitor,
 } from "electron";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -1296,6 +1296,7 @@ if (process.argv.includes("--cli")) {
       },
       log,
     });
+    powerMonitor.on("suspend", () => void localHost?.leaves("sleep").catch(() => {}));
     try {
       await localHost.start();
     } catch (error) {

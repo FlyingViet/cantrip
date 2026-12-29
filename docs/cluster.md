@@ -148,6 +148,11 @@ The browser page goes on with the new main device too, without a reload, when bo
 
 Alerts go on too: the new main device sends them, without a new sign-up on the phone. For that the main device passes [Apple's key](remote-control.md) on, sealed, to the devices that can take over and to no other. A Mac with that key has to have been the main device once since they were added.
 
+When a device stops reporting for 5 minutes, the main device tells you once, with the time of its last report: a notification there and
+on your paired iPhone. The next alert about that device comes only after it has reported again. Cantrip restarting or updating
+itself raises none unless the device is still away after 15 minutes, and neither does a computer that goes to sleep.
+A main device that restarts, or takes over, doesn't repeat what was already told and gives every device those 5 minutes again.
+
 Not yet, and limits:
 
 - The Familiar page in a browser, widgets, Live Activities and the Watch still use the device they were paired with.

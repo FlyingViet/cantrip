@@ -552,6 +552,7 @@ final class GracefulRestartCoordinator {
 
     private func defaultRelaunch() throws {
         if HostMode.isHeadless {
+            RemoteMaintenance.willRelaunch?()
             HeadlessHost.restartInPlace(gracefulRestart: true, alreadyCheckpointed: true)
         }
         services?.stop(gracefulRestart: true, alreadyCheckpointed: true)

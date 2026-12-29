@@ -2,5 +2,5 @@
  "id": "suite-cluster-reporting",
  "tier": "EXISTING SUITE",
  "exercises": "real-code",
- "summary": "ClusterReportingXCTests: the shared rules for a device that stopped reporting: when it shows as not reporting and with which last report"
+ "summary": "ClusterReportingXCTests: the shared rules for a device that stopped reporting: when it shows as not reporting and with which last report; one alert per outage, none for an announced restart or sleep, none again after the coordinator restarts (seen failing when it forgets what it told)"
 }

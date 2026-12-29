@@ -95,6 +95,7 @@ enum ClusterSettings {
         host.onServices = { device, said, k in ServiceKeeper.shared.heard(device, said, k) }
         host.onUpgrade = { device, said, k in UpgradeKeeper.shared.heard(device, said, k) }
         GracefulRestartCoordinator.shared.onRestart = { UpgradeAgent.shared.willRestart() }
+        RemoteMaintenance.willRelaunch = { MainActor.assumeIsolated { member.leavesNow(.restart) } }
         host.settleFiles()
         let changed: @Sendable () -> Void = { DispatchQueue.main.async { MainActor.assumeIsolated { refresh(s) } } }
         member.onFollow = {
@@ -158,6 +159,7 @@ enum ClusterSettings {
         settle(s)
         AgentMemory.run(isCoordinatorSharing())
         TabMoves.shared.refresh()
+        OutageWatch.shared.refresh(host, coordinates: membership == nil && host.withKernel { $0.devices().count > 1 } == true)
         WatchInternetRoute.shared.clusterChanged()
         RemoteControlServer.activeServer?.syncClusterPush()
         RemoteControlServer.activeServer?.publishMVCCSnapshot()

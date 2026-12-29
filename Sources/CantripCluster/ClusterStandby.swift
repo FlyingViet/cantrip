@@ -305,6 +305,8 @@ public extension ClusterKernel {
             back.signature = try sign(ClusterText.roleGrant(back, clusterId: clusterId ?? ""))
             try save(back)
         }
+        // It reported to nobody. It was there until now, and from here on it is a device like the others.
+        if let old, old != me { try db.run("UPDATE devices SET last_seen = MAX(last_seen, ?) WHERE id = ?", [.int(Int64(Date().timeIntervalSince1970 * 1000)), .text(old)]) }
         try setMeta("coordinator", me)
         try setMeta("coordinator_epoch", String(epoch))
         try db.run("UPDATE devices SET owner = 1 WHERE id = ?", [.text(me)])

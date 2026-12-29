@@ -41,3 +41,61 @@ export function lastReportText(at: number, now: number): string {
   const d = new Date(at), two = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())} (${ago(now - at)})`;
 }
+
+// ---- one alert per outage ----
+
+/** A restart by hand or a short network gap is over by then. */
+export const ALERT_AFTER_MS = 5 * 60_000;
+/** Cantrip restarting or updating itself. One that still isn't back is an outage. */
+export const RESTART_MS = 15 * 60_000;
+/** Requests that were under way still arrive after a device said it goes. */
+const LEAVING_MS = 60_000;
+export const LISTEN_EVERY_MS = 30_000;
+
+export type Away = "restart" | "sleep";
+export const isAway = (x: unknown): x is Away => x === "restart" || x === "sleep";
+
+/** What the coordinator keeps in the kernel (`outages`), so neither its own restart nor a takeover tells the owner again. */
+export interface Outages {
+  /** Device → when the owner was told. */
+  told: Record<string, number>;
+  /** Why a device said it would be quiet, and when. */
+  away: Record<string, { kind: Away; at: number }>;
+}
+
+type Listed = Seen & { name: string };
+
+/** The devices to tell the owner about now; changes `o`. `since`: when this coordinator began to listen without a break. */
+export function checkOutages<D extends Listed>(o: Outages, devices: D[], at: { coordinator: string | null; upgrading?: string; since: number; now: number }): D[] {
+  const known = new Set(devices.map((d) => d.id)), { now } = at;
+  for (const kept of [o.told, o.away]) for (const id of Object.keys(kept)) if (!known.has(id)) delete kept[id];
+  if (at.upgrading && known.has(at.upgrading) && now - (o.away[at.upgrading]?.at ?? 0) > LEAVING_MS) o.away[at.upgrading] = { kind: "restart", at: now };
+  return devices.filter((d) => {
+    if (d.lastSeen > (o.told[d.id] ?? Infinity)) delete o.told[d.id];
+    if (d.lastSeen > (o.away[d.id]?.at ?? Infinity) + LEAVING_MS) delete o.away[d.id];
+    const away = o.away[d.id];
+    if (d.id === at.coordinator || o.told[d.id] !== undefined || !["ready", "canary", "cordoned"].includes(d.state) || away?.kind === "sleep") return false;
+    if (now - Math.max(d.lastSeen, at.since) < (away ? RESTART_MS : ALERT_AFTER_MS)) return false;
+    o.told[d.id] = now;
+    return true;
+  });
+}
+
+export const outageTitle = (devices: Listed[]): string => (devices.length === 1 ? `${devices[0].name} stopped reporting` : `${devices.length} devices stopped reporting`);
+export function outageText(devices: Listed[], now: number): string {
+  const one = devices.length === 1;
+  return [...devices.map((d) => `${one ? "Last report: " : `${d.name}: last report `}${lastReportText(d.lastSeen, now)}.`), `Check that ${one ? "it is" : "they are"} on and that Cantrip is running there.`].join(" ");
+}
+
+/** When the coordinator began to listen. A PC that slept heard nobody, so it starts again from there. */
+export class Listening {
+  since: number;
+  private last: number;
+  constructor(now: number) {
+    this.since = this.last = now;
+  }
+  tick(now: number): void {
+    if (now - this.last > 3 * LISTEN_EVERY_MS || now < this.last) this.since = now;
+    this.last = now;
+  }
+}

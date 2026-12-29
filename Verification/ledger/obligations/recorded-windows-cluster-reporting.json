@@ -2,5 +2,5 @@
  "id": "recorded-windows-cluster-reporting",
  "tier": "RECORDED SUITE",
  "exercises": "real-code",
- "summary": "the Windows host shows a silent device as not reporting: a finished pass of windows-tests for these very client sources"
+ "summary": "the Windows host shows a silent device as not reporting and tells the owner once per outage: a finished pass of windows-tests for these very client sources"
 }

@@ -1,0 +1,20 @@
+{
+ "id": "cluster-outage-told-nobody",
+ "title": "A cluster device was out for hours and nobody was told",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-28: ClusterHostXCTests.testOneAlertPerOutageAndNoneForAnAnnouncedRestart, ClusterTabRulesXCTests.testAMemberSaysItRestartsBeforeCantripRelaunches and cluster-reporting.test.ts: one alert per outage, also after the coordinator restarted, none for an announced restart. Negative controls seen: dropping what a member announced fails the planned-restart test on both hosts and the relaunch-hook test. Not proven: the announcement as macOS or Windows sends it when a computer really sleeps, and a real relaunch (only its hook)."
+ },
+ "obligations": [
+  "suite-cluster-reporting",
+  "suite-cluster-host",
+  "suite-cluster-tab-rules",
+  "recorded-windows-cluster-reporting"
+ ]
+}

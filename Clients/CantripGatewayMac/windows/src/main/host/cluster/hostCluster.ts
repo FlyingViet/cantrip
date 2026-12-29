@@ -1,5 +1,6 @@
 // The Windows host's cluster side, loaded with a dynamic import only when a kernel or membership file
 // exists or a /cluster/v1/ request arrives: a single device never loads libsodium or node:sqlite (design 19.1).
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { HostBackendMonitor } from "../cliDiscovery";
@@ -15,6 +16,7 @@ import { ClusterError, ClusterKernel } from "./kernel";
 import { type DeviceKeyStore, loadOrCreate } from "./keyStore";
 import { defaultFetch, sanitizeId } from "./member";
 import { type ConfirmOwner, windowsHello } from "./ownerPresence";
+import { OutageWatch } from "./outageWatch";
 import type { ProbeReport } from "./probe";
 import { ClusterPush } from "./push";
 import { ClusterService } from "./service";
@@ -53,6 +55,8 @@ export interface HostClusterOptions {
   voter?: VoterStoreOptions;
   /** Tests: where alerts go instead of to Apple. */
   push?: { origin: string; retryMs?: number };
+  /** A notification on this PC. */
+  notify?: (title: string, body: string) => void;
   log?: (line: string) => void;
 }
 
@@ -65,6 +69,7 @@ export interface HostCluster {
   readonly clients: ClusterClients;
   readonly push: ClusterPush;
   readonly takeover: ClusterTakeover;
+  readonly outages: OutageWatch;
   kernel(): ClusterKernel | null;
   status(now: number): unknown;
   /** `cantrip cluster` changed the files from its own process. */
@@ -167,20 +172,31 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     },
     log: options.log,
   });
+  const leads = (): boolean => {
+    const k = member.membership() ? null : open();
+    return k !== null && (!k.isReplicated || voting.leads);
+  };
   const push = new ClusterPush({
     kernel: open,
-    leads: () => {
-      const k = member.membership() ? null : open();
-      return k !== null && (!k.isReplicated || voting.leads);
-    },
+    leads,
     key: () => loadOrCreate(keys),
     ...options.push,
+    log: options.log,
+  });
+  const outages = new OutageWatch({
+    kernel: open,
+    leads,
+    tell: (title, body) => {
+      push.tell({ kind: "clusterDevice", id: randomUUID().toUpperCase(), sessionID: "00000000-0000-0000-0000-000000000000", title, summary: body });
+      options.notify?.(title, body);
+    },
     log: options.log,
   });
   /** What a change of the cluster means for the rest of this host. */
   const refreshed = (): void => {
     settings?.refresh();
     push.share();
+    outages.refresh(!member.membership() && (open()?.devices().length ?? 0) > 1);
   };
   settleRole();
   const service = new ClusterService({ kernel: open, found: () => {
@@ -262,6 +278,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     clients,
     push,
     takeover,
+    outages,
     kernel: open,
     status: (now) => {
       const m = member.membership();
@@ -273,6 +290,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     close: () => {
       closed = true;
       push.close();
+      outages.stop();
       watch.stop();
       feed.close();
       voting.halt();
