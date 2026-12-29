@@ -33,6 +33,8 @@ archive() { # <os-arch>: name and SHA-256
     windows-*) echo "rqlite-v$RQLITE-win64.zip e6baca0cfe214a9c00d7bb149f7746dc594672eee713137eb1ce3e59d1b72b01" ;;
     esac
 }
+SCRATCH=()
+trap '[ "${#SCRATCH[@]}" = 0 ] || rm -rf "${SCRATCH[@]}"' EXIT # also after a failed build or an interruption
 say() { printf '==> %s\n' "$*" >&2; }
 sha256() { if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1; } # Git's bash on Windows has only the second
 fetch() { # <url> <file> <sha256>
@@ -74,6 +76,7 @@ build_mac_store() { # <file>
     module="$(cd "$TOOLS" && go mod download -json "github.com/rqlite/rqlite/v10@v$RQLITE" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)".*/\1/p')"
     [ -d "$module" ] || { echo "Couldn't get rqlite's source." >&2; exit 1; }
     source="$(mktemp -d)"
+    SCRATCH+=("$source")
     cp -R "$module/." "$source"
     chmod -R u+w "$source"
     for arch in arm64 amd64; do
@@ -94,6 +97,7 @@ published_store() { # <os-arch> <file>
     read -r name sum <<<"$(archive "$1")"
     fetch "https://github.com/rqlite/rqlite/releases/download/v$RQLITE/$name" "$TOOLS/$name" "$sum"
     dir="$(mktemp -d)"
+    SCRATCH+=("$dir")
     case "$name" in
     *.zip) # Git's bash on Windows has no unzip; Windows' own tar opens a zip.
         if command -v unzip >/dev/null; then unzip -qo "$TOOLS/$name" -d "$dir"; else "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$TOOLS/$name")" -C "$(cygpath -w "$dir")"; fi

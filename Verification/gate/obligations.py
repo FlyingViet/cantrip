@@ -1177,6 +1177,18 @@ def mail_refresh_relaunch(payload: Optional[dict]) -> Result:
         suite="mail-refresh")
 
 
+def temp_homes_removed(host_fast: Optional[dict]) -> Result:
+    lines = ((host_fast or {}).get("artifacts") or {}).get("temp_home") or []
+    now = next((line for line in lines if line.startswith("with-temp-home: ")), "")
+    before = next((line for line in lines if line.startswith("mktemp and a trap: ")), "")
+    return Result(
+        "suite-temp-homes-removed", "EXISTING SUITE", now.count(" removed") == 7 and "LEFT" not in now,
+        now or "make test-temp-home did not run",
+        Control("the Makefile's recipe until 2026-12-28, mktemp -d and an EXIT trap",
+                "only make terminated LEFT" in before and "killed LEFT" in before, before or "did not run"),
+        suite="host-fast")
+
+
 def existing_suites(swift: Optional[dict], make_check: Optional[dict],
                     host_fast: Optional[dict] = None, witness: Optional[dict] = None,
                     mail_refresh: Optional[dict] = None) -> List[Result]:
@@ -1231,6 +1243,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-maintenance-command-exit", ["MaintenanceCommandExitXCTests"],
               "a git or make command of Update, Rebuild or Check ends when it exits, also after its output was handed on"),
         mail_refresh_relaunch(mail_refresh),
+        temp_homes_removed(host_fast),
         suite("suite-fuzz-child-tab-merge", ["ChildTabMergeFuzzXCTests"], "seeded child-tab merge fuzz"),
         suite("suite-sse-regressions", ["RemoteSSECatchUpPlanXCTests", "RemoteSSEResyncXCTests"], "SSE catch-up and resync regressions"),
         suite("suite-relay-identity-regressions", ["MCPRelayBackendIdentityXCTests"], "MCP relay identity regressions"),

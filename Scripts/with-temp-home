@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Runs a command with a temporary home folder and removes that folder on every way out.
+
+  Scripts/with-temp-home swift test -j 4 --filter SomeXCTests
+      HOME and CFFIXED_USER_HOME are the temporary home, so the tests never touch your own data.
+
+  Scripts/with-temp-home -c '<shell script>'
+      The script keeps the real HOME and finds the folder in $TEST_HOME. This is the form make uses for
+      a recipe's shell, and scripts use for a scratch folder.
+
+A trap in a shell isn't enough: nothing runs it after a SIGKILL, and a test that outlives its shell writes
+the removed folder again. So a second process in its own session does the removing. It waits until this one
+is gone, however it ended, stops what is left of the command's process group and anything else that was
+started with this home, and then removes the folder.
+"""
+
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+PREFIX = "cantrip-verify-home-"  # `StorageUpkeep` sweeps leftovers by this name.
+STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+def signal_group(group: int, number: int) -> bool:
+    """False once nothing of the group is left."""
+    try:
+        os.killpg(group, number)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # macOS says this for a group of zombies.
+        return False
+
+
+def stop_group(group: int) -> None:
+    for number, tries in ((signal.SIGTERM, 40), (signal.SIGKILL, 100)):
+        if not signal_group(group, number):
+            return
+        for _ in range(tries):
+            time.sleep(0.05)
+            if not signal_group(group, 0):
+                return
+
+
+def users(home: str) -> list:
+    """Processes started with this home. `swift test` puts its xctest in a group of its own."""
+    listing = subprocess.run(["/bin/ps", "-axEww", "-o", "pid=,command="], capture_output=True).stdout
+    return [int(line.split(None, 1)[0]) for line in listing.splitlines() if os.fsencode(home) in line]
+
+
+def stop_users(home: str) -> None:
+    for number in (signal.SIGTERM, signal.SIGKILL):
+        for _ in range(40):
+            left = users(home)
+            if not left:
+                return
+            for pid in left:
+                try:
+                    os.kill(pid, number)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            time.sleep(0.05)
+
+
+def remove(home: str) -> None:
+    for _ in range(20):
+        subprocess.run(["/bin/rm", "-rf", home], stderr=subprocess.DEVNULL)
+        if not os.path.lexists(home):
+            return
+        # Go's module cache and some tests leave folders nobody may write to.
+        subprocess.run(["/bin/chmod", "-R", "u+rwx", home], stderr=subprocess.DEVNULL)
+        time.sleep(0.1)
+
+
+def watch(home: str, alive: int) -> None:
+    """The second process: `alive` gives the command's group, then ends when the first process does."""
+    os.setsid()
+    for number in STOPS:
+        signal.signal(number, signal.SIG_IGN)
+    quiet = os.open(os.devnull, os.O_RDWR)
+    for stream in (0, 1, 2):  # A caller reading our output must not wait for this process.
+        os.dup2(quiet, stream)
+    os.chdir("/")
+    said = b""
+    while True:
+        chunk = os.read(alive, 64)
+        if not chunk:
+            break
+        said += chunk
+    if said.strip().isdigit():
+        stop_group(int(said))
+        stop_users(home)
+    remove(home)
+
+
+def main() -> int:
+    arguments = sys.argv[1:]
+    if not arguments or arguments[0] in ("-h", "--help") or arguments == ["-c"]:
+        print(__doc__.strip(), file=sys.stderr if not arguments else sys.stdout)
+        return 0 if arguments[:1] in (["-h"], ["--help"]) else 2
+
+    # Nothing can interrupt us between making the folder and the watcher knowing about it.
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+    home = tempfile.mkdtemp(prefix=PREFIX)
+    alive, ours = os.pipe()
+    watcher = os.fork()
+    if watcher == 0:
+        try:
+            os.close(ours)
+            watch(home, alive)
+        finally:
+            os._exit(0)
+    os.close(alive)
+
+    environment = dict(os.environ, TEST_HOME=home)
+    if arguments[0] == "-c":
+        command = ["/bin/sh", *arguments]
+    else:
+        command = arguments
+        environment.update(HOME=home, CFFIXED_USER_HOME=home)
+
+    stopped = []
+    child = None
+
+    def forward(number, _frame):
+        stopped.append(number)
+        if child is not None:
+            signal_group(child.pid, number)
+
+    for number in STOPS:
+        # A command started with `nohup` keeps ignoring what it was told to ignore.
+        if signal.getsignal(number) != signal.SIG_IGN:
+            signal.signal(number, forward)
+
+    def own_group():
+        os.setpgid(0, 0)
+        os.write(ours, str(os.getpid()).encode())
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+
+    code = 127
+    try:
+        # stdin of a background process group would stop it on a terminal; no test reads it.
+        child = subprocess.Popen(command, env=environment, preexec_fn=own_group,
+                                 stdin=subprocess.DEVNULL if sys.stdin is None or os.isatty(0) else None)
+    except OSError as error:
+        print(f"with-temp-home: {error}", file=sys.stderr)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+    if child is not None:
+        code = child.wait()
+
+    # The caller goes on when the folder is gone, not before.
+    os.close(ours)
+    os.waitpid(watcher, 0)
+    number = stopped[0] if stopped else -code if code < 0 else 0
+    if number:  # End as the command did, so make and a shell see an interruption.
+        if number != signal.SIGKILL:
+            signal.signal(number, signal.SIG_DFL)
+        os.kill(os.getpid(), number)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

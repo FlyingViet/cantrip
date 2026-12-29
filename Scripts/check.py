@@ -1858,6 +1858,37 @@ def check_retired_mac_app(root: Path) -> list[Finding]:
     return findings
 
 
+TEMP_HOME = re.compile(r"HOME=[\"']?\$\$?\(mktemp|mkdtemp\(.*cantrip-verify-home")
+TEMP_FOLDER = re.compile(r"\bmktemp\s+(-\w+\s+)*-\w*d")
+TEMP_HOME_TESTS = ("Tests/TempHomeTests/", "Tests/CheckLinterTests/")
+
+
+def check_temp_home(root: Path) -> list[Finding]:
+    """Temporary folders of tests and scripts are removed on every way out (Scripts/with-temp-home)."""
+    listing = subprocess.run(["git", "grep", "-l", "-I", "--untracked", "-E", "mktemp|mkdtemp"],
+                             cwd=root, capture_output=True, text=True)
+    if listing.returncode not in (0, 1):
+        return [Finding("temp-home", ".", 0, f"git grep failed: {listing.stderr.strip()}",
+                        "Run make check inside a git checkout.")]
+    findings: list[Finding] = []
+    for path in listing.stdout.splitlines():
+        if path.startswith(TEMP_HOME_TESTS) or path.endswith((".md", ".json", ".jsonl")) or path in ("Scripts/check.py", "Scripts/with-temp-home"):
+            continue
+        text = (root / path).read_text(errors="replace")
+        makefile = Path(path).name == "Makefile"
+        shell = path.endswith(".sh") or re.match(r"#!.*\b(ba|z)?sh\b", text) is not None
+        trapped = re.search(r"^\s*trap\s.*\bEXIT\b", text, re.M) is not None
+        for number, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            if TEMP_HOME.search(line) or (TEMP_FOLDER.search(line) and (makefile or (shell and not trapped))):
+                findings.append(Finding(
+                    "temp-home", path, number, "A temporary folder that stays behind after a failure, an interruption or a kill.",
+                    "Run the command through Scripts/with-temp-home (a recipe: add its target to WITH_TEST_HOME and use "
+                    "$$TEST_HOME). A script's scratch folder needs at least a trap on EXIT."))
+    return findings
+
+
 def run_all_checks(
     root: Path,
     base_ref: str | None = None,
@@ -1888,6 +1919,7 @@ def run_all_checks(
     notes.extend(bc_notes)
     findings.extend(check_swift_self_shadow(root))
     findings.extend(check_retired_mac_app(root))
+    findings.extend(check_temp_home(root))
 
     if run_typecheck:
         changed = _changed_files(root, base_ref) if not force_typecheck else set()

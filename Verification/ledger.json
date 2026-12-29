@@ -128,6 +128,7 @@
   "suite-simulator-pool-idle": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SimulatorPoolIdleXCTests: the real pool over a scripted simctl shuts down, and hands out, a booted simulator with no lease whose only process is its own launchd; xcodebuild, Maestro, simctl, an app running in it, near misses of that launchd line and a live lease each still protect it; negative control: counting the simulator's own launchd as a user again fails the tidy, acquire and expired-lease tests"},
   "contract-simulator-pool-own-launchd": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "The pool's one test for a simulator in use leaves out the simulator's own launchd, matched whole, and acquire and the cleanup both ask it"},
   "contract-storage-upkeep-xcrun-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "StorageUpkeep.Configuration.standard() runs no command; run() asks for simctl when it reaches the simulator step"},
+  "suite-temp-homes-removed": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-temp-home: a real make recipe whose test writes into its home from a process of its own leaves no folder after success, failure, Ctrl-C, a hang-up, a termination (also of make alone) and a kill; negative control: the recipe before, mktemp -d and an EXIT trap, leaves folders"},
   "suite-session-tab-runner": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-session-tabs-runner: the runner of make test-session-tabs names a stand-in test that fails, hangs, exits or throws, and still runs the ones after it"},
   "contract-session-tabs-use-the-runner": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "make test-session-tabs runs its tests through SuiteRunner and exits with an error when one failed"},
   "contract-steering-test-adopts-its-tab": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the remote steering test adds its tab the way the app does, and checks that a status changed on its own is served"},
@@ -319,6 +320,21 @@
    "contract-claude-home-context-signals": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for another session goes in full"}
  },
  "entries": [
+  {
+   "id": "tests-leave-temporary-homes",
+   "title": "Test runs and the gate left their temporary homes in the user's temporary folder after an interruption or a kill, and when a test outlived its shell and wrote the removed home again",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "n/a",
+    "clients": "n/a",
+    "evidence": "2026-12-28: 479 leftovers older than a day had been removed by hand two days before, about 160 from each day. Creators: 22 recipes of the Makefile, the gate's Swift suite, Scripts/check-formal.sh, make-icns.sh and cluster-store. Negative control seen: the old recipe leaves its folder after success, failure, Ctrl-C and a kill when the test has a process that outlives its shell."
+   },
+   "obligations": ["suite-temp-homes-removed"]
+  },
   {
    "id": "firewall-refused-exit-status",
    "title": "The personal-agent firewall refused any command with an unquoted $? (echo exit=$?), read as a wildcard after an unknown variable, and named the first project on its list, which had nothing to do with the command",

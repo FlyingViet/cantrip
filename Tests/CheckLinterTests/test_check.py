@@ -683,6 +683,22 @@ class SwiftUIStackAndMacWindowRuleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(len(chk.check_retired_mac_app(Path(tmp))), 1)  # not a checkout: never a silent pass
 
+    def test_temporary_homes_go_through_the_wrapper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            _write(root, "Makefile", "# not mktemp -d\nt:\n\t@Scripts/with-temp-home swift test\n")
+            _write(root, "Scripts/good.sh", "D=$(mktemp -d)\ntrap 'rm -rf \"$D\"' EXIT\nF=$(mktemp)\n")
+            self.assertEqual(chk.check_temp_home(root), [])
+            _write(root, "Makefile", "t:\n\t@H=\"$$(mktemp -d)\"; trap 'rm -rf \"$$H\"' EXIT; true\n")
+            _write(root, "Scripts/bad", "#!/usr/bin/env bash\nD=$(mktemp -d)\n")
+            _write(root, "Scripts/home.sh", "trap 'true' EXIT\nHOME=$(mktemp -d) swift test\n")
+            _write(root, "gate.py", "home = tempfile.mkdtemp(prefix=\"cantrip-verify-home-\")\n")
+            self.assertEqual([(f.path, f.line) for f in chk.check_temp_home(root)],
+                             [("Makefile", 2), ("Scripts/bad", 2), ("Scripts/home.sh", 2), ("gate.py", 1)])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(len(chk.check_temp_home(Path(tmp))), 1)  # not a checkout: never a silent pass
+
     def test_release_arm64_disassembly_stack_analyzer_flags_bloat(self) -> None:
         import importlib.machinery
         import importlib.util

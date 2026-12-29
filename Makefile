@@ -11,7 +11,7 @@ CERT_NAME = AgentSpotlight Dev
 # Never pollute working trees or child worktrees with Python bytecode during make recipes.
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: all build home-window cluster-store check test-backend-contract check-formal verify verify-gate verify-stamp test test-check test-verify test-verify-gate test-ci-rerun test-cli-routing test-mail-refresh test-mcp-relay test-prune test-host-fast prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-session-tabs-runner test-settings-manifest test-claude-model-names test-per-model-limits test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-upcoming test-gateway-mac-build test-ios-release-launch test-ios-ui-smoothness cert artwork icon app run clean test-memory-index
+.PHONY: all build home-window cluster-store check test-backend-contract check-formal verify verify-gate verify-stamp test test-check test-verify test-verify-gate test-ci-rerun test-temp-home test-cli-routing test-mail-refresh test-mcp-relay test-prune test-host-fast prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-session-tabs-runner test-settings-manifest test-claude-model-names test-per-model-limits test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-upcoming test-gateway-mac-build test-ios-release-launch test-ios-ui-smoothness cert artwork icon app run clean test-memory-index
 
 all: app
 
@@ -54,26 +54,32 @@ test-verify:
 test-ci-rerun:
 	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tests/CIRerunTests -p 'test_*.py'
 
-test: test-check test-verify test-verify-gate test-ci-rerun test-prune test-mcp-relay test-architectures test-tool-path test-process-runner test-machine-jobs test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-background-engine test-release-updater test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-github-builds test-mcp-on-demand test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-memory-index test-upcoming
+# Temporary homes are gone after success, failure, an interruption and a kill (Scripts/with-temp-home).
+test-temp-home:
+	@PYTHONDONTWRITEBYTECODE=1 python3 Tests/TempHomeTests/test_with_temp_home.py
+
+test: test-check test-temp-home test-verify test-verify-gate test-ci-rerun test-prune test-mcp-relay test-architectures test-tool-path test-process-runner test-machine-jobs test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-background-engine test-release-updater test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-github-builds test-mcp-on-demand test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-memory-index test-upcoming
+
+# Tests with a temporary home get it from Scripts/with-temp-home, which removes it after a failure, an
+# interruption and a kill too; a `mktemp -d` with a trap here did not. `make check` refuses a new one.
+WITH_TEST_HOME = test-agent-policy test-upcoming test-cantrip-paths test-maintenance test-browser-preview \
+	test-browser-preview-live test-rich-cards test-remote-images test-release-updater test-recovery \
+	test-background-engine test-storage-upkeep test-build-caches test-simulator-pool test-memory-index \
+	test-message-deletion test-run-journal test-secrets test-environments
+$(WITH_TEST_HOME): SHELL = $(CURDIR)/Scripts/with-temp-home
 
 test-state-store:
-	@HOME_DIR="$$(mktemp -d)"; \
-	trap 'rm -rf "$$HOME_DIR"' EXIT; \
-	HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" swift test -j 4 --filter 'StateStoreXCTests|Phase2StateAndServerXCTests|HomeFTS5RetrievalXCTests|StateReadConnectionXCTests'
+	@Scripts/with-temp-home swift test -j 4 --filter 'StateStoreXCTests|Phase2StateAndServerXCTests|HomeFTS5RetrievalXCTests|StateReadConnectionXCTests'
 
 test-acp:
-	@HOME_DIR="$$(mktemp -d)"; \
-	trap 'rm -rf "$$HOME_DIR"' EXIT; \
-	HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" swift test -j 4 --filter 'ACPBackendXCTests'
+	@Scripts/with-temp-home swift test -j 4 --filter 'ACPBackendXCTests'
 
 test-specialist-agents:
-	@HOME_DIR="$$(mktemp -d)"; \
-	trap 'rm -rf "$$HOME_DIR"' EXIT; \
-	HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" swift test -j 4 --filter 'SpecialistAgentsXCTests|FamiliarBotsXCTests|FamiliarAtmosphereXCTests|FamiliarRoundUpXCTests'
+	@Scripts/with-temp-home swift test -j 4 --filter 'SpecialistAgentsXCTests|FamiliarBotsXCTests|FamiliarAtmosphereXCTests|FamiliarRoundUpXCTests'
 
 test-agent-policy:
-	@BIN="$${TMPDIR:-/tmp}/cantrip-agent-policy-tests-$$$$"; HOME_DIR="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$HOME_DIR"' EXIT; \
+	@BIN="$${TMPDIR:-/tmp}/cantrip-agent-policy-tests-$$$$"; HOME_DIR="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/CantripPaths.swift Sources/Cantrip/ShellCommandText.swift Sources/Cantrip/AgentActionRequest.swift Sources/Cantrip/AgentPolicy.swift Sources/Cantrip/OutboundMessageCommand.swift Sources/Cantrip/PrivacyGateSettings.swift Sources/Cantrip/AgentPolicySetup.swift Tests/AgentPolicyTests/ImportTests.swift Tests/AgentPolicyTests/main.swift -o "$$BIN" && HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" "$$BIN"
 
 test-architectures:
@@ -95,8 +101,8 @@ test-process-runner:
 	swiftc Sources/Cantrip/ProcessRunner.swift Tests/ProcessRunnerTests/main.swift -o "$$BIN" && "$$BIN"
 
 test-upcoming:
-	@BIN="/tmp/cantrip-upcoming-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-upcoming-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/UpcomingSchedule.swift Sources/Cantrip/MacLaunchJobs.swift Sources/Cantrip/MachineJobs.swift Sources/Cantrip/ProcessRunner.swift Tests/UpcomingTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 test-iso-date:
@@ -108,11 +114,11 @@ test-iso-date:
 # dependency breaks it without breaking the app's build; the verification gate runs them too.
 test-host-fast: test-iso-date test-cantrip-paths test-process-runner test-context \
 	test-copilot-parser test-agent-policy test-message-routing \
-	test-rich-cards test-mcp-on-demand test-web-slash test-cli-routing test-session-tabs-runner
+	test-rich-cards test-mcp-on-demand test-web-slash test-cli-routing test-session-tabs-runner test-temp-home
 
 test-cantrip-paths:
-	@BIN="/tmp/cantrip-paths-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-paths-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/CantripPaths.swift Sources/Cantrip/CantripInstall.swift Sources/Cantrip/TabDefaults.swift Sources/Cantrip/Backends/ClaudeCostLedger.swift Tests/CantripPathsTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 CANTRIP_LIB_SOURCES = $(shell find Sources/Cantrip -name '*.swift' ! -name 'main.swift' | sort)
@@ -162,8 +168,8 @@ test-per-model-limits:
 
 # Paired-device maintenance (check, update, rebuild, restart) for source and release installs.
 test-maintenance:
-	@BIN="/tmp/cantrip-maintenance-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -f "$$BIN"; rm -rf "$$H"; defaults delete "$${BIN##*/}" >/dev/null 2>&1; rm -f "$$HOME/Library/Preferences/$${BIN##*/}.plist"' EXIT; \
+	@BIN="/tmp/cantrip-maintenance-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"; defaults delete "$${BIN##*/}" >/dev/null 2>&1; rm -f "$$HOME/Library/Preferences/$${BIN##*/}.plist"' EXIT; \
 	swiftc -parse-as-library $(CANTRIP_LIB_SOURCES) Tests/SessionTabTests/*.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" CANTRIP_TAB_TEST_HOME="$$H" CANTRIP_TAB_TEST_ONLY=maintenance "$$BIN"
 
@@ -188,25 +194,25 @@ test-remote-routing:
 	swiftc Sources/Cantrip/HTTPRequest.swift Sources/Cantrip/HTTPCompression.swift Sources/Cantrip/RemoteLANProtocol.swift Sources/Cantrip/RemoteRouteClient.swift Sources/Cantrip/RemoteLANClient.swift Tests/RemoteRoutingTests/main.swift -o "$$BIN" && "$$BIN"
 
 test-browser-preview:
-	@BIN="/tmp/cantrip-browser-preview-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-browser-preview-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/BrowserPreview.swift Sources/Cantrip/BrowserPreviewInspector.swift Tests/BrowserPreviewTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 # Not part of `make test`: drives a throwaway headed Chrome and screenshots its window (needs a
 # logged-in display and Screen Recording).
 test-browser-preview-live:
-	@BIN="/tmp/cantrip-browser-preview-live-$$$$"; HOME_DIR="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$HOME_DIR"' EXIT; \
+	@BIN="/tmp/cantrip-browser-preview-live-$$$$"; HOME_DIR="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/BrowserPreview.swift Sources/Cantrip/BrowserPreviewInspector.swift Tests/BrowserPreviewLiveTests/main.swift -o "$$BIN" && HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" "$$BIN"
 
 test-rich-cards:
-	@BIN="/tmp/cantrip-rich-card-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -f "$$BIN"; rm -rf "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-rich-card-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc -parse-as-library Sources/Cantrip/CantripPaths.swift Sources/Cantrip/RichCards.swift Sources/Cantrip/WeatherCards.swift Tests/RichCardTests/*.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 test-remote-images:
-	@BIN="/tmp/cantrip-remote-image-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-remote-image-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/Log.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/RemoteImageAttachments.swift Sources/Cantrip/RemoteGeneratedImages.swift Sources/Cantrip/PrivateMascot.swift Sources/Cantrip/SessionOutputFolders.swift Sources/Cantrip/CantripPaths.swift Tests/RemoteImageTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 test-context:
@@ -236,21 +242,21 @@ test-package-tracking:
 # Release installs' updater: GitHub's release, checksums, and only Cantrip's notarized build is staged.
 # CANTRIP_RELEASE_DMG=path/Cantrip-X.Y.Z.dmg also checks a real release image.
 test-release-updater:
-	@BIN="/tmp/cantrip-release-updater-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -f "$$BIN"; rm -rf "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-release-updater-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/ReleaseUpdater.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/CrashRecovery.swift Sources/Cantrip/EngineRecovery.swift Sources/Cantrip/PendingUpdate.swift Sources/Cantrip/UpgradeTrial.swift Sources/Cantrip/CantripInstall.swift Sources/Cantrip/CantripVersion.swift Sources/Cantrip/Log.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/HostLock.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Tests/ReleaseUpdaterTests/main.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 test-recovery:
-	@BIN="/tmp/cantrip-recovery-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-recovery-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/CrashRecovery.swift Sources/Cantrip/EngineRecovery.swift Sources/Cantrip/PendingUpdate.swift Sources/Cantrip/UpgradeTrial.swift Sources/Cantrip/CantripInstall.swift Sources/Cantrip/CantripVersion.swift Sources/Cantrip/Log.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/HostLock.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Tests/CrashRecoveryTests/*.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 # The background engine's notification outbox and its login agent's plist.
 test-background-engine:
-	@BIN="/tmp/cantrip-background-engine-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-background-engine-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/MacNotices.swift Sources/Cantrip/HostLock.swift Sources/Cantrip/Log.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Tests/BackgroundEngineTests/main.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN" && \
 	bash Tests/BackgroundEngineTests/agent-plist.sh
@@ -274,19 +280,19 @@ test-backend-commands:
 
 # Temp git repositories and session folders under $$TMPDIR, removed afterwards.
 test-storage-upkeep:
-	@BIN="/tmp/cantrip-storage-upkeep-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-storage-upkeep-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/StorageUpkeep.swift Sources/Cantrip/BuildCaches.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/SimulatorPool.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Tests/StorageUpkeepTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 # A fake simctl and a temporary state folder; no real simulator is touched.
 test-build-caches:
-	@BIN="/tmp/cantrip-build-cache-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-build-cache-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/BuildCaches.swift Sources/Cantrip/StorageUpkeep.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/SimulatorPool.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Tests/BuildCacheTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 test-simulator-pool:
-	@BIN="/tmp/cantrip-simulator-pool-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-simulator-pool-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/SimulatorPool.swift Sources/Cantrip/StorageUpkeep.swift Sources/Cantrip/BuildCaches.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Tests/SimulatorPoolTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 # Fake skills and repositories in a temporary home (the binary re-runs itself there); no network.
@@ -297,21 +303,21 @@ test-skills:
 
 # Delete message: memory log, backend transcript and Cantrip log scrubbing (temporary home).
 test-memory-index:
-	@BIN="/tmp/cantrip-memory-index-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -f "$$BIN"; rm -rf "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-memory-index-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/CantripPaths.swift Sources/Cantrip/MemorySearchIndex.swift Sources/Cantrip/MemoryQuery.swift Sources/Cantrip/ConversationContext.swift \
 		Tests/MemorySearchIndexTests/main.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 test-message-deletion:
-	@BIN="/tmp/cantrip-message-deletion-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -f "$$BIN"; rm -rf "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-message-deletion-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/MessageDeletion.swift Sources/Cantrip/Log.swift Sources/Cantrip/SecretMasking.swift Tests/MessageDeletionTests/main.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 test-run-journal:
-	@BIN="/tmp/cantrip-run-journal-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-run-journal-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc $(CANTRIP_LIB_SOURCES) Tests/RunJournalTests/main.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
@@ -389,15 +395,15 @@ test-prune:
 
 # The secrets broker's import, sync, run, masking and Bitwarden auto-unlock helper, in a temporary home with a fake `bw` and keychain.
 test-secrets:
-	@BIN="/tmp/cantrip-secret-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-secret-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc -parse-as-library Sources/Cantrip/Secrets.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/SecretKeychain.swift Sources/Cantrip/SecretVault.swift Sources/Cantrip/BitwardenAutoUnlock.swift Sources/Cantrip/SecretCLI.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ToolLocator.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Sources/Cantrip/PrivateFile.swift Tests/SecretBrokerTests/main.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" CANTRIP_TAB_TEST_HOME="$$H" "$$BIN"
 
 # Environment profiles: matching, Xcode/Node resolution and real zsh/bash startup files, in a temporary home.
 test-environments:
-	@BIN="/tmp/cantrip-environment-tests-$$$$"; H="$$(mktemp -d)"; \
-	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
+	@BIN="/tmp/cantrip-environment-tests-$$$$"; H="$$TEST_HOME"; \
+	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc -parse-as-library Sources/Cantrip/EnvironmentProfiles.swift Sources/Cantrip/EnvironmentCLI.swift Sources/Cantrip/Secrets.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/SecretKeychain.swift Sources/Cantrip/SecretVault.swift Sources/Cantrip/SecretCLI.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ToolLocator.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Sources/Cantrip/PrivateFile.swift Tests/EnvironmentProfileTests/main.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" CANTRIP_TAB_TEST_HOME="$$H" "$$BIN"
 

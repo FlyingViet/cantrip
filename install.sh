@@ -136,6 +136,7 @@ install_cli_symlink() {
     fi
 
     stage_dir="$(mktemp -d "$HOME/.local/bin/.cantrip.stage.XXXXXX")" || fail "Could not create staging directory"
+    trap 'rm -rf "$stage_dir"' EXIT # also after an interruption
     tmp_link="$stage_dir/cantrip"
     if ! ln -s "$src" "$tmp_link"; then
         rmdir "$stage_dir" 2>/dev/null || true

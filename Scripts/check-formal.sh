@@ -9,6 +9,9 @@ set -euo pipefail
 # caller that only needs the verdicts (Scripts/verify-gate) leaves the working tree untouched.
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -z "${CHECK_FORMAL_SCRATCH:-}" ]; then # A scratch folder that goes on every way out, also with a TLC still running.
+    exec "$REPO_ROOT/Scripts/with-temp-home" -c 'CHECK_FORMAL_SCRATCH="$TEST_HOME" exec bash "$0" "$@"' "$REPO_ROOT/Scripts/check-formal.sh" "$@"
+fi
 JAVA_BIN="${JAVA_BIN:-/usr/bin/java}"
 TOOLS_DIR="${CANTRIP_TOOLS_CACHE:-$HOME/.cache/Cantrip/tools}"
 TLA_JAR="${TLA2TOOLS_JAR:-$TOOLS_DIR/tla2tools.jar}"
@@ -32,8 +35,7 @@ if [ ! -s "$TLA_JAR" ]; then
     mv "$TLA_JAR.tmp" "$TLA_JAR"
 fi
 
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+TMP_DIR="$CHECK_FORMAL_SCRATCH"
 
 SPECS=(
     "DuplexVoiceLifecycle"

@@ -13,7 +13,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -128,16 +127,12 @@ def store_programs(root: Path, work: Path) -> Dict[str, str]:
 def run_swift_host(root: Path, work: Path) -> dict:
     traces = work / "traces"
     traces.mkdir(parents=True, exist_ok=True)
-    home = Path(tempfile.mkdtemp(prefix="cantrip-verify-home-"))
     log = work / "swift-host.log"
     programs = store_programs(root, work)
-    try:
-        # A temporary home: the recorders and suites never touch the user's Cantrip state.
-        code = _run(["swift", "test", "-j", "4", "--filter", SWIFT_FILTER], root, log,
-                    env={"HOME": str(home), "CFFIXED_USER_HOME": str(home),
-                         "CANTRIP_VERIFY_TRACE_DIR": str(traces), **programs})
-    finally:
-        shutil.rmtree(home, ignore_errors=True)
+    # A temporary home: the recorders and suites never touch the user's Cantrip state. It is removed
+    # when they end, time out or are killed, and when this process is.
+    code = _run([str(root / "Scripts/with-temp-home"), "swift", "test", "-j", "4", "--filter", SWIFT_FILTER], root, log,
+                env={"CANTRIP_VERIFY_TRACE_DIR": str(traces), **programs})
     text = log.read_text(errors="replace") if log.exists() else ""
     classes: Dict[str, Dict[str, int]] = {}
     for match in re.finditer(r"Test Case '-\[\w+\.(\w+) (\w+)\]' (passed|failed)", text):
@@ -187,9 +182,11 @@ def run_host_fast(root: Path, work: Path) -> dict:
               and _run(["make", "-f", str(broken), "test-cantrip-paths"], root, control_log, timeout=600) != 0
               and "cannot find 'ClaudeCostLedger' in scope" in control_log.read_text(errors="replace"))
     tab_runner = [line for line in log.read_text(errors="replace").splitlines() if line.startswith("Session tab runner")]
+    temp_home = [line for line in log.read_text(errors="replace").splitlines()
+                 if line.startswith(("with-temp-home: ", "mktemp and a trap: "))]
     return {"passed": code == 0, "exit": code,
             "detail": "Cantrip CI's small host suites " + ("passed" if code == 0 else f"exit {code}"),
-            "artifacts": {"missing_source_caught": caught, "tab_runner": tab_runner},"log_tail": "" if code == 0 else _tail(log, 40)}
+            "artifacts": {"missing_source_caught": caught, "tab_runner": tab_runner, "temp_home": temp_home}, "log_tail": "" if code == 0 else _tail(log, 40)}
 
 
 # Broken variants of Scripts/mail-refresh, each with the test that must fail on it. None of them touches
@@ -254,7 +251,7 @@ SUITES = [
     Suite("swift-host", "Swift recorders and host suites (swift test)",
           ("Sources/Cantrip/", "Sources/CantripCluster/", "Tests/DuplexVoiceTests/", "Tests/ClusterHostTests/",
            "Tests/ClusterKernelTests/", "Tests/Fixtures/cluster/", "Package.swift", "Package.resolved",
-           "Verification/fixtures/", "Specs/turn-events/", "Scripts/cantrip",
+           "Verification/fixtures/", "Specs/turn-events/", "Scripts/cantrip", "Scripts/with-temp-home",
            "Witness/", "Scripts/cluster-store",  # the tests with voters start both
            RUNNER),  # which suites run: a pass from before one was added doesn't cover it
           run_swift_host),
