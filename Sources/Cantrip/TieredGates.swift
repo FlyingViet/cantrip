@@ -463,6 +463,11 @@ final class TieredGatesEngine: @unchecked Sendable {
     var fleetEnvironment: GateFleetEnvironment = .live
     var headroomPolicy: GateHeadroomPolicy = .standard
     var headroomSampler: @Sendable (TimeInterval) -> GateHeadroomSample = { GateHeadroom.sample(window: $0) }
+    /// Runs a gate's command, its output merged, and stops it at `timeout`.
+    var runCommand: @Sendable (_ executable: String, _ arguments: [String], _ environment: [String: String], _ directory: String,
+                               _ timeout: TimeInterval) throws -> ProcessRunner.Result = {
+        try ProcessRunner.run($0, $1, environment: $2, directory: URL(fileURLWithPath: $3), errorOutput: .merge, timeout: $4, outputLimit: 512_000)
+    }
     /// How busy this Mac is, for the limit of a light gate (`GateBusyLimit`).
     var loadPerCore: @Sendable () -> Double = { BuildQueue.Resources.current().loadPerCore }
     /// Waits for a build slot (`exclusive`: every slot) for up to `budget` seconds; nil when none came.
@@ -963,6 +968,10 @@ final class TieredGatesEngine: @unchecked Sendable {
         var signal: Int32? = nil
         /// It ran into its own timeout.
         var timedOut = false
+        /// The limit it was stopped at, when `timedOut`.
+        var limit: TimeInterval? = nil
+        /// How much of `durationMS` its compile step took (`GateBuildStep`).
+        var buildMS: Int? = nil
     }
 
     /// Scrubbed subprocess environment passed to tiered gate command runners.
@@ -1061,6 +1070,18 @@ final class TieredGatesEngine: @unchecked Sendable {
         extraEnvironment: [String: String] = [:]
     ) -> CommandExecOutcome {
         let t0 = Date()
+        var buildMS: Int?
+        if let step = GateBuildStep.step(for: gate) {
+            let built = executeCommandGate(step, repoRoot: repoRoot, tier: tier, baseCommit: baseCommit, verbose: false, tabID: tabID,
+                                           parentTabID: parentTabID, sandboxModeOverride: sandboxModeOverride, extraEnvironment: extraEnvironment)
+            if built.timedOut {
+                return CommandExecOutcome(status: .failed, durationMS: built.durationMS, exitCode: 124,
+                                          summary: built.summary + " while compiling, before its tests ran", output: built.output,
+                                          rawLogPath: nil, timedOut: true, limit: built.limit)
+            }
+            if let signal = built.signal, Self.outsideSignals.contains(signal) { return built }
+            buildMS = built.durationMS
+        }
         do {
             let sandboxMode = effectiveSandboxMode(
                 for: repoRoot,
@@ -1159,15 +1180,7 @@ final class TieredGatesEngine: @unchecked Sendable {
                 sandboxEnv["HOME"] = privateTemp
                 sandboxEnv["CFFIXED_USER_HOME"] = privateTemp
 
-                res = try ProcessRunner.run(
-                    wrapped.executableURL.path,
-                    wrapped.arguments,
-                    environment: sandboxEnv,
-                    directory: URL(fileURLWithPath: resolved.workdir),
-                    errorOutput: .merge,
-                    timeout: gate.effectiveTimeout,
-                    outputLimit: 512_000
-                )
+                res = try runCommand(wrapped.executableURL.path, wrapped.arguments, sandboxEnv, resolved.workdir, gate.effectiveTimeout)
             } else {
                 // WorkspaceSandbox is `.off` for this tab/project: trust (`.cantrip/gates.json` SHA),
                 // executable allowlist, repo-containment, AgentPolicyGate, TOCTOU staging, and clean-tree
@@ -1176,15 +1189,7 @@ final class TieredGatesEngine: @unchecked Sendable {
                 // Gate scripts lease their Simulator through this binary instead of picking a booted one.
                 if let cantripBinary { env["CANTRIP_BIN"] = cantripBinary }
                 for (k, v) in extraEnvironment { env[k] = v }
-                res = try ProcessRunner.run(
-                    execPath,
-                    resolved.arguments,
-                    environment: env,
-                    directory: URL(fileURLWithPath: resolved.workdir),
-                    errorOutput: .merge,
-                    timeout: gate.effectiveTimeout,
-                    outputLimit: 512_000
-                )
+                res = try runCommand(execPath, resolved.arguments, env, resolved.workdir, gate.effectiveTimeout)
             }
             let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
             if res.timedOut {
@@ -1192,7 +1197,7 @@ final class TieredGatesEngine: @unchecked Sendable {
                     status: .failed, durationMS: ms, exitCode: 124,
                     summary: "✗ [\(gate.id)] timed out after \(Int(gate.effectiveTimeout))s",
                     output: TestOutputCompactor.redactSecrets(String(res.text.suffix(2_000))), rawLogPath: nil,
-                    timedOut: true
+                    timedOut: true, limit: gate.effectiveTimeout, buildMS: buildMS
                 )
             }
             let commandDesc = ([URL(fileURLWithPath: resolved.executable).lastPathComponent] + resolved.arguments).joined(separator: " ")
@@ -1212,7 +1217,7 @@ final class TieredGatesEngine: @unchecked Sendable {
                 summary: compacted.summaryLine,
                 output: verbose ? TestOutputCompactor.redactSecrets(res.text) : (res.succeeded ? nil : compacted.compactedText),
                 rawLogPath: compacted.rawLogPath,
-                signal: res.signal
+                signal: res.signal, buildMS: buildMS
             )
         } catch {
             let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))

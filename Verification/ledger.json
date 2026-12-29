@@ -162,6 +162,8 @@
   "suite-gates-approval": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GatesApprovalXCTests: two worktrees on an older and a newer approved gates.json both pass the trust check, a version nobody approved is refused, a new version on the target branch raises one card with the diff and both waiting child merges land after the owner approves it, a child's own edit is refused without a card, a declined version isn't asked about again, and no agent path proposes, answers or approves one"},
   "suite-gate-busy-limit": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GateBusyLimitXCTests: the real gate engine on a scratch repository: a light check that needs longer than its limit passes on a busy Mac, one stopped by its limit there after it printed that it passed is put off and runs again, at most four times, a check's own failing exit status stays a failure, and on a quiet Mac or in another lane the limit fails it at once"},
   "contract-gate-busy-limit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a light gate's limit is stretched by the Mac's load before it starts, and only a timeout, only in the light lane and only on a busy Mac puts it off"},
+  "suite-gate-build-step": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GateBuildStepXCTests: the real gate engine with a stand-in for `swift` on a clock of its own: a compile of 300 s and tests of 54 s pass a 240 s limit because the compile runs first under a limit of its own, tests past 240 s are still stopped, a compile that never ends is stopped and no tests run, a broken build is reported by the gate's own command, and a command with an option that could change the build gets no such step"},
+  "contract-gate-build-step": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "every gate command compiles a `swift test` first, under the step's own limit, and the gate's own command and limit stay what gates.json says"},
   "contract-gates-approval-is-the-owners": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a merge asks for approval only of the version committed on its target branch, only the host raises the card, and the CLI refuses tabs, agents and hooks before it approves"},
   "contract-windows-test-hosts-skip-tailscale": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Windows test hosts are given a Tailscale answer instead of asking this computer's, and the settings test checks that it was used"},
   "contract-linux-member-unreadable-reply-is-no-answer": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Linux member reads a check-in's reply inside the step whose failure means no answer, so an empty or cut-off one is asked again; the packaged program is run against such replies by its test"},
@@ -1184,6 +1186,24 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: GatesApprovalXCTests pass (8 tests) on scratch repositories with the real gate engine. Negative controls seen in one build: keeping one hash only, trusting everything, never asking, asking about a child's own version, and asking repeatedly each fail the suite."},
    "obligations": ["suite-gates-approval", "contract-gates-approval-is-the-owners"]
+  },
+  {
+   "id": "swift-test-gate-stopped-while-compiling",
+   "title": "On a busy Mac the host test gate was stopped at its 240 s limit while it was still compiling, before one test had run, and the merge was refused",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-29: the gate's own command from an empty build folder on the Mac mini: 198 s with nothing beside it (build 131 s, tests 54 s), 293 s beside ten busy processes (build 204 s, tests 81 s). Broken on purpose, caught: without the step the 300 s compile fails at 240 s. After the step swift test doesn't build again (6 s)."
+   },
+   "obligations": [
+    "suite-gate-build-step",
+    "contract-gate-build-step"
+   ]
   },
   {
    "id": "passed-check-failed-at-its-limit",
@@ -2866,6 +2886,7 @@
   {"id": "cluster-services-coordinator-dies", "entry": "cluster-services", "kind": "open gap", "summary": "A service's address is on the coordinator. When the coordinator itself fails, not drains, its services stop answering until it is back: that takeover is phase 3.", "evidence": "docs/distributed-control-plane.md, section 16, phase 4.", "closes_when": "Phase 3's coordinator failover is built and a test kills the coordinator with a service on it."},
   {"id": "cluster-upgrade-pending-install", "entry": "cluster-upgrade", "kind": "external wait", "summary": "No real device was upgraded this way: the tests run three hosts on one computer, without the menu bar app's own restart through Launch Services and launchd.", "evidence": "2026-12-23: ClusterUpgradeRolloutXCTests with three processes and three homes.", "closes_when": "Both Macs run a build with this, and after the owner's go an upgrade reaches both with a turn running on each."},
   {"id": "windows-settings-test-outside-gate", "entry": "windows-settings-test-read-real-tailscale", "kind": "missing proof", "summary": "This gate runs no Windows client tests; the pre-merge check and the Gateway Windows workflow do.", "evidence": "2026-12-24: the test and its control were run by hand on the Mac.", "closes_when": "The gate requires a recorded result of the Windows suite."},
+  {"id": "gate-build-step-pending-install", "entry": "swift-test-gate-stopped-while-compiling", "kind": "external wait", "summary": "The installed host still compiles and tests under one 240 s limit.", "evidence": "2026-12-29: not in an installed build yet.", "closes_when": "A host with this change is installed, and Cantrip.log shows no host-swift-ship run stopped at its time limit."},
   {"id": "gate-busy-limit-pending-install", "entry": "passed-check-failed-at-its-limit", "kind": "external wait", "summary": "The installed host still stops light checks at their written limit.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "cluster-upgrade-needs-replication", "entry": "cluster-upgrade", "kind": "open gap", "summary": "The coordinator restarts last without handing over, and the majority rule has only the coordinator as a real voter: both need phase 3.", "evidence": "docs/distributed-control-plane.md, section 16, phase 5.", "closes_when": "Phase 3 names real voters in ClusterKernel.voters(), and a rollout test hands the coordinator over before restarting it."},
   {"id": "cluster-upgrade-macs-only", "entry": "cluster-upgrade", "kind": "open gap", "summary": "A Windows host and a Linux member are listed with how to update them, not upgraded.", "evidence": "docs/cluster.md, Upgrade every device.", "closes_when": "A Windows device installs an approved Windows build through the same rollout, or the owner decides it stays with its installer."},

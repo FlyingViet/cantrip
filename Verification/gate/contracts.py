@@ -754,6 +754,13 @@ CONTRACTS = [
         ("Sources/Cantrip/TieredGates+Scheduling.swift", "let raw = executeCommandGate(limited,", "let raw = executeCommandGate(gate,"),
     ),
     Contract(
+        "contract-gate-build-step",
+        "every gate command compiles a `swift test` first, under the step's own limit, and the gate's own command and limit stay what gates.json says",
+        [("Sources/Cantrip/TieredGates.swift", ["if let step = GateBuildStep.step(for: gate) {", "if built.timedOut {", "resolved.workdir, gate.effectiveTimeout)"]),
+         ("Sources/Cantrip/TieredGates+BuildStep.swift", ["step.timeoutSeconds = Int((gate.effectiveTimeout * limitFactor).rounded())"])],
+        ("Sources/Cantrip/TieredGates.swift", "if let step = GateBuildStep.step(for: gate) {", "if let step = Optional<TieredCommandGate>.none {"),
+    ),
+    Contract(
         "contract-action-card-dialog-off-main",
         "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac",
         [("Sources/Cantrip/ActionBroker.swift", ["DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: prompt(card)) }", "var presencePrompt: @Sendable (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt"]),

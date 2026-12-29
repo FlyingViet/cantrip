@@ -956,7 +956,7 @@ extension TieredGatesEngine {
         // gate has ever finished there, a timeout fails it as always.
         let warmth = GateWarmth(cacheDirectory: GateSnapshotPool.cacheDirectory(for: snapshot.path), gateID: gate.id)
         if raw.timedOut, outcome.status == .failed, let attempt = warmth.noteColdTimeout() {
-            let reason = "timed out after \(Int(gate.effectiveTimeout)) s while its build folders in the verification checkout were still cold "
+            let reason = "timed out after \(Int(raw.limit ?? gate.effectiveTimeout)) s while its build folders in the verification checkout were still cold "
                 + "(try \(attempt) of \(GateWarmth.coldTimeoutsAllowed) before that is a failure); the build carries on from here next time"
             log("[\(gate.id)] deferred: \(reason)")
             outcome = CommandExecOutcome(status: .deferred, durationMS: outcome.durationMS, exitCode: Self.deferredExitCode,
@@ -986,10 +986,20 @@ extension TieredGatesEngine {
         let toolchain = job.schedule.fleet.map { GateToolchain.local(environment: fleetEnvironment).describe($0.toolchain) }
         log("[\(gate.id)] \(outcome.status.rawValue) on \(localName)" + (toolchain.map { " · \($0)" } ?? "")
             + " · \(String(format: "%.1f", Double(outcome.durationMS) / 1000))s"
-            + (waited >= 1 ? " (waited \(Int(waited))s)" : ""))
+            + Self.timeParts(waited: waited, outcome: raw))
         return ScheduledResult(outcome: outcome,
                                placement: GatePlacement(machine: localName, toolchain: toolchain, waitMS: Int(waited * 1000),
                                                         stayedLocalReason: stayedLocal))
+    }
+
+    /// Where a gate's time went, for its log line: " (waited 12s, build 131.1s, tests 53.5s)".
+    static func timeParts(waited: TimeInterval, outcome: CommandExecOutcome) -> String {
+        var parts = waited >= 1 ? ["waited \(Int(waited))s"] : []
+        if let build = outcome.buildMS {
+            parts.append("build \(String(format: "%.1f", Double(build) / 1000))s")
+            parts.append("tests \(String(format: "%.1f", Double(max(0, outcome.durationMS - build)) / 1000))s")
+        }
+        return parts.isEmpty ? "" : " (\(parts.joined(separator: ", ")))"
     }
 
     /// Turns an outside interruption into a deferral, and fails a gate that changed the snapshot.

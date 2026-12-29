@@ -400,7 +400,10 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   been 60% busy or less for two samples in a row, and a `simulator` gate
   leases its own Simulator, released when it ends (it waits for the Simulator
   first and takes its build slot after, so a gate in the Simulator line never
-  holds up builds). A gate that can't get the
+  holds up builds). A gate that runs `swift test` compiles first, under a limit
+  of its own (four times the gate's, 600 s at most), so its timeout judges its
+  tests and not how busy the Mac was while it compiled; the log line gives both
+  times. A gate that can't get the
   Mac (no headroom, slot or Simulator in time), or that something outside
   killed, is not a failure: the card reads *Waiting: pre-merge check (…)
   hasn't finished: …*, and Cantrip tries again within two minutes. A gate
