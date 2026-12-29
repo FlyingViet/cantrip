@@ -45,6 +45,8 @@ final class RemoteControlServer {
     /// Bonjour advertisement of the encrypted LAN listener. Tests turn it off to prove that
     /// clients reach it through a direct host:port.
     var advertisesLANService = true
+    /// The agent CLIs' status and sign-ins (tests bring one that runs stub CLIs).
+    lazy var backendMonitor = BackendStatusMonitor.shared
 
     weak var manager: SessionManager?
     let queue = DispatchQueue(label: "com.cantrip.remote-control")

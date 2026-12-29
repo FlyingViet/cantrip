@@ -3251,8 +3251,9 @@ export interface BackendQuota {
 }
 
 export interface BackendSignIn {
-  /** `deviceCode`: a link and a code any device can finish; `terminal`: only in Terminal on the Mac. */
-  mode: "deviceCode" | "terminal" | string;
+  /** `deviceCode`: a link and a code to enter on its page; `pasteCode`: a link whose page gives a code to
+   * paste here; `terminal`: only in Terminal on the Mac. */
+  mode: "deviceCode" | "pasteCode" | "terminal" | string;
   command: string;
   hint: string;
   /** A device sign-in in progress: the page to open and the code to enter. */
@@ -3261,6 +3262,10 @@ export interface BackendSignIn {
   startedAt?: string;
   /** How the last sign-in attempt ended, or where it continues. */
   message?: string;
+  /** A pasted-code sign-in in progress: before its link, waiting for the code, or checking it. */
+  codeEntry?: "starting" | "waiting" | "checking" | string;
+  /** The pasted-code sign-in ended without signing in: Terminal on the Mac is the other way. */
+  offersTerminal?: boolean;
 }
 
 export interface BackendHealth {
@@ -3334,7 +3339,10 @@ export interface GitHubAuth {
 /** POST /api/v1/backends bodies. */
 export type BackendsAction =
   | { action: "check"; id?: BackendID }
-  | { action: "signIn"; id: BackendID }
+  /** `method` only for a `pasteCode` backend: a link and a pasted code, or Terminal on the Mac. */
+  | { action: "signIn"; id: BackendID; method?: "code" | "terminal" }
+  /** `code` is a secret: it goes to the CLI's input and never comes back. */
+  | { action: "submitSignInCode"; id: BackendID; code: string }
   | { action: "cancelSignIn"; id: BackendID }
   | { action: "update"; id: BackendID };
 

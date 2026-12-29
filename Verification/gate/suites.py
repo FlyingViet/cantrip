@@ -52,7 +52,7 @@ SWIFT_FILTER = "|".join([
     "ClaudeHomeBackgroundXCTests",
     "BackendContractXCTests",
     "SpendingGuardrailXCTests", "MessageRuleXCTests", "PublicPushScanXCTests", "FirewallExitStatusXCTests",
-    "SmartTierClassifierCostXCTests", "WatchInternetRouteXCTests", "PairingTokenReplacementXCTests",
+    "SmartTierClassifierCostXCTests", "WatchInternetRouteXCTests", "PairingTokenReplacementXCTests", "BackendSignInXCTests",
     "FailoverSummaryXCTests", "HomeUnsavedRecordsXCTests", "RefusedWaitNoticeXCTests", "MuseDemoXCTests", "MaintenanceCommandExitXCTests",
 ])
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",

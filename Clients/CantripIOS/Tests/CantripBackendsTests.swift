@@ -116,6 +116,32 @@ final class CantripBackendsTests: XCTestCase {
         XCTAssertTrue(CantripBackendText.lines(agy, now: now).map(\.text).contains("Install Antigravity on the Mac to use it."))
     }
 
+    /// A sign-in whose page gives a code to paste: what counts as running, what Sign In asks for, and an
+    /// older Mac's Terminal-only sign-in, which is asked for as before.
+    func testAPastedCodeSignIn() throws {
+        func status(_ signIn: String) throws -> CantripBackendStatus {
+            try JSONDecoder().decode(CantripBackendStatus.self, from: Data("""
+            {"id": "claude", "name": "Claude Code", "state": "signedOut", "summary": "", "signedIn": false,
+             "signIn": {"command": "claude auth login", "hint": "Sign in shows a link here.", \(signIn)}}
+            """.utf8))
+        }
+        let idle = try status(#""mode": "pasteCode""#)
+        XCTAssertFalse(idle.isSigningIn)
+        XCTAssertEqual(idle.signIn.startFields, ["method": "code"])
+        XCTAssertNil(CantripBackendText.signInNote(idle))
+        for step in ["starting", "waiting", "checking"] {
+            let running = try status(#""mode": "pasteCode", "url": "https://claude.example/authorize?client_id=stub", "codeEntry": "\#(step)""#)
+            XCTAssertTrue(running.isSigningIn, step)
+            XCTAssertNil(running.signIn.code)
+        }
+        let ended = try status(#""mode": "pasteCode", "message": "Sign-in cancelled.", "offersTerminal": true"#)
+        XCTAssertFalse(ended.isSigningIn)
+        XCTAssertEqual(ended.signIn.offersTerminal, true)
+        XCTAssertEqual(CantripBackendText.signInNote(ended), "Sign-in cancelled.")
+        XCTAssertEqual(try status(#""mode": "terminal""#).signIn.startFields, [:])
+        XCTAssertEqual(try status(#""mode": "deviceCode""#).signIn.startFields, [:])
+    }
+
     /// Keeping the CLIs current: the Mac's last update (a warning when it went back), what it's waiting for, an
     /// update running, automatic updates off, and nothing from a Mac before it reported updates.
     func testUpdateLines() throws {
@@ -170,6 +196,14 @@ final class CantripBackendsTests: XCTestCase {
         XCTAssertEqual(snapshot.backends.count, 4)
         XCTAssertEqual(seen.last?.0, "GET")
         XCTAssertEqual(seen.last?.1, "/api/v1/backends")
+
+        // A pasted sign-in code goes out once, in the request's body only.
+        let body = try JSONSerialization.data(withJSONObject: ["action": "submitSignInCode", "id": "claude", "code": "pasted-code"])
+        _ = try await api.backendsAction(body: body)
+        XCTAssertEqual(seen.count, 2)
+        XCTAssertEqual(seen.last?.0, "POST")
+        XCTAssertEqual(seen.last?.1, "/api/v1/backends")
+        XCTAssertEqual(seen.last?.2 as? [String: String], ["action": "submitSignInCode", "id": "claude", "code": "pasted-code"])
 
         BackendsRequestProtocol.handler = { _ in (404, Data(#"{"error":"not found"}"#.utf8)) }
         do {

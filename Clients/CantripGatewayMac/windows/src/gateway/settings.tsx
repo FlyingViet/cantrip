@@ -90,7 +90,7 @@ interface SettingsBridge {
   openLog(): Promise<void>;
   /** GET or POST /api/v1/mcp through the main process, which checks the request and adds the token. */
   mcp(request: { method: "GET" } | { method: "POST"; body: Record<string, unknown> }): Promise<HostReply>;
-  /** GET or POST /api/v1/backends the same way (check, signIn, cancelSignIn, update). */
+  /** GET or POST /api/v1/backends the same way (check, signIn, submitSignInCode, cancelSignIn, update). */
   backends(request: { method: "GET" } | { method: "POST"; body: BackendsAction }): Promise<HostReply>;
   /** GET or POST /api/v1/hooks through the main process (toggle, trust/revoke repo, dry-run test, logs). */
   hooks(request: { method: "GET" } | { method: "POST"; body: Record<string, unknown> }): Promise<HostReply>;

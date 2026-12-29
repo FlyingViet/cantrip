@@ -1214,6 +1214,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "turning off the watch's internet route also closes the connections that came in on it"),
         suite("suite-pairing-token-replacement", ["PairingTokenReplacementXCTests"],
               "replacing the pairing token over a connection that used the old one is answered before it closes"),
+        suite("suite-backend-paste-sign-in", ["BackendSignInXCTests"],
+              "over the real server, stub Claude Code and Antigravity CLIs sign in with a link and a pasted code; the "
+              "code and token reach no reply, log, status or file; a wrong code, a cancel and a timeout end with a "
+              "message and offer Terminal"),
         suite("suite-refused-wait-notice", ["RefusedWaitNoticeXCTests"],
               "a waiter notice the turn refused is replaced by a later one and dropped once its result is read, "
               "also while the run history is being saved"),

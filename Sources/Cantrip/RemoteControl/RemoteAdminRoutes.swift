@@ -5,7 +5,7 @@ extension RemoteControlServer {
     /// or Sign in on one.
     @MainActor
     func handleBackends(_ request: HTTPRequest, on connection: RemoteRequestConnection) {
-        let monitor = BackendStatusMonitor.shared
+        let monitor = backendMonitor
         switch request.method {
         case "GET":
             var payload = monitor.remotePayload()
@@ -13,10 +13,12 @@ extension RemoteControlServer {
             payload["github"] = GitHubAuthMonitor.shared.remotePayload()
             sendJSON(payload, on: connection)
         case "POST":
-            guard request.body.count <= 1024,
+            // Only a pasted sign-in code needs the longer body.
+            guard request.body.count <= 8192,
                   let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any],
-                  let action = body["action"] as? String else {
-                sendError(400, "Send an action: check (optionally with an id), signIn, cancelSignIn or update (with an id).", on: connection)
+                  let action = body["action"] as? String,
+                  request.body.count <= 1024 || action == "submitSignInCode" else {
+                sendError(400, "Send an action: check (optionally with an id), signIn, submitSignInCode, cancelSignIn or update (with an id).", on: connection)
                 return
             }
             let checksGitHub = action == "check" && (body["id"] == nil || body["id"] as? String == "github")
@@ -45,7 +47,24 @@ extension RemoteControlServer {
                     return
                 }
                 var message = "Sign-in cancelled."
-                if action == "signIn" { message = monitor.signIn(backend) } else { monitor.cancelSignIn(backend) }
+                if action == "signIn" {
+                    // A client from before pasted codes sends no method: it can only show Terminal's words.
+                    message = monitor.signIn(backend, terminal: body["method"] as? String != "code")
+                } else {
+                    monitor.cancelSignIn(backend)
+                }
+                payload = monitor.remotePayload()
+                payload["message"] = message
+            case "submitSignInCode":
+                // The code is a secret: it goes to the CLI's input and into no reply, log or status.
+                guard let backend, let code = body["code"] as? String else {
+                    sendError(400, "submitSignInCode needs the backend's id and the code.", on: connection)
+                    return
+                }
+                guard let message = monitor.submitSignInCode(backend, code: code) else {
+                    sendError(409, "No \(backend.name) sign-in is waiting for a code. Sign in again for a new link.", on: connection)
+                    return
+                }
                 payload = monitor.remotePayload()
                 payload["message"] = message
             default:

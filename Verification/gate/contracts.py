@@ -1296,6 +1296,16 @@ CONTRACTS = [
         (TELEMETRY, "stamp.timestamp >= cutoff",
          "true"),
     ),
+    Contract(
+        "contract-claude-sign-in-is-the-subscription",
+        "a client's Claude Code sign-in asks for the subscription and one from before pasted codes gets Terminal",
+        [("Sources/Cantrip/BackendStatus.swift",
+          ['case .claude: return ["auth", "login", "--claudeai"]',
+           'environment["BROWSER"] = "/usr/bin/true"']),
+         ("Sources/Cantrip/RemoteControl/RemoteAdminRoutes.swift",
+          ['terminal: body["method"] as? String != "code"'])],
+        ("Sources/Cantrip/BackendStatus.swift", '"--claudeai"', '"--console"'),
+    ),
 ]
 
 

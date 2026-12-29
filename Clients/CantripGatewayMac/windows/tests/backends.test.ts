@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 // The sheets' kit listens on the page when it loads.
@@ -15,7 +16,7 @@ import type { BackendHealth, BackendsAction } from "../src/gateway/api/types";
 import { BackendRow } from "../src/gateway/ui/sheets/BackendStatusList";
 import {
   BACKENDS_UNSUPPORTED, backendCheckLine, backendLines, backendOffersSignIn, backendSignInLine, backendSignInPending, backendStatus,
-  backendsErrorText, backendsPollDelay, backendTime, backendUpdateLine, INVALID_RESPONSE, normalizeBackends,
+  backendSignInAction, backendsErrorText, backendsPollDelay, backendTime, backendUpdateLine, INVALID_RESPONSE, normalizeBackends,
   githubPresentation, githubSignInWaiting,
 } from "../src/gateway/ui/sheets/sheetLogic";
 
@@ -240,6 +241,71 @@ describe("backend status rows", () => {
     const line = signInLine(nodes);
     expect(text(line ? [line] : [])).toBe("Codex sign-in code ABCD-1234 is ready.");
     expect(elements(line ? [line] : []).some((node) => node.props.class === "sr-only")).toBe(true);
+  });
+
+  describe("a sign-in that takes a pasted code", () => {
+    const LINK = "https://claude.example/oauth/authorize?client_id=stub&state=one";
+    const paste = (more: Partial<NonNullable<BackendHealth["signIn"]>>): BackendHealth =>
+      ({ ...SIGNED_OUT, signIn: { mode: "pasteCode", command: "claude auth login", hint: "Sign in shows a link here.", ...more } });
+    const submit = (nodes: Node[], field: { value: string }) => {
+      const form = elements(nodes).find((node) => node.tag === "form");
+      (form?.props.onSubmit as (event: unknown) => void)({ preventDefault() {}, currentTarget: { elements: { namedItem: () => field } } });
+    };
+
+    it("asks for a link and a code, and an older Mac as before", () => {
+      const { nodes, acts } = row(paste({}));
+      click(nodes, "Sign in to Claude Code");
+      expect(acts).toEqual([{ action: "signIn", id: "claude", method: "code" }]);
+      expect(backendSignInAction("claude", terminal("Claude Code", "claude auth login"))).toEqual({ action: "signIn", id: "claude" });
+      expect(backendSignInAction("codex", device("codex login --device-auth"))).toEqual({ action: "signIn", id: "codex" });
+      expect(buttons(nodes)).toEqual(["Check Claude Code now", "Sign in to Claude Code"]);
+    });
+
+    it("shows the link and the field, sends the code once and empties the field", () => {
+      const starting = row(paste({ codeEntry: "starting", startedAt: "2026-11-01T19:59:00Z", message: "Starting Claude Code sign-in…" }));
+      expect(buttons(starting.nodes)).toEqual(["Check Claude Code now", "Cancel Claude Code sign-in"]);
+      const { nodes, acts, opened, copied } = row(paste({ codeEntry: "waiting", url: LINK, message: "Open the link on any device." }));
+      expect(text(nodes)).toContain(LINK);
+      expect(text([signInLine(nodes)!])).toBe("Open the link on any device.");
+      click(nodes, "Open link for Claude Code sign-in");
+      click(nodes, "Copy link for Claude Code sign-in");
+      expect([opened, copied]).toEqual([[LINK], [LINK]]);
+      const field = { value: "  " };
+      submit(nodes, field);
+      expect(acts).toEqual([]);
+      field.value = "pasted-code";
+      submit(nodes, field);
+      expect(acts).toEqual([{ action: "submitSignInCode", id: "claude", code: "pasted-code" }]);
+      expect(field.value).toBe("");
+      expect(backendsPollDelay({ backends: [paste({ codeEntry: "checking" })] })).toBe(1500);
+      expect(elements(row(paste({ codeEntry: "checking", url: LINK })).nodes).some((node) => node.tag === "form")).toBe(false);
+    });
+
+    it("says how it ended and offers Terminal", () => {
+      const { nodes, acts } = row(paste({ message: "Sign-in cancelled.", offersTerminal: true }));
+      expect(text([signInLine(nodes)!])).toBe("Sign-in cancelled.");
+      click(nodes, "Use Terminal on Mac for Claude Code sign-in");
+      expect(acts).toEqual([{ action: "signIn", id: "claude", method: "terminal" }]);
+    });
+
+    it("passes the bridge with only its own fields", () => {
+      const send = (body: unknown) => backendsBridgeRequest({ method: "POST", body });
+      expect(send({ action: "signIn", id: "claude", method: "code" })).toEqual({ method: "POST", body: JSON.stringify({ action: "signIn", id: "claude", method: "code" }) });
+      expect(send({ action: "submitSignInCode", id: "claude", code: "abc" }))
+        .toEqual({ method: "POST", body: JSON.stringify({ action: "submitSignInCode", id: "claude", code: "abc" }) });
+      for (const body of [{ action: "signIn", id: "claude", method: "console" }, { action: "submitSignInCode", id: "claude" }, { action: "submitSignInCode", code: "secret-code" },
+        { action: "submitSignInCode", id: "claude", code: "secret-code".repeat(500) }, { action: "submitSignInCode", id: "claude", code: "secret-code", path: "/x" },
+        { action: "check", id: "claude", code: "secret-code" }, { action: "signIn", id: "claude", code: "secret-code" }]) {
+        expect(send(body)).toHaveProperty("error");
+        expect(JSON.stringify(send(body))).not.toContain("secret-code");
+      }
+    });
+
+    it("names Antigravity's own command on a Windows host", () => {
+      const host = readFileSync(new URL("../src/main/host/cliDiscovery.ts", import.meta.url), "utf8");
+      expect(host).toContain('command: "agy login"');
+      expect(host).not.toContain("agy auth login");
+    });
   });
 
   it("asks for an install instead of a sign-in when the CLI is missing", () => {

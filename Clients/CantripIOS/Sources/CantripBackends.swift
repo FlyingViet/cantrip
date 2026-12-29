@@ -106,7 +106,8 @@ struct CantripBackendStatus: Decodable, Equatable, Identifiable {
     }
 
     struct SignIn: Decodable, Equatable {
-        /// `deviceCode` (a link and a code any device can finish) or `terminal` (only on the Mac).
+        /// `deviceCode` (a link and a code to enter on its page), `pasteCode` (a link whose page gives
+        /// a code to paste here) or `terminal` (only on the Mac).
         var mode: String
         var command: String
         var hint: String
@@ -114,6 +115,13 @@ struct CantripBackendStatus: Decodable, Equatable, Identifiable {
         var code: String?
         var startedAt: String?
         var message: String?
+        /// A pasted-code sign-in in progress: `starting`, `waiting` (for the code) or `checking` it.
+        var codeEntry: String?
+        /// It ended without signing in: Terminal on the Mac is the other way.
+        var offersTerminal: Bool?
+
+        /// Asks a Mac that takes pasted codes for that; an older one keeps its own way.
+        var startFields: [String: String] { mode == "pasteCode" ? ["method": "code"] : [:] }
     }
 
     var id: String
@@ -140,7 +148,7 @@ struct CantripBackendStatus: Decodable, Equatable, Identifiable {
 
     var isChecking: Bool { checking == true }
     var isUpdating: Bool { update?.state == "updating" }
-    var isSigningIn: Bool { signIn.code != nil }
+    var isSigningIn: Bool { signIn.code != nil || signIn.codeEntry != nil }
 }
 
 /// The words every Cantrip client uses for a backend's status (Cantrip's own Settings says the same).
@@ -277,13 +285,14 @@ final class CantripBackendsStore: ObservableObject {
         }
     }
 
-    /// Check now (one backend, or all with `id` nil), Sign In, Cancel or Update Now.
-    func act(_ action: String, id: String? = nil) {
+    /// Check now (one backend, or all with `id` nil), Sign In, Submit a pasted code, Cancel or Update Now.
+    func act(_ action: String, id: String? = nil, fields: [String: String] = [:]) {
         working = action
         if action == "check" { message = "Checking…" }
         Task {
             defer { working = nil }
-            var body: [String: Any] = ["action": action]
+            var body: [String: Any] = fields
+            body["action"] = action
             if let id { body["id"] = id }
             if let updated = await remote.backendsAction(body) {
                 snapshot = updated
@@ -394,11 +403,18 @@ struct CantripBackendSummary: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
-            if status.isSigningIn {
-                Text(status.signIn.code ?? "").font(.callout.monospaced().weight(.semibold))
+            if let code = status.signIn.code {
+                Text(code).font(.callout.monospaced().weight(.semibold))
                     .accessibilityLabel("Sign-in code waiting")
+            } else if let step = status.signIn.codeEntry {
+                // The row opens the page with the link and the field.
+                Text(step == "waiting" ? "Waiting for code" : step == "checking" ? "Checking code…" : "Starting…")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if CantripBackendText.offersSignIn(status), status.signIn.mode == "pasteCode" {
+                // Signing in goes on on the backend's page (a link, then a field), so the row just opens it.
+                Text("Sign In…").foregroundStyle(.tint).fixedSize()
             } else if CantripBackendText.offersSignIn(status) {
-                Button("Sign In…") { store.act("signIn", id: status.id) }
+                Button("Sign In…") { store.act("signIn", id: status.id, fields: status.signIn.startFields) }
                     .buttonStyle(.borderless)
                     .fixedSize()
                     .disabled(store.working != nil)
@@ -416,6 +432,9 @@ struct CantripBackendDetail: View {
     var body: some View {
         List {
             if let status = store.status(id) {
+                // What's next comes first while there's a sign-in to do.
+                let signsIn = status.isSigningIn || CantripBackendText.offersSignIn(status)
+                if signsIn { Section { CantripBackendSignIn(status: status, store: store) } }
                 Section {
                     ForEach(CantripBackendText.lines(status), id: \.self) { line in
                         Text(line.text).font(.subheadline)
@@ -426,7 +445,7 @@ struct CantripBackendDetail: View {
                     Text(CantripBackendText.stateLabel(status))
                 }
                 Section {
-                    CantripBackendSignIn(status: status, store: store)
+                    if !signsIn { CantripBackendSignIn(status: status, store: store) }
                     Button("Check Now") { store.act("check", id: id) }
                         .disabled(store.working != nil || status.isChecking)
                         .accessibilityLabel("Check \(status.name) now")
@@ -451,13 +470,23 @@ struct CantripBackendDetail: View {
     }
 }
 
-/// Sign In, its device code (with the link and Copy), Cancel, or why it has to happen on the Mac.
+/// Sign In, its device code or the field for a pasted one (with the link and Copy), Cancel, or why it
+/// has to happen on the Mac.
 struct CantripBackendSignIn: View {
     let status: CantripBackendStatus
     @ObservedObject var store: CantripBackendsStore
     @Environment(\.openURL) private var openURL
 
     var body: some View {
+        content.onChange(of: status.signIn.message) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
+    }
+
+    /// A pasted-code attempt that ended without signing in.
+    private var failed: Bool { status.signIn.offersTerminal == true }
+
+    @ViewBuilder private var content: some View {
         if let code = status.signIn.code {
             VStack(alignment: .leading, spacing: 8) {
                 Text(status.signIn.message ?? "Open the link on any device and enter the code.")
@@ -480,28 +509,147 @@ struct CantripBackendSignIn: View {
                 }
             }
             .padding(.vertical, 4)
+        } else if let step = status.signIn.codeEntry {
+            CantripPasteCodeSignIn(status: status, step: step, store: store)
         } else {
+            if failed, let note = status.signIn.message {
+                Label(note, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if CantripBackendText.offersSignIn(status) {
-                Button("Sign In…") { store.act("signIn", id: status.id) }
+                Button("Sign In…") { store.act("signIn", id: status.id, fields: status.signIn.startFields) }
                     .disabled(store.working != nil)
                     .accessibilityLabel("Sign in to \(status.name)")
                     .accessibilityIdentifier("backends.signIn.\(status.id)")
+                if failed {
+                    Button("Use Terminal on the Mac") { store.act("signIn", id: status.id, fields: ["method": "terminal"]) }
+                        .disabled(store.working != nil)
+                        .accessibilityLabel("Use Terminal on the Mac, \(status.name) sign-in")
+                        .accessibilityIdentifier("backends.terminal.\(status.id)")
+                }
             }
-            if let note = CantripBackendText.signInNote(status) {
+            if !failed, let note = CantripBackendText.signInNote(status) {
                 Text(note).font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
 
     private func copy(_ code: String) {
-        #if os(iOS)
-        UIPasteboard.general.string = code
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(code, forType: .string)
-        #endif
+        copyText(code)
         store.message = "Code copied."
     }
+}
+
+/// A sign-in whose page gives a code to paste back: the link, then the field. The code lives only
+/// here until it's sent, and the Mac never sends it back.
+struct CantripPasteCodeSignIn: View {
+    let status: CantripBackendStatus
+    /// `starting`, `waiting` or `checking`.
+    let step: String
+    @ObservedObject var store: CantripBackendsStore
+    @State private var code = ""
+    @FocusState private var editing: Bool
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if step != "waiting" { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                Text(status.signIn.message ?? "Open the link on any device and sign in. Copy the code on that page and paste it here.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let address = status.signIn.url, let link = URL(string: address) {
+                HStack(spacing: 12) {
+                    openButton(link)
+                    Button("Copy Link") {
+                        copyText(address)
+                        store.message = "Link copied."
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Copy Link, \(status.name) sign-in")
+                }
+            }
+            if step != "starting" { field.disabled(step != "waiting") }
+            HStack(spacing: 12) {
+                if step != "starting" { submitButton.disabled(step != "waiting") }
+                Spacer(minLength: 0)
+                Button(role: .cancel) {
+                    code = ""
+                    store.act("cancelSignIn", id: status.id)
+                } label: {
+                    Text("Cancel").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Cancel, \(status.name) sign-in")
+                .accessibilityIdentifier("backends.cancel.\(status.id)")
+            }
+        }
+        .padding(.vertical, 4)
+        .onChange(of: step) { before, now in
+            // Asked for again: ready to paste into.
+            if before == "checking", now == "waiting" { editing = true }
+        }
+    }
+
+    /// The next step is the filled button: the link first, then Submit once there's a code.
+    @ViewBuilder private func openButton(_ link: URL) -> some View {
+        let button = Button("Open Link") { openURL(link) }
+            .accessibilityLabel("Open Link, \(status.name) sign-in")
+            .accessibilityIdentifier("backends.openLink.\(status.id)")
+        if isEmpty { button.buttonStyle(.borderedProminent) } else { button.buttonStyle(.bordered) }
+    }
+
+    private var submitButton: some View {
+        Button("Submit Code", action: submit)
+            .buttonStyle(.borderedProminent)
+            .disabled(isEmpty || store.working != nil)
+            .accessibilityLabel("Submit Code, \(status.name) sign-in")
+            .accessibilityIdentifier("backends.submitCode.\(status.id)")
+    }
+
+    private var field: some View {
+        HStack(spacing: 8) {
+            TextField("Paste the code", text: $code)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout.monospaced())
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .submitLabel(.send)
+                #endif
+                .onSubmit(submit)
+                .focused($editing)
+                .accessibilityLabel("\(status.name) sign-in code")
+                .accessibilityIdentifier("backends.code.\(status.id)")
+            #if os(iOS)
+            PasteButton(payloadType: String.self) { pasted in
+                Task { @MainActor in code = pasted.first ?? "" }
+            }
+            .labelStyle(.iconOnly)
+            .tint(.secondary)
+            .accessibilityLabel("Paste the \(status.name) sign-in code")
+            #endif
+        }
+    }
+
+    private var isEmpty: Bool { code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private func submit() {
+        guard !isEmpty, store.working == nil else { return }
+        let sent = code
+        code = ""
+        store.act("submitSignInCode", id: status.id, fields: ["code": sent])
+    }
+}
+
+private func copyText(_ text: String) {
+    #if os(iOS)
+    UIPasteboard.general.string = text
+    #else
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    #endif
 }
 
 #if os(macOS)
@@ -550,3 +698,36 @@ private func stateColor(_ status: CantripBackendStatus) -> Color {
     if CantripBackendText.isProblem(status) { return .orange }
     return .secondary
 }
+
+#if DEBUG
+/// Claude Code's page during a sign-in (`waiting` for the code, or `failed`), for previews and
+/// `Scripts/cantrip-verify`.
+struct CantripPasteSignInFixtureScreen: View {
+    @StateObject private var store: CantripBackendsStore
+
+    @MainActor init(screen: String, remote: CantripRemoteModel) {
+        let signIn = screen == "failed" ? """
+        "offersTerminal": true,
+        "message": "Claude Code couldn't sign in with that code. Sign in again for a new link, or use Terminal on the Mac."
+        """ : """
+        "codeEntry": "waiting", "url": "https://claude.example/oauth/authorize?client_id=preview",
+        "message": "Open the link on any device and sign in. Copy the code on that page and paste it here."
+        """
+        let json = """
+        {"backends": [{"id": "claude", "name": "Claude Code", "state": "signedOut", "signedIn": false,
+          "summary": "Skipped by routing: your backups run until you sign in.",
+          "signIn": {"mode": "pasteCode", "command": "claude auth login", "hint": "", \(signIn)}}]}
+        """
+        _store = StateObject(wrappedValue: CantripBackendsStore(
+            remote: remote, snapshot: try? JSONDecoder().decode(CantripBackendsSnapshot.self, from: Data(json.utf8))))
+    }
+
+    var body: some View {
+        NavigationStack { CantripBackendDetail(id: "claude", store: store) }
+    }
+}
+
+#Preview("Paste a sign-in code") { CantripPasteSignInFixtureScreen(screen: "waiting", remote: CantripRemoteModel()) }
+
+#Preview("Sign-in ended, Terminal offered") { CantripPasteSignInFixtureScreen(screen: "failed", remote: CantripRemoteModel()) }
+#endif

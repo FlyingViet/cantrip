@@ -137,6 +137,7 @@
   "contract-refused-notice-requeued-at-once": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a message the turn refused stops counting as being delivered when it goes back in the queue, not after the save that follows"},
   "suite-smart-tier-classifier-cost": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierClassifierCostXCTests: the real classifier takes a small part of the character search's CPU time on a prompt of a million characters, with the same decision for over 1,000 prompts"},
   "suite-watch-internet-route": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "WatchInternetRouteXCTests: turning off the watch's internet route on a running server also closes the connections that came in on it"},
+  "suite-backend-paste-sign-in": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "BackendSignInXCTests: over the running server, stub Claude Code and Antigravity CLIs sign in with a link and a pasted code; the code and the token are in no reply, log, status or saved file; a wrong code, a cancel, a timeout and a CLI without the option each end with a message and offer Terminal; an older client gets Terminal; negative controls: a refused attempt's message that repeats what the CLI printed fails the secrets test, and one the next check clears fails the wrong-code test"},
   "suite-pairing-token-replacement": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "PairingTokenReplacementXCTests: a running server answers the request that replaces the pairing token before the old token's connections close"},
   "contract-home-run-result-names-unsaved": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a finished Home run hands what it did not save to both saved results, apart from the model's own summary"},
   "suite-home-unsaved-records": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeUnsavedRecordsXCTests: on the real Home store, runner and session, a background task run whose record changes were refused twice, whose correction failed, or whose correction left changes out says so with the reason in both of its saved results; a corrected block is saved; a refused block changes nothing; every missing record ID is named"},
@@ -215,6 +216,7 @@
   "recorded-client-redraws": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "typing, back swipes and unchanged values don't rebuild transcript or rows: a finished pass of ios-tests and mac-home-tests for these very client sources"},
   "recorded-windows-turn-contract": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the Windows host replays the shared turn fixtures and checkpoints scripted turns: a finished pass of windows-tests for these very client sources"},
   "recorded-windows-hook-tests": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the Windows hook engine and helper tests: a finished pass of windows-tests for these very client sources"},
+  "recorded-paste-sign-in-clients": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the iPhone, Mac Home and Windows clients ask for a pasted-code sign-in, send the code once and offer Terminal after a failed attempt; an older Mac is asked as before"},
   "recorded-waiting-prompts-in-live": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the real clients list a question, a permission ask and a child action in Live, drop each once answered, and answer as the chat does: a finished pass of ios-tests and mac-home-tests and windows-tests for these very client sources"},
   "recorded-cluster-clients": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the Windows host's cluster suites and the Apple clients' approvals: a finished pass of ios-tests and mac-home-tests and windows-tests for these very client sources"},
   "recorded-familiar-chat-opens": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "Familiar's chat opens on screen after a swipe away: a finished pass of familiar-tests for these very client sources"},
@@ -311,6 +313,7 @@
    "suite-steering-notes": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SteeringNoteDeliveryXCTests: a note sent while a checkpoint is being written is in the fresh context in full, also with a wait notice joining; tab read, tab notes and a saved transcript show it with whether it was read; an unread one runs next despite an active wait; a scripted Claude Code reads one that arrives in its last call; receipts never run ahead over 15,625 event orders"},
    "contract-steering-notes-carried": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the context switch takes the turn's notes along before the old session goes, and the end of a turn queues the unread ones"},
    "suite-claude-turn-cost": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClaudeTurnCostXCTests: totals 238.93, 239.80, 240.61, a restart, 1.57 and 2.00 become unknown, 0.87, 0.81, 1.57 and 0.43; a scripted CLI through the real session gives each turn's own cost in turn records and daily totals, with two results in one turn, a killed process and a Cantrip restart; stored running totals stay and are left out of sums; the summary says how many turns its cost covers and each day's cost, and a trim keeps a whole week of turns"},
+   "contract-claude-sign-in-is-the-subscription": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a client's Claude Code sign-in asks for the subscription, never API billing, and a client from before pasted codes gets Terminal"},
    "contract-claude-cost-is-the-turns": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude's result cost goes through the ledger that takes the running total apart"},
    "suite-claude-home-background": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClaudeHomeBackgroundXCTests: what a scripted CLI received from the real Home session; unchanged background once, a changed task still sent, everything again after compaction (also inside the compacted turn), a lost, cleared or reset session, and a model or private mode change; a resumed session still holds it; backends other than Copilot and Claude get everything; a 220,000-character message the CLI quit without reading over a missing session goes once in the new one, without an error; negative control: failing at the first write error fails that test every time"},
    "contract-claude-home-context-signals": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for another session goes in full"}
@@ -2260,6 +2263,25 @@
    ]
   },
   {
+   "id": "backend-paste-sign-in",
+   "title": "Claude Code and Antigravity could only be signed in at the Mac: a paired client now shows the CLI's link and passes on the code the person pastes",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "pending install",
+    "evidence": "2026-12-28: the 12 tests pass with stub CLIs. Broken implementations, caught: with the CLI's output repeated in the ask-again message the secrets test finds the pasted code and the token in the replies; with a refused attempt's message left to the next check the wrong-code test finds no message and no Terminal."
+   },
+   "obligations": [
+    "suite-backend-paste-sign-in",
+    "recorded-paste-sign-in-clients",
+    "contract-claude-sign-in-is-the-subscription"
+   ]
+  },
+  {
    "id": "simulator-pool-booted-always-busy",
    "title": "A pool simulator left booted without a lease was never shut down, and acquire called it busy and made a copy: its own launchd names its UDID, which counted as someone using it",
    "refs": {
@@ -2825,6 +2847,14 @@
    "summary": "No installed host reports a run's refused record changes in its saved result yet.",
    "evidence": "2026-12-26: not in an installed build.",
    "closes_when": "A host with this change is installed."
+  },
+  {
+   "id": "backend-paste-sign-in-pending-install",
+   "entry": "backend-paste-sign-in",
+   "kind": "external wait",
+   "summary": "No installed host or client has it yet, and no real Claude Code or Antigravity sign-in has been finished this way: only stub CLIs.",
+   "evidence": "2026-12-28: not in an installed build.",
+   "closes_when": "A host and client with this change are installed and a person signs one of the two in from a phone."
   },
   {
    "id": "telemetry-cost-window-pending-install",

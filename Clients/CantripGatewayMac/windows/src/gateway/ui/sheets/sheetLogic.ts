@@ -12,7 +12,7 @@ import type {
   AntigravityLimitBucket, AntigravityUsageState, ClaudeLimitWindow, ClaudeUsageState, CodexLimitWindow, CodexUsageState,
 } from "../../api/types";
 import { MAINTENANCE_ACTIONS } from "../../api/types";
-import type { TabDevice, TabPlacementResponse } from "../../api/types";
+import type { BackendID, BackendsAction, BackendSignIn, TabDevice, TabPlacementResponse } from "../../api/types";
 
 // MARK: Errors
 
@@ -1378,10 +1378,10 @@ export function backendStatus(backend: Pick<BackendHealth, "state" | "checking">
   return { text, tone: backend.state === "signedOut" || backend.state === "outOfQuota" ? "warning" : "" };
 }
 
-/** A device sign-in is under way: its link and code (or its start) are showing, with Cancel. */
+/** A sign-in is under way: its link and code (or its start) are showing, with Cancel. */
 export function backendSignInPending(backend: Pick<BackendHealth, "signIn">): boolean {
   const signIn = backend.signIn;
-  return Boolean(signIn && (signIn.url || signIn.code || signIn.startedAt));
+  return Boolean(signIn && (signIn.url || signIn.code || signIn.codeEntry || signIn.startedAt));
 }
 
 /** Sign in is offered when the CLI is signed out, couldn't be checked or says it isn't signed in. */
@@ -1393,6 +1393,11 @@ export function backendOffersSignIn(backend: Pick<BackendHealth, "state" | "sign
 /** A device sign-in's link and code are showing; their box carries the instructions. */
 export function backendShowsCode(backend: Pick<BackendHealth, "signIn">): boolean {
   return Boolean(backend.signIn?.url && backend.signIn.code);
+}
+
+/** Sign in's request: a Mac that takes pasted codes is asked for that; an older one keeps its own way. */
+export function backendSignInAction(id: BackendID, signIn: Pick<BackendSignIn, "mode"> | undefined): BackendsAction {
+  return signIn?.mode === "pasteCode" ? { action: "signIn", id, method: "code" } : { action: "signIn", id };
 }
 
 /**

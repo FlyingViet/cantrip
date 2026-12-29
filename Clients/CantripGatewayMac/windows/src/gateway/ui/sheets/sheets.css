@@ -114,6 +114,8 @@ details.sh-output .sh-pre { max-height: 260px; overflow: auto; padding: 8px 10px
 .be-line { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .be-device { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.045); }
 .be-code { font-family: var(--mono); font-size: 20px; font-weight: 600; letter-spacing: 0.08em; }
+.be-paste { display: flex; gap: 8px; flex-wrap: wrap; }
+.be-paste input { flex: 1; min-width: 180px; min-height: 44px; font-family: var(--mono); }
 .be-status, .be-sign-in { margin: 0; }
 /* An empty live region stays in place (so its next message is announced) without adding a gap. */
 .be-sign-in:empty { margin-top: -6px; }

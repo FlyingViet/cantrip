@@ -34,30 +34,40 @@ enum MonitoredBackend: String, CaseIterable, Codable {
     }
 
     /// How the CLI signs in: Copilot and Codex have a device flow any client can finish (a link and
-    /// a code); Claude Code returns to a page on the Mac, and Antigravity signs in only interactively.
-    var signInMode: String { self == .copilot || self == .codex ? "deviceCode" : "terminal" }
+    /// a code). Claude Code and Antigravity show a link whose page gives a code to paste back
+    /// (`PasteCodeSignIn`), and can still sign in with Terminal on the Mac.
+    var signInMode: String { self == .copilot || self == .codex ? "deviceCode" : "pasteCode" }
 
+    /// Claude Code always signs in to the subscription here, never to the Console's API billing.
     var signInArguments: [String] {
         switch self {
         case .copilot: return ["login", "--device-code"]
         case .codex: return ["login", "--device-auth"]
-        case .claude: return ["auth", "login"]
-        case .antigravity: return []
+        case .claude: return ["auth", "login", "--claudeai"]
+        case .antigravity: return ["login", "--no-browser"]
         }
     }
 
+    /// What Terminal on the Mac runs for the two that paste a code.
+    var terminalArguments: [String] {
+        switch self {
+        case .claude: return ["auth", "login"]
+        case .antigravity: return []
+        case .copilot, .codex: return signInArguments
+        }
+    }
+
+    /// The command a person can run on the Mac.
     var signInCommand: String {
-        (["\(self == .antigravity ? "agy" : self == .claude ? "claude" : rawValue)"] + signInArguments).joined(separator: " ")
+        (["\(self == .antigravity ? "agy" : self == .claude ? "claude" : rawValue)"] + terminalArguments).joined(separator: " ")
     }
 
     var signInHint: String {
         switch self {
         case .copilot, .codex:
             return "Sign in shows a link and a code here. Open the link on any device and enter the code."
-        case .claude:
-            return "Claude Code signs in through a page that returns to the Mac, so Sign in opens Terminal on the Mac to finish there."
-        case .antigravity:
-            return "Antigravity signs in only in its own interactive mode, so Sign in opens agy in Terminal on the Mac."
+        case .claude, .antigravity:
+            return "Sign in shows a link here. Open it on any device and sign in, then paste the code it gives you here."
         }
     }
 }
@@ -110,16 +120,23 @@ struct BackendStatus: Codable, Equatable, Identifiable {
     }
 
     struct SignIn: Codable, Equatable {
-        /// `deviceCode` or `terminal` (see `MonitoredBackend.signInMode`).
+        /// `deviceCode` or `pasteCode` (see `MonitoredBackend.signInMode`).
         let mode: String
         let command: String
         let hint: String
-        /// A device sign-in in progress: the page to open and the code to enter.
+        /// A sign-in in progress: the page to open and, for a device sign-in, the code to enter there.
         var url: String?
         var code: String?
         var startedAt: String?
         /// How the last sign-in attempt ended, or where it continues.
         var message: String?
+        /// A pasted-code sign-in in progress: `starting`, `waiting` (for the code) or `checking` it.
+        /// The code itself never comes back.
+        var codeEntry: String?
+        /// The pasted-code sign-in ended without signing in: offer Terminal on the Mac instead.
+        var offersTerminal: Bool?
+
+        var pending: Bool { code != nil || codeEntry != nil }
     }
 
     let id: String
@@ -470,6 +487,19 @@ final class BackendStatusMonitor: ObservableObject {
     private var lastRecheck: [MonitoredBackend: Date] = [:]
     private var signIns: [MonitoredBackend: Process] = [:]
     private var signInState: [MonitoredBackend: BackendStatus.SignIn] = [:]
+    private var pasteSignIns: [MonitoredBackend: PasteCodeSignIn] = [:]
+    /// How many more checks an ended attempt's words outlive: the check a failed attempt itself starts
+    /// mustn't take them away. Absent: they stay until a check finds it signed in.
+    private var noteLife: [MonitoredBackend: Int] = [:]
+    /// The CLI said a pasted code worked; the next check has to agree.
+    private var confirming: Set<MonitoredBackend> = []
+    /// A check was already running when a sign-in ended, so its answer may be from before.
+    private var checkAgain: Set<MonitoredBackend> = []
+    /// Opens a script in Terminal (tests bring their own).
+    var terminalOpener: (URL) throws -> Void = { script in
+        let open = try ProcessRunner.run("/usr/bin/open", ["-a", "Terminal", script.path], timeout: 20)
+        guard open.succeeded else { throw CocoaError(.executableLoad) }
+    }
     /// Off until the app starts the monitor (or a test brings its own prober), so a run failing
     /// in a test never probes the real CLIs.
     private var checksEnabled: Bool
@@ -534,18 +564,34 @@ final class BackendStatusMonitor: ObservableObject {
                 self.checking.remove(backend)
                 self.saved.probes[backend.rawValue] = probe
                 self.saved.checkedAt[backend.rawValue] = ISODate.string(from: self.clock())
-                // A sign-in outcome is old news once a check has run: signed in, or an attempt that ended.
-                if self.signIns[backend] == nil, let note = self.signInState[backend], note.code == nil,
-                   probe.signedIn == true || note.message == "Sign-in cancelled."
-                    || note.message?.hasSuffix("ended without signing in.") == true {
-                    self.signInState[backend] = nil
-                }
+                let again = self.checkAgain.remove(backend) != nil
+                if !again { self.settleSignInNote(backend, signedIn: probe.signedIn) }
                 Log.write("backends: \(backend.rawValue) "
                     + (probe.installed ? "\(probe.version ?? "?") signedIn=\(probe.signedIn.map(String.init) ?? "unknown")"
                        : "not installed") + (probe.problem.map { " (\($0.prefix(120)))" } ?? ""))
                 self.save()
                 self.publish()
+                if again { self.check([backend]) }
             }
+        }
+    }
+
+    /// A sign-in's outcome is old news once a check has run: signed in, or an attempt that ended.
+    private func settleSignInNote(_ backend: MonitoredBackend, signedIn: Bool?) {
+        guard signIns[backend] == nil, pasteSignIns[backend] == nil, signInState[backend] != nil else { return }
+        let confirms = confirming.remove(backend) != nil
+        if signedIn == true {
+            signInState[backend] = nil
+            noteLife[backend] = nil
+        } else if confirms {
+            endPasteSignIn(backend, signedIn == false
+                ? "\(backend.name) took the code but still says it's signed out. Sign in again, or use Terminal on the Mac."
+                : "\(backend.name) took the code, but Cantrip couldn't check the sign-in. Check again, or use Terminal on the Mac.",
+                outlives: 1)
+        } else if let life = noteLife[backend] {
+            if life > 0 { noteLife[backend] = life - 1; return }
+            signInState[backend] = nil
+            noteLife[backend] = nil
         }
     }
 
@@ -583,15 +629,21 @@ final class BackendStatusMonitor: ObservableObject {
 
     // MARK: Sign in
 
-    /// Starts the CLI's own sign-in: a device flow whose link and code every client shows, or
-    /// Terminal on the Mac. Returns what the person should do next.
+    /// Starts the CLI's own sign-in: a device flow whose link and code every client shows, a link
+    /// whose page gives a code to paste back, or (`terminal`, for that second kind) Terminal on the
+    /// Mac. Returns what the person should do next.
     @discardableResult
-    func signIn(_ backend: MonitoredBackend) -> String {
+    func signIn(_ backend: MonitoredBackend, terminal: Bool = false) -> String {
         dispatchPrecondition(condition: .onQueue(.main))
         guard let path = saved.probes[backend.rawValue]?.path ?? BackendProbes.executable(backend, settings: .shared) else {
             return "\(backend.name) isn't installed on the Mac."
         }
-        if backend.signInMode == "terminal" {
+        if backend.signInMode == "pasteCode", !terminal { return startPasteSignIn(backend, path: path) }
+        noteLife[backend] = nil
+        if backend.signInMode == "pasteCode" {
+            // Two sign-ins at once would each end the other's.
+            pasteSignIns.removeValue(forKey: backend)?.stop()
+            confirming.remove(backend)
             let message: String
             do {
                 try openTerminal(backend, path: path)
@@ -644,6 +696,7 @@ final class BackendStatusMonitor: ObservableObject {
                 let message = finished.terminationReason == .exit && finished.terminationStatus == 0
                     ? "Signed in. Checking \(backend.name)…" : "The \(backend.name) sign-in ended without signing in."
                 self.signInState[backend] = self.signInBase(backend).with(message: message)
+                if message.hasSuffix("ended without signing in.") { self.noteLife[backend] = 0 }
                 self.publish()
                 self.check([backend])
             }
@@ -668,11 +721,107 @@ final class BackendStatusMonitor: ObservableObject {
 
     func cancelSignIn(_ backend: MonitoredBackend) {
         dispatchPrecondition(condition: .onQueue(.main))
+        if let paste = pasteSignIns.removeValue(forKey: backend) {
+            // A code already sent may have worked: only a check can tell.
+            let sent = paste.step == .checking
+            paste.stop()
+            endPasteSignIn(backend, "Sign-in cancelled.", outlives: sent ? 1 : 0)
+            publish()
+            if sent { checkAfterSignIn(backend) }
+            return
+        }
         guard let process = signIns.removeValue(forKey: backend) else { return }
         (process.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
         if process.isRunning { Self.stopTree(process.processIdentifier) }
         signInState[backend] = signInBase(backend).with(message: "Sign-in cancelled.")
+        noteLife[backend] = 0
         publish()
+    }
+
+    // MARK: Sign in with a pasted code
+
+    private func startPasteSignIn(_ backend: MonitoredBackend, path: String) -> String {
+        if pasteSignIns[backend] != nil { return "A \(backend.name) sign-in is already waiting." }
+        var environment = BackendProbes.environment
+        // Claude Code also opens the page itself, with this program: the person is on another device.
+        environment["BROWSER"] = "/usr/bin/true"
+        let paste = PasteCodeSignIn(name: backend.name, path: path, arguments: backend.signInArguments, environment: environment)
+        let startedAt = ISODate.string(from: clock())
+        let show = { [weak self, weak paste] in
+            guard let self, let paste, self.pasteSignIns[backend] === paste else { return }
+            var state = self.signInBase(backend).with(message: paste.message)
+            (state.url, state.startedAt, state.codeEntry) = (paste.url, startedAt, paste.step.rawValue)
+            self.signInState[backend] = state
+            self.publish()
+        }
+        paste.changed = show
+        paste.ended = { [weak self, weak paste] ending in
+            guard let self, let paste, self.pasteSignIns[backend] === paste else { return }
+            self.pasteSignIns[backend] = nil
+            self.pasteSignInEnded(backend, ending)
+        }
+        confirming.remove(backend)
+        noteLife[backend] = nil
+        do {
+            try paste.start()
+        } catch {
+            endPasteSignIn(backend, "Couldn't start the \(backend.name) sign-in. Use Terminal on the Mac.", outlives: 1)
+            publish()
+            return "Couldn't start the \(backend.name) sign-in. Use Terminal on the Mac."
+        }
+        pasteSignIns[backend] = paste
+        show()
+        // check:allow-timer: the sign-in's time limit
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.signInTimeout) { [weak self, weak paste] in
+            guard let self, let paste, self.pasteSignIns[backend] === paste else { return }
+            self.pasteSignInTimedOut(backend)
+        }
+        return paste.message
+    }
+
+    /// Hands a pasted code to the CLI that waits for it. Returns what to tell the person, or nil when
+    /// no sign-in is waiting for one. The code is never kept, logged or repeated.
+    func submitSignInCode(_ backend: MonitoredBackend, code: String) -> String? {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard let paste = pasteSignIns[backend], paste.submit(code) != .notWaiting else { return nil }
+        return paste.message
+    }
+
+    func pasteSignInTimedOut(_ backend: MonitoredBackend) {
+        guard let paste = pasteSignIns.removeValue(forKey: backend) else { return }
+        paste.stop()
+        pasteSignInEnded(backend, .timedOut)
+    }
+
+    private func pasteSignInEnded(_ backend: MonitoredBackend, _ ending: PasteCodeSignIn.Ending) {
+        let name = backend.name
+        switch ending {
+        case .signedIn:
+            confirming.insert(backend)
+            signInState[backend] = signInBase(backend).with(message: "Signed in. Checking \(name)…")
+        case .noLink:
+            endPasteSignIn(backend, "\(name) didn't give a sign-in link. Update it, or use Terminal on the Mac.", outlives: 1)
+        case .beforeCode:
+            endPasteSignIn(backend, "The \(name) sign-in stopped before a code was sent. Sign in again for a new link, or use Terminal on the Mac.", outlives: 1)
+        case .codeRefused:
+            endPasteSignIn(backend, "\(name) couldn't sign in with that code. Sign in again for a new link, or use Terminal on the Mac.", outlives: 1)
+        case .timedOut:
+            endPasteSignIn(backend, "The \(name) sign-in ran out of time. Sign in again for a new link, or use Terminal on the Mac.", outlives: 1)
+        }
+        Log.write("backends: \(backend.rawValue) pasted-code sign-in ended: \(ending)")
+        publish()
+        checkAfterSignIn(backend)
+    }
+
+    private func endPasteSignIn(_ backend: MonitoredBackend, _ message: String, outlives checks: Int) {
+        var state = signInBase(backend).with(message: message)
+        state.offersTerminal = true
+        signInState[backend] = state
+        noteLife[backend] = checks
+    }
+
+    private func checkAfterSignIn(_ backend: MonitoredBackend) {
+        if checking.contains(backend) { checkAgain.insert(backend) } else { check([backend]) }
     }
 
     /// Stops a process and everything it started: npm's Copilot loader runs the real CLI as its
@@ -703,11 +852,10 @@ final class BackendStatusMonitor: ObservableObject {
         let folder = CantripPaths.cache("backend-signin", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let script = folder.appendingPathComponent("\(backend.rawValue).command")
-        let quoted = ([path] + backend.signInArguments).map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let quoted = ([path] + backend.terminalArguments).map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         try ("#!/bin/zsh -l\n" + quoted.joined(separator: " ") + "\n").write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-        let open = try ProcessRunner.run("/usr/bin/open", ["-a", "Terminal", script.path], timeout: 20)
-        guard open.succeeded else { throw CocoaError(.executableLoad) }
+        try terminalOpener(script)
     }
 
     private func signInBase(_ backend: MonitoredBackend) -> BackendStatus.SignIn {

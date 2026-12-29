@@ -619,6 +619,135 @@
       }
     },
     {
+      "id": "macos-backend-sign-in",
+      "platform": "macos",
+      "title": "Sign Claude Code and Antigravity in from a paired client with a link and a pasted code",
+      "ownerPaths": [
+        "Sources/Cantrip/PasteCodeSignIn.swift",
+        "Sources/Cantrip/BackendStatus.swift",
+        "Sources/Cantrip/BackendsStatusView.swift",
+        "Sources/Cantrip/RemoteControl/RemoteAdminRoutes.swift",
+        "Clients/CantripIOS/Sources/CantripBackends.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/sheets/BackendStatusList.tsx",
+        "Tests/DuplexVoiceTests/BackendSignInXCTests.swift"
+      ],
+      "navigation": "Settings > Tools & sign-ins > Backends > Claude Code or Antigravity > Sign In... > Open Link, sign in, paste the code > Submit Code. After a failed attempt: Use Terminal.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "swift",
+          "test",
+          "-j",
+          "3",
+          "--filter",
+          "BackendSignInXCTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "With stub CLIs, a sign-in started over HTTP shows the link, takes the pasted code and ends signed in, for Claude Code and Antigravity.",
+          "The code and the token are in no reply, log, status or saved file.",
+          "A wrong code, a cancel and a timeout each end with a message and offer Terminal."
+        ]
+      }
+    },
+    {
+      "id": "ios-backend-sign-in",
+      "platform": "ios",
+      "title": "Backends: paste a sign-in code",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripBackends.swift"
+      ],
+      "navigation": "Settings > Tools & sign-ins > Backends > Claude Code or Antigravity > Sign In...",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": [
+          "-CantripUITestPasteSignIn",
+          "waiting"
+        ],
+        "settleSeconds": 4.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "The link, the code field, Submit Code and Cancel come before the backend's details."
+        ]
+      }
+    },
+    {
+      "id": "ios-backend-sign-in-failed",
+      "platform": "ios",
+      "title": "Backends: a sign-in that failed",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripBackends.swift"
+      ],
+      "navigation": "Settings > Tools & sign-ins > Backends > Claude Code or Antigravity > Sign In...",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": [
+          "-CantripUITestPasteSignIn",
+          "failed"
+        ],
+        "settleSeconds": 4.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "The reason comes first, then Sign In and Use Terminal on the Mac."
+        ]
+      }
+    },
+    {
+      "id": "duo-backend-sign-in-unfolded",
+      "platform": "duo",
+      "title": "Backends: paste a sign-in code · unfolded Duo",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripBackends.swift"
+      ],
+      "navigation": "Settings > Tools & sign-ins > Backends > Claude Code or Antigravity > Sign In...",
+      "driver": "sim-launch",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.2",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "display": "3",
+        "pose": "unfolded",
+        "launchArgs": [
+          "-CantripUITestPasteSignIn",
+          "waiting"
+        ],
+        "settleSeconds": 20
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 2400,
+        "minHeight": 1800,
+        "assertions": [
+          "The link, the code field, Submit Code and Cancel are whole and clear of the system bars."
+        ]
+      }
+    },
+    {
       "id": "macos-open-approvals",
       "platform": "macos",
       "title": "Find everything that waits for you in the Inspector's Live pane",
@@ -2096,7 +2225,8 @@
           "HermesTests/ChatTranscriptCachesTests",
           "HermesTests/CantripTabRowContentTests",
           "HermesTests/ClusterApprovalTests",
-          "HermesTests/CantripApprovalsTests"
+          "HermesTests/CantripApprovalsTests",
+          "HermesTests/CantripBackendsTests"
         ]
       },
       "proof": {

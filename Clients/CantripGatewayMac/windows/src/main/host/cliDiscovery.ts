@@ -78,7 +78,7 @@ const CLI_COMMAND_NAMES: Record<CLIBackendID, string> = {
 const SIGN_IN_COMMANDS: Record<CLIBackendID, { mode: "deviceCode" | "terminal"; command: string; hint: string }> = {
   copilot: { mode: "terminal", command: "copilot login", hint: "Run `copilot login` in a terminal on this PC to sign in to GitHub Copilot." },
   claude: { mode: "terminal", command: "claude auth login", hint: "Run `claude auth login` in a terminal on this PC to sign in to Claude Code." },
-  antigravity: { mode: "terminal", command: "agy auth login", hint: "Run `agy auth login` in a terminal on this PC to sign in to Antigravity." },
+  antigravity: { mode: "terminal", command: "agy login", hint: "Run `agy login` in a terminal on this PC to sign in to Antigravity." },
   codex: { mode: "terminal", command: "codex login", hint: "Run `codex login` in a terminal on this PC to sign in to OpenAI Codex." },
 };
 

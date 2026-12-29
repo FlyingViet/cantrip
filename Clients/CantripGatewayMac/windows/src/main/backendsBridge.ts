@@ -3,7 +3,7 @@
 // actions, then sends it with the token. Responses carry install, sign-in, quota and CLI update state only.
 
 export const BACKEND_IDS = ["copilot", "claude", "antigravity", "codex"] as const;
-const ACTIONS = new Set(["check", "signIn", "cancelSignIn", "update"]);
+const ACTIONS = new Set(["check", "signIn", "submitSignInCode", "cancelSignIn", "update"]);
 
 export interface BackendsBridgeRequest {
   method: "GET" | "POST";
@@ -20,13 +20,23 @@ export function backendsBridgeRequest(input: unknown): BackendsBridgeRequest | {
     return { error: "Send GET, or POST with an action." };
   }
   const fields = body as Record<string, unknown>;
-  const { action, id } = fields;
-  if (typeof action !== "string" || !ACTIONS.has(action)) return { error: "Choose check, signIn, cancelSignIn or update." };
+  const { action, id, method: way, code } = fields;
+  if (typeof action !== "string" || !ACTIONS.has(action)) return { error: "Choose check, signIn, submitSignInCode, cancelSignIn or update." };
   const keys = Object.keys(fields).sort().join();
+  const wanted = action === "submitSignInCode" ? "action,code,id" : action === "signIn" && way !== undefined ? "action,id,method" : "action,id";
   // Only "check" may leave out the backend (it checks them all).
-  if (keys !== "action,id" && !(action === "check" && keys === "action")) return { error: "That request has fields it shouldn't." };
-  if (keys === "action,id" && !BACKEND_IDS.includes(id as (typeof BACKEND_IDS)[number])) {
+  if (keys !== wanted && !(action === "check" && keys === "action")) return { error: "That request has fields it shouldn't." };
+  if (keys !== "action" && !BACKEND_IDS.includes(id as (typeof BACKEND_IDS)[number])) {
     return { error: "Choose Copilot CLI, Claude Code, Antigravity or Codex." };
+  }
+  if (action === "submitSignInCode") {
+    // The code only passes through: never logged or kept, and errors don't repeat it.
+    if (typeof code !== "string" || code.length > 4096) return { error: "Paste the sign-in code." };
+    return { method: "POST", body: JSON.stringify({ action, id, code }) };
+  }
+  if (way !== undefined) {
+    if (way !== "code" && way !== "terminal") return { error: "Sign in with a code or with Terminal." };
+    return { method: "POST", body: JSON.stringify({ action, id, method: way }) };
   }
   return { method: "POST", body: JSON.stringify(action === "check" && id === undefined ? { action } : { action, id }) };
 }

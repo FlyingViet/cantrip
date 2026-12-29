@@ -275,7 +275,7 @@ extension SessionTabTests {
         precondition(!text.lowercased().contains("token\":") && text.contains("\"checkInterval\":1800"), text)
         let decoded = try JSONDecoder().decode([BackendStatus].self,
                                                from: JSONSerialization.data(withJSONObject: payload["backends"] as Any))
-        precondition(decoded.count == 4 && decoded.first { $0.id == "claude" }?.signIn.mode == "terminal"
+        precondition(decoded.count == 4 && decoded.first { $0.id == "claude" }?.signIn.mode == "pasteCode"
                      && decoded.first { $0.id == "codex" }?.signIn.command == "codex login --device-auth")
         let lines = BackendStatusText.lines(decoded.first { $0.id == "claude" }!).map(\.text)
         precondition(lines.contains { $0.hasPrefix("Installed: /stub/claude · 9.9.9") }

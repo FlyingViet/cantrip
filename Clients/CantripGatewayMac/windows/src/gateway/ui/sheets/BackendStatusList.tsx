@@ -1,6 +1,7 @@
 // Backends (BackendStatus.swift): each agent CLI on the Mac with its install, sign-in (account and method,
 // never a token), quota used and reset times, last good run, last sign-in error and last check, with
-// Check now and Sign in (a device link and code shown here, or Terminal on the Mac) and Cancel. Checks
+// Check now and Sign in (a device link and code shown here, a link and a field for the code its page gives,
+// or Terminal on the Mac) and Cancel. Checks
 // make no model calls. Update now runs the CLI's own update on the Mac (BackendUpdater.swift). Rows reuse the
 // MCP servers' StatusRow; the rows are plain props so tests render them.
 import type { JSX } from "preact";
@@ -8,7 +9,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { BACKEND_IDS, type BackendHealth, type BackendID, type BackendsAction, type BackendsSnapshot } from "../../api/types";
 import { Spinner } from "../kit";
 import {
-  backendCheckLine, backendLines, backendOffersSignIn, backendShowsCode, backendSignInLine, backendSignInPending, backendStatus,
+  backendCheckLine, backendLines, backendOffersSignIn, backendShowsCode, backendSignInAction, backendSignInLine, backendSignInPending, backendStatus,
   backendsErrorText, backendsPollDelay, normalizeBackends,
 } from "./sheetLogic";
 import { StatusRow } from "./StatusRow";
@@ -110,12 +111,14 @@ export function BackendStatusList(props: { transport: BackendsTransport; onSnaps
     }
   }
 
-  async function copy(backend: BackendHealth, code: string): Promise<void> {
+  /** A device code, or a pasted-code sign-in's link. */
+  async function copy(backend: BackendHealth, value: string): Promise<void> {
+    const what = value === backend.signIn?.code ? "code" : "link";
     try {
-      await navigator.clipboard.writeText(code);
-      note(backend.id, "Code copied.");
+      await navigator.clipboard.writeText(value);
+      note(backend.id, what === "code" ? "Code copied." : "Link copied.");
     } catch {
-      note(backend.id, "Couldn't copy: select the code and press Ctrl+C.");
+      note(backend.id, `Couldn't copy: ${what === "link" ? "open Show link, " : ""}select the ${what} and press Ctrl+C.`);
     }
   }
 
@@ -151,13 +154,14 @@ export function BackendRow(props: {
   where: string;
   busy: boolean;
   checking: boolean;
-  /** Whether Copy code worked. */
+  /** Whether Copy code or Copy link worked. */
   copyNote?: string;
   now?: number;
   locale?: string;
   onAct: (body: BackendsAction) => void;
   onOpen: (url: string) => void;
-  onCopy: (code: string) => void;
+  /** Copies a device code, or a pasted-code sign-in's link. */
+  onCopy: (value: string) => void;
 }): JSX.Element {
   const { backend, busy, checking } = props;
   const now = props.now ?? Date.now();
@@ -180,9 +184,13 @@ export function BackendRow(props: {
       {(pending || offersSignIn) && (
         <button type="button" class={`btn be-button${pending ? "" : " primary"}`} aria-disabled={busy}
           aria-label={pending ? `Cancel ${name} sign-in` : `Sign in to ${name}`} aria-describedby={!pending && signInLine ? signInID : undefined}
-          onClick={() => { if (!busy) props.onAct({ action: pending ? "cancelSignIn" : "signIn", id }); }}>
+          onClick={() => { if (!busy) props.onAct(pending ? { action: "cancelSignIn", id } : backendSignInAction(id, signIn)); }}>
           {pending ? "Cancel" : "Sign in"}
         </button>
+      )}
+      {offersSignIn && signIn?.offersTerminal === true && (
+        <button type="button" class="btn be-button" aria-disabled={busy} aria-label={`Use Terminal on Mac for ${name} sign-in`}
+          onClick={() => { if (!busy) props.onAct({ action: "signIn", id, method: "terminal" }); }}>Use Terminal on Mac</button>
       )}
     </>
   );
@@ -204,6 +212,33 @@ export function BackendRow(props: {
             <button type="button" class="btn primary be-button" aria-label={`Open link for ${name} sign-in`}
               onClick={() => props.onOpen(signIn.url ?? "")}>Open link</button>
           </div>
+          <p class="sh-caption be-status" role="status" aria-live="polite">{props.copyNote}</p>
+        </div>
+      )}
+      {id && signIn?.codeEntry && signIn.url && (
+        <div class="be-device">
+          <details class="be-line"><summary>Show link</summary><span class="selectable">{signIn.url}</span></details>
+          <div class="mcp-actions">
+            <button type="button" class="btn be-button" aria-label={`Copy link for ${name} sign-in`}
+              onClick={() => props.onCopy(signIn.url ?? "")}>Copy link</button>
+            <button type="button" class="btn primary be-button" aria-label={`Open link for ${name} sign-in`}
+              onClick={() => props.onOpen(signIn.url ?? "")}>Open link</button>
+          </div>
+          {signIn.codeEntry === "waiting" && (
+            <form class="be-paste" onSubmit={(event) => {
+              event.preventDefault();
+              // Uncontrolled: the code lives only in the field, and leaves it as it's sent.
+              const field = event.currentTarget.elements.namedItem("code") as HTMLInputElement;
+              if (busy || !field.value.trim()) return;
+              const code = field.value;
+              field.value = "";
+              props.onAct({ action: "submitSignInCode", id, code });
+            }}>
+              <input name="code" type="text" class="text-field" placeholder="Paste the code" required autocomplete="off" spellcheck={false}
+                aria-label={`${name} sign-in code`} aria-describedby={signInID} />
+              <button type="submit" class="btn be-button" aria-disabled={busy} aria-label={`Submit code for ${name} sign-in`}>Submit code</button>
+            </form>
+          )}
           <p class="sh-caption be-status" role="status" aria-live="polite">{props.copyNote}</p>
         </div>
       )}

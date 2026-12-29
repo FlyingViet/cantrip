@@ -99,6 +99,49 @@ function templateSlice(startMarker, endMarker) {
     same(vm.runInContext('holdForWebResync("new",{delta:"late"})', ctx), false, "a snapshot that never lands stops holding text");
 }
 
+// Settings' Backends in the browser: a sign-in that takes a pasted code.
+{
+    const make = tag => ({ tag, children: [], dataset: {}, attributes: {}, value: "", textContent: "",
+        setAttribute(name, value) { this.attributes[name] = value; },
+        append(...nodes) { this.children.push(...nodes); }, replaceChildren(...nodes) { this.children = nodes; },
+        focus() { ctx.document.activeElement = this; },
+        get childElementCount() { return this.children.length; },
+        all() { return this.children.flatMap(c => typeof c === "string" ? [] : [c, ...c.all()]); },
+        querySelectorAll() { return this.all().filter(n => n.tag === "input" && n.dataset.backend); } });
+    const list = make("div"), sent = [];
+    const ctx = vm.createContext({ document: { activeElement: null, createElement: make }, queueMicrotask: f => f(), navigator: {},
+        $: () => list, el: (tag, name, text) => Object.assign(make(tag), { className: name, textContent: text ?? "" }), backendsAction: body => sent.push(body) });
+    vm.runInContext('let backendsState=null,backendsShown="";' + templateSlice("    const backendStates=", "    let skillsState="), ctx);
+    const url = "https://claude.example/authorize?client_id=stub&state=one";
+    const show = (signIn, more = {}) => { ctx.next = { backends: [{ id: "claude", name: "Claude Code", state: "signedOut", signedIn: false, summary: "", ...more, signIn: { mode: "pasteCode", hint: "", ...signIn } }] };
+        vm.runInContext("backendsState=next;renderBackends()", ctx); };
+    const named = label => list.all().find(n => n.attributes["aria-label"] === label);
+    show({});
+    named("Sign in to Claude Code").onclick();
+    same(sent.pop(), { action: "signIn", id: "claude", method: "code" }, "Sign in asks for a link and a pasted code");
+    show({ mode: "terminal" });
+    named("Sign in to Claude Code").onclick();
+    same(sent.pop(), { action: "signIn", id: "claude" }, "an older Mac is asked as before");
+    show({ codeEntry: "starting" });
+    expect(!named("Claude Code sign-in code") && named("Cancel the Claude Code sign-in"), "no field before the link, but Cancel");
+    show({ codeEntry: "waiting", url });
+    same(named("Open link, Claude Code sign-in").href, url, "the link");
+    let field = named("Claude Code sign-in code");
+    field.value = "half-pasted"; field.focus();
+    show({ codeEntry: "waiting", url });
+    expect(named("Claude Code sign-in code") === field, "a poll that changed nothing leaves the field alone");
+    show({ codeEntry: "waiting", url }, { checking: true });
+    field = named("Claude Code sign-in code");
+    same([field.value, ctx.document.activeElement === field], ["half-pasted", true], "one that did keeps the code and the focus");
+    list.all().find(n => n.tag === "form").onsubmit({ preventDefault() {} });
+    same([sent.pop(), field.value], [{ action: "submitSignInCode", id: "claude", code: "half-pasted" }, ""], "Submit sends the code and empties the field");
+    show({ codeEntry: "checking", url });
+    expect(!named("Claude Code sign-in code"), "no field while it's checked");
+    show({ message: "Sign-in cancelled.", offersTerminal: true });
+    named("Use Terminal on Mac, Claude Code sign-in").onclick();
+    same(sent.pop(), { action: "signIn", id: "claude", method: "terminal" }, "Terminal is the other way");
+}
+
 const pure = vm.createContext({});
 vm.runInContext(templateSlice("    function slashToken(", "    const slashCache="), pure);
 const { slashToken, matchCommands, chooseCommand, commandTitle, slashCommandsStale } = pure;

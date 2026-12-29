@@ -52,6 +52,8 @@ struct BackendStatusRow: View {
     let status: BackendStatus
     let monitor: BackendStatusMonitor
     let report: (String) -> Void
+    /// A pasted sign-in code, only until it's sent.
+    @State private var pastedCode = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -81,6 +83,10 @@ struct BackendStatusRow: View {
             .fixedSize(horizontal: false, vertical: true)
             signIn
         }
+        .onChange(of: status.signIn.message) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
+        .onChange(of: status.signIn.codeEntry == nil) { _, ended in if ended { pastedCode = "" } }
         .padding(.vertical, 2)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(status.name): \(BackendStatusText.stateLabel(status))")
@@ -106,7 +112,7 @@ struct BackendStatusRow: View {
                 Button("Update Now") { report(BackendUpdater.shared.request(backend, .manual)) }
                     .accessibilityLabel("Update \(status.name) now")
             }
-            if status.signIn.code != nil {
+            if status.signIn.pending {
                 Button("Cancel") { monitor.cancelSignIn(backend) }
                     .accessibilityLabel("Cancel the \(status.name) sign-in")
             } else if BackendStatusText.offersSignIn(status) {
@@ -142,9 +148,57 @@ struct BackendStatusRow: View {
             }
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+        } else if let step = status.signIn.codeEntry {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(status.signIn.message ?? "Open the link on any device and sign in. Copy the code on that page and paste it here.")
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let address = status.signIn.url, let link = URL(string: address) {
+                    HStack(spacing: 8) {
+                        Button("Open Link") { NSWorkspace.shared.open(link) }
+                            .accessibilityLabel("Open Link, \(status.name) sign-in")
+                        Button("Copy Link") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(address, forType: .string)
+                            report("Link copied.")
+                        }
+                        .accessibilityLabel("Copy Link, \(status.name) sign-in")
+                    }
+                    .font(.caption)
+                }
+                if step != "starting" {
+                    HStack(spacing: 8) {
+                        TextField("Paste the code", text: $pastedCode)
+                            .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                            .accessibilityLabel("\(status.name) sign-in code")
+                            .onSubmit(sendCode)
+                        Button("Submit Code", action: sendCode)
+                            .disabled(pastedCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityLabel("Submit Code, \(status.name) sign-in")
+                    }
+                    .font(.caption)
+                    .disabled(step != "waiting")
+                }
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+        } else if status.signIn.offersTerminal == true, let note = status.signIn.message {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(note, systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Use Terminal") { _ = monitor.signIn(backend, terminal: true) }
+                    .font(.caption)
+                    .accessibilityLabel("Use Terminal, \(status.name) sign-in")
+            }
         } else if let note = BackendStatusText.signInNote(status) {
             Text(note).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func sendCode() {
+        let code = pastedCode
+        guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        pastedCode = ""
+        if monitor.submitSignInCode(backend, code: code) == nil { report("That sign-in has ended. Sign in again for a new link.") }
     }
 
     private var backend: MonitoredBackend { MonitoredBackend(rawValue: status.id) ?? .copilot }

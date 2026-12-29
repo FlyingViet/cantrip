@@ -457,8 +457,9 @@ timeout, an unexpected answer) never takes a backend out of routing.
 `path`, `version`, `signedIn`, `account`, `authMethod`, `plan`, `quota`
 (`name`, `usedPercent`, `resetsAt`), `limitedUntil`, `lastSuccessAt`,
 `lastAuthError`, `checkedAt`, `checking`, `unavailable`, `problem` and `signIn`
-(`mode`, `command`, `hint`, and while a device sign-in waits its `url` and
-`code`). It also returns `github`, the Mac's GitHub CLI sign-in on github.com
+(`mode`, `command`, `hint`, `message`; while a sign-in runs its `url` and a
+device sign-in's `code` or a pasted-code one's `codeEntry`; and
+`offersTerminal` once a pasted-code one ended without signing in). It also returns `github`, the Mac's GitHub CLI sign-in on github.com
 from `gh auth status --json hosts`: `state` (`signedIn`, `needsSignIn`,
 `signedOut`, `notInstalled` or `unknown`), `host`, the active account's `login`
 and `scopes`, every account (`login`, `active`, `valid`, `scopes`), `checkedAt`
@@ -466,10 +467,25 @@ and `checking`. Never a token or where it's kept. The Mac checks it on launch,
 every 30 minutes, after `/login github` ends and on `check`.
 `POST` takes `{"action": "check"}` (optionally with an `id`, or `"github"` for
 just the GitHub sign-in),
-`{"action": "signIn", "id"}` or `{"action": "cancelSignIn", "id"}`. Copilot CLI
-and Codex sign in with their device flow, whose link and code every client
-shows; Claude Code and Antigravity sign in only on the Mac, so Sign In opens
-Terminal there. Tokens and keys never leave the Mac.
+`{"action": "signIn", "id"}`, `{"action": "submitSignInCode", "id", "code"}` or
+`{"action": "cancelSignIn", "id"}`. Copilot CLI and Codex (`mode` `deviceCode`)
+sign in with their device flow, whose link and code every client shows. Tokens
+and keys never leave the Mac.
+
+Claude Code and Antigravity (`mode` `pasteCode`) sign in from any paired client
+with a link and a pasted code. `signIn` with `"method": "code"` runs
+`claude auth login --claudeai` (the subscription, never API billing) or
+`agy login --no-browser`, the same binary Cantrip runs turns with. `codeEntry`
+goes from `starting` to `waiting` with the `url`; the person opens it on any
+device, signs in and pastes the code its page shows; `submitSignInCode` hands
+it to the CLI (`checking`), and a check confirms the sign-in. A code the CLI
+asks for again goes back to `waiting`. The code goes only to the CLI's input:
+no reply, log or saved file has it, and nothing the CLI prints is passed on but
+the link. One sign-in runs per backend. It ends with a message and
+`offersTerminal` when the code is refused, it's cancelled, the CLI prints no
+link within a minute, or 15 minutes pass. `"method": "terminal"`, and a `signIn`
+without a `method` (clients from before pasted codes), open Terminal on the Mac.
+A code sent while none is waited for gets `409`.
 
 ### Keeping the CLIs up to date
 

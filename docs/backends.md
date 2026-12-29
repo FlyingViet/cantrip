@@ -36,6 +36,12 @@ Windows:
    available (each backend has its own screen under **Models**).
 5. Send a new question in Cantrip.
 
+To sign in again later, or from your phone, open **Settings › Tools & sign-ins ›
+Backends**, choose the backend and tap **Sign In…**. Copilot and Codex show a
+code to enter on their page. Claude Code and Antigravity show a link: open it on
+any device, sign in, then paste the code its page gives you. If that fails,
+**Use Terminal** opens the CLI's own sign-in on the Mac.
+
 Model names in examples are not a promise of access. If a model is rejected,
 return to the default or choose one your CLI/account supports. An option
 visible in a picker may still require provider entitlement.
