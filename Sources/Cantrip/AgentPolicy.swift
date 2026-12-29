@@ -359,6 +359,8 @@ struct AgentPolicyContext {
     var calendar = Calendar.current
     var repository: (String) -> AgentPolicyRepository? = AgentPolicyGit.repository(at:)
     var gitAuthor: (String) -> String? = AgentPolicyGit.author(at:)
+    /// A script file a command runs (replaced in tests).
+    var script: (String) -> AgentPolicyScripts.File = AgentPolicyScripts.read
     /// Active OS-level Seatbelt sandbox mode for this tab (forces policy interception when active).
     var sandboxMode: WorkspaceSandboxMode = .off
     /// True only after `/usr/bin/sandbox-exec` passed its compile/runtime canary for this tab.
@@ -408,9 +410,19 @@ struct AgentPolicyDecision: Equatable {
     /// Approving lets the identical action repeat in the same turn without asking again.
     var scope: String { "policy:\(ruleID)|\(matched)" }
 
+    /// The one route for a cleanup the user asked for, and what to do when a path couldn't be read.
+    private var deletionHelp: String {
+        guard !(rule?.deletesOutside ?? []).isEmpty else { return "" }
+        let unclear = action == Self.unclearDeletion
+            ? "Cantrip can't tell what `\(matched.prefix(80))` stands for: inside those folders, write the paths out. " : ""
+        return unclear + "If the user asked for this cleanup, write the full paths to a file, one per line, and run "
+            + "`cantrip delete --list FILE`; they see the whole list on one card. "
+    }
+    static let unclearDeletion = "delete files Cantrip can't identify"
+
     /// What the agent hears when the rule denies.
     var denial: String {
-        "Blocked by Cantrip's agent policy (rule \(ruleID)): \(reason) Don't try another way to do this; "
+        "Blocked by Cantrip's agent policy (rule \(ruleID)): \(reason) \(deletionHelp)Don't try another way to do this; "
             + "tell the user it was blocked if it matters."
     }
 }
@@ -480,11 +492,14 @@ struct AgentPolicyMatcher {
     let context: AgentPolicyContext
     let runs: [Run]
     let paths: [PathUse]
+    /// What a shell command deletes, also through xargs, a loop, a variable, find or a script file.
+    let deletes: [AgentPolicyDeletes.Target]
 
     init(request: CantripHomeActionRequest, context: AgentPolicyContext) {
         self.request = request
         self.context = context
         let cwd = request.cwd.flatMap { Self.resolve($0, cwd: context.worktree, context: context) } ?? context.worktree
+        deletes = request.kind == .shell ? AgentPolicyDeletes.targets(in: request.command, cwd: cwd, context: context) : []
         switch request.kind {
         case .shell:
             runs = Self.runs(in: request.command, cwd: cwd, context: context, depth: 0)
@@ -563,6 +578,15 @@ struct AgentPolicyMatcher {
             for use in paths where use.access == .delete
                 && !roots.contains(where: { use.path != $0 && Self.path(use.path, matches: $0) }) {
                 hits.append(Hit(matched: use.path, action: "delete \(use.path)", directory: use.directory))
+            }
+            for target in deletes {
+                guard let path = target.path else {
+                    hits.append(Hit(matched: target.text, action: AgentPolicyDecision.unclearDeletion, directory: target.directory))
+                    continue
+                }
+                if !roots.contains(where: { path != $0 && Self.path(path, matches: $0) }) {
+                    hits.append(Hit(matched: path, action: "delete \(path)", directory: target.directory))
+                }
             }
         }
         if let patterns = rule.mcp, !patterns.isEmpty, request.kind == .mcp {
@@ -732,7 +756,11 @@ struct AgentPolicyMatcher {
                     if ["--sdk", "--toolchain", "-sdk"].contains(flag), !rest.isEmpty { rest.removeFirst() }
                 }
             case "arch", "npx", "bunx", "nice", "nohup", "env", "command", "exec", "caffeinate":
-                while let flag = rest.first, flag.hasPrefix("-") { rest.removeFirst() }
+                let valued: Set<String> = name == "nice" ? ["-n"] : name == "env" ? ["-u", "-C", "-P"] : name == "caffeinate" ? ["-t", "-w"] : []
+                while let flag = rest.first, flag.hasPrefix("-") {
+                    rest.removeFirst()
+                    if valued.contains(flag), !rest.isEmpty { rest.removeFirst() }
+                }
                 while let assignment = rest.first, assignment.contains("="), !assignment.hasPrefix("-") { rest.removeFirst() }
             case "pnpm" where rest.first == "dlx", "yarn" where rest.first == "dlx":
                 rest.removeFirst()
@@ -1128,4 +1156,37 @@ final class AgentPolicyStore: @unchecked Sendable {
         decoder.dateDecodingStrategy = .iso8601
         return decoder
     }()
+}
+
+// MARK: - Script files
+
+enum AgentPolicyScripts {
+    static let largest = 256 * 1024
+
+    enum File: Equatable {
+        /// A shell script.
+        case text(String)
+        /// A shell script too long to read before every command.
+        case tooLarge
+        /// A program or a script in another language.
+        case other
+        case missing
+    }
+
+    static func read(_ path: String) -> File {
+        var status = stat()
+        guard stat(path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return .missing }
+        guard let file = FileHandle(forReadingAtPath: path) else { return .other }
+        defer { try? file.close() }
+        let data = (try? file.read(upToCount: largest)) ?? Data()
+        if status.st_size > largest { return isShell(String(decoding: data.prefix(200), as: UTF8.self)) == true ? .tooLarge : .other }
+        guard let text = String(data: data, encoding: .utf8) else { return .other }
+        return isShell(text) == false ? .other : .text(text)
+    }
+
+    /// nil: no first line that says.
+    static func isShell(_ text: String) -> Bool? {
+        guard text.hasPrefix("#!") else { return nil }
+        return text.prefix { $0 != "\n" }.range(of: #"\b(ba|z|da|k)?sh\b"#, options: .regularExpression) != nil
+    }
 }

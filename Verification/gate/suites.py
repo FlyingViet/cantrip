@@ -32,7 +32,7 @@ SWIFT_FILTER = "|".join([
     "HomeFTS5RetrievalXCTests", "ContextCheckpointXCTests", "SteeringNoteDeliveryXCTests", "DeployHoldXCTests",
     "ReleaseTrainXCTests", "ChildTabTrainXCTests", "DoneWhenGradingXCTests", "DoneWhenEvidenceXCTests", "DoneWhenLandingXCTests",
     "HandoffDependencyXCTests", "HandoffReleaseXCTests", "ChildTabWaitQueueXCTests", "ClosedTabUpcomingXCTests", "ChildTabKeepOpenXCTests",
-    "SmartTierRoutingXCTests", "HomeRunBlobCleanupXCTests", "StorageUpkeepMainThreadXCTests", "TemporaryFolderSweepXCTests", "SimulatorPoolIdleXCTests",
+    "SmartTierRoutingXCTests", "HomeRunBlobCleanupXCTests", "StorageUpkeepMainThreadXCTests", "TemporaryFolderSweepXCTests", "ApprovedDeletionXCTests", "SimulatorPoolIdleXCTests",
     "MainThreadWorkXCTests", "GatesApprovalXCTests", "GateBusyLimitXCTests", "GatePackageClonesXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",
     "TabModelCLIXCTests", "TabChecksXCTests",
     "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests", "ReplyCheckpointsXCTests",
@@ -187,7 +187,9 @@ def run_host_fast(root: Path, work: Path) -> dict:
                  if line.startswith(("with-temp-home: ", "mktemp and a trap: "))]
     return {"passed": code == 0, "exit": code,
             "detail": "Cantrip CI's small host suites " + ("passed" if code == 0 else f"exit {code}"),
-            "artifacts": {"missing_source_caught": caught, "tab_runner": tab_runner, "temp_home": temp_home}, "log_tail": "" if code == 0 else _tail(log, 40)}
+            "artifacts": {"missing_source_caught": caught, "tab_runner": tab_runner, "temp_home": temp_home,
+                          "indirect_deletes": [line for line in log.read_text(errors="replace").splitlines()
+                                               if line.startswith("indirect deletes, ")]}, "log_tail": "" if code == 0 else _tail(log, 40)}
 
 
 # Broken variants of Scripts/mail-refresh, each with the test that must fail on it. None of them touches

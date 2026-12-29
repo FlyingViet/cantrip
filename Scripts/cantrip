@@ -323,6 +323,7 @@ COMMAND_ACTIONS = {
     "mascot": {"list", "status", "name", "use", "select", "generate", "import", "install", "delete", "remove", "help"},
     "privacy": {"report", "test", "help"},
     "muse": {"feeds", "log", "requests", "send", "status", "help"},
+    "delete": {"help"},
     "sim": {"acquire", "release", "list", "adopt", "tidy", "watch", "help"},
     "goal": {"list", "show", "create", "pause", "resume", "cancel", "evaluate", "advance", "decisions", "decide", "telemetry", "gate-check", "record-failure", "help"},
     "lease": {"acquire", "release", "renew", "list", "status", "gate", "help"},

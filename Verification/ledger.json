@@ -128,6 +128,8 @@
   "suite-simulator-pool-idle": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SimulatorPoolIdleXCTests: the real pool over a scripted simctl shuts down, and hands out, a booted simulator with no lease whose only process is its own launchd; xcodebuild, Maestro, simctl, an app running in it, near misses of that launchd line and a live lease each still protect it; negative control: counting the simulator's own launchd as a user again fails the tidy, acquire and expired-lease tests"},
   "contract-simulator-pool-own-launchd": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "The pool's one test for a simulator in use leaves out the simulator's own launchd, matched whole, and acquire and the cleanup both ask it"},
   "contract-storage-upkeep-xcrun-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "StorageUpkeep.Configuration.standard() runs no command; run() asks for simctl when it reaches the simulator step"},
+  "suite-indirect-deletes": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-agent-policy: the real policy denies 32 deletes outside the tab's folder that reach rm through xargs, a loop, a variable, find or a script file, or whose target can't be known, 10 where a function or a variable hides the target or the program, and 33 behind arrays, braces, escapes, combined flags or a script it can't read, and allows 49 commands that delete inside or not at all; negative control: judged by the paths in the command alone, as before, 31 of the 32 run"},
+  "suite-approved-deletion": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ApprovedDeletionXCTests: through the real gate, a cleanup outside the tab's folder is refused without the card, asks once with every path and size, and after a yes the real command removes exactly those; a list changed after the card, one with a path that can't be shown as it is, and the command hidden in a script or a longer line ask nothing and remove nothing; the Watch has no Approve for a list it cuts"},
   "suite-temporary-folder-sweep": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TemporaryFolderSweepXCTests: the real cleanup over a stand-in temporary folder removes tmp.* and cantrip-verify-home-* folders idle for a day, and keeps other names, files, links, one with a change anywhere inside, one a real process has open or works in, an open tab's and an unreadable one; a dry run only lists them"},
   "suite-temp-homes-removed": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-temp-home: a real make recipe whose test writes into its home from a process of its own leaves no folder after success, failure, Ctrl-C, a hang-up, a termination (also of make alone) and a kill; negative control: the recipe before, mktemp -d and an EXIT trap, leaves folders"},
   "suite-session-tab-runner": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-session-tabs-runner: the runner of make test-session-tabs names a stand-in test that fails, hangs, exits or throws, and still runs the ones after it"},
@@ -335,6 +337,21 @@
     "evidence": "2026-12-28: 479 leftovers older than a day had been removed by hand two days before, about 160 from each day. Creators: 22 recipes of the Makefile, the gate's Swift suite, Scripts/check-formal.sh, make-icns.sh and cluster-store. Negative control seen: the old recipe leaves its folder after success, failure, Ctrl-C and a kill when the test has a process that outlives its shell."
    },
    "obligations": ["suite-temp-homes-removed"]
+  },
+  {
+   "id": "deletes-outside-missed-indirect-ones",
+   "title": "The rule against deleting outside a tab's folder looked only at paths standing in the command: a delete through xargs, a loop, a variable, find or a script file ran, and nothing let a cleanup the user had approved through",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-28: the new test failed on the code before with 1 of 32 denied. Replaying a week of agents' shell commands (44,248) through both: 48 denied before, 119 more now, 51 of those because the target can't be known. A second look on the same day found 28 lines that still ran (arrays, braces, find -s, xargs -0n 1, a script it couldn't read) and a Watch that offered Approve on a list it had cut; 24 of the 28 failed the test before the fix. The user chose the card that lists every path. Broken cards, caught by all 4 tests: a yes that repeats, a changed list accepted, a path that can't be shown accepted, and a second command on the same line."
+   },
+   "obligations": ["suite-indirect-deletes", "suite-approved-deletion"]
   },
   {
    "id": "temporary-folder-never-swept",
@@ -2333,6 +2350,8 @@
   }
  ],
  "unresolved_failures": [
+  {"id": "deletes-judged-by-words", "entry": "deletes-outside-missed-indirect-ones", "kind": "open gap", "summary": "The rule reads a command's words, so three kinds of delete outside the folder still run: in another language (python3 -c), through a link inside the folder, and of something the same agent first moved into its folder.", "evidence": "2026-12-28: a security read of the change named ln -s \"$HOME\" h && rm -rf h/x and mv ~/x ./junk && rm -rf junk; the rule compares path text and doesn't judge a move.", "closes_when": "The system itself limits where an agent's commands can write."},
+  {"id": "indirect-deletes-pending-install", "entry": "deletes-outside-missed-indirect-ones", "kind": "external wait", "summary": "No installed host judges indirect deletes or has the delete card yet.", "evidence": "2026-12-28: not in an installed build.", "closes_when": "After an install, an agent's delete through xargs outside its folder is refused, and a cantrip delete with a list shows one card and removes what it lists."},
   {"id": "temporary-folder-sweep-pending-install", "entry": "temporary-folder-never-swept", "kind": "external wait", "summary": "No installed host has the sweep yet.", "evidence": "2026-12-28: not in an installed build.", "closes_when": "Three days after an install, the Mac's temporary folder holds no tmp.* or cantrip-verify-home-* folder older than 24 hours."},
   {"id": "simulator-pool-idle-pending-install", "entry": "simulator-pool-booted-always-busy", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-27: not in an installed build.", "closes_when": "A host with this change is installed, and no pool simulator stays booted without a lease past the idle time."},
   {"id": "firewall-exit-status-pending-install", "entry": "firewall-refused-exit-status", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "After an install, an unattended run of a personal agent runs a command with an unquoted echo exit=$?, and one inside another project's worktree is still refused."},

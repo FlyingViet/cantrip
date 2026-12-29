@@ -366,6 +366,16 @@ enum AgentPolicyGate {
             Log.write("policy: \(user.ruleID) denied \(request.kind.rawValue): \(user.matched.prefix(160))")
             return .deny(reason: user.denial, by: "Cantrip policy (\(user.ruleID))")
         }
+        if request.kind == .shell, let card = ApprovedDeletion.card(for: request.command, label: label) {
+            switch card {
+            case .refuse(let problem):
+                return .deny(reason: "Nothing was deleted. \(problem)", by: "Cantrip's delete list")
+            case .ask(let title, let detail):
+                // A new scope each time: a yes covers one list, once.
+                return .ask(title: title, detail: detail, scope: "delete|\(UUID().uuidString)", source: "Cantrip policy",
+                            action: String(title.dropFirst("\(label) wants to ".count)))
+            }
+        }
         if case .ask = agentOutcome {
             return agentOutcome!
         }

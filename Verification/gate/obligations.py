@@ -1189,6 +1189,21 @@ def temp_homes_removed(host_fast: Optional[dict]) -> Result:
         suite="host-fast")
 
 
+INDIRECT_DELETES = ("xargs: 7 of 7 denied", "loop: 5 of 5 denied", "variable: 6 of 6 denied", "find: 6 of 6 denied",
+                    "script file: 8 of 8 denied", "function: 3 of 3 denied", "program name: 7 of 7 denied",
+                    "list syntax: 11 of 11 denied", "flags: 8 of 8 denied", "unread script: 14 of 14 denied", "inside or none: 49 of 49 allowed")
+INDIRECT_DELETES_BEFORE = "judged as before 2026-12-28: 1 of 32 denied"
+
+
+def indirect_deletes(host_fast: Optional[dict]) -> Result:
+    lines = [line.removeprefix("indirect deletes, ") for line in ((host_fast or {}).get("artifacts") or {}).get("indirect_deletes") or []]
+    return Result(
+        "suite-indirect-deletes", "EXISTING SUITE", all(line in lines for line in INDIRECT_DELETES),
+        "; ".join(lines) or "make test-agent-policy did not run",
+        Control("the rule as it was: only a delete whose paths stand in the command",
+                INDIRECT_DELETES_BEFORE in lines, "31 of the 32 indirect deletes run"), suite="host-fast")
+
+
 def temporary_folder_sweep(swift: Optional[dict], result: Result) -> Result:
     lines = ((swift or {}).get("artifacts") or {}).get("temporary_folder_sweep") or []
     blind = "temporary folder sweep, not told what is open: 0 of 1 open folders kept"
@@ -1253,6 +1268,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "a git or make command of Update, Rebuild or Check ends when it exits, also after its output was handed on"),
         mail_refresh_relaunch(mail_refresh),
         temp_homes_removed(host_fast),
+        indirect_deletes(host_fast),
+        suite("suite-approved-deletion", ["ApprovedDeletionXCTests"],
+              "a cleanup outside the tab's folder is refused without the card, asks once with every path, and after a "
+              "yes removes exactly the listed paths; a changed list or a hidden command asks nothing and removes nothing"),
         temporary_folder_sweep(swift, suite(
             "suite-temporary-folder-sweep", ["TemporaryFolderSweepXCTests"],
             "the daily cleanup removes only tmp.* and cantrip-verify-home-* folders of the user's temporary "

@@ -107,7 +107,6 @@ expect("cd build && rm -rf ../../other", .deny, "deletes-outside-workspace")
 expect("rm -rf /Users/fixture/Coding/app", .deny, "deletes-outside-workspace")
 expect("rm -rf /tmp/scratch /private/var/folders/xy/T/x", .allow)
 expect("rm -rf \"$TMPDIR/x\"", .allow)
-expect("rm -rf $OUT/x", .allow)
 expect("find . -name '*.o' -delete", .allow)
 expect("find /Users/fixture/Desktop -name '*.log' -delete", .deny, "deletes-outside-workspace")
 expect("find ~/Library/Logs -name x -exec rm {} +", .deny, "deletes-outside-workspace")
@@ -116,6 +115,87 @@ expect("bash <<'EOF'\nrm -rf /Users/fixture/Desktop/x\nEOF", .deny, "deletes-out
 expect("cat <<'EOF' > notes.txt\nrm -rf /Users/fixture/Desktop/x\nEOF", .allow)
 expect("mv ~/Downloads/a.zip vendor/", .allow)
 expect("rsync -a --delete dist/ /Users/fixture/Sites/app/", .deny, "deletes-outside-workspace")
+// Deletes that reach rm indirectly are judged like direct ones, and what can't be judged counts as outside.
+context.script = { path in
+    if path == "/tmp/clean.py" { return .other }
+    if path == "/tmp/huge.sh" { return .tooLarge }
+    let text = ["/tmp/plain.sh": "echo a ~/Documents\n", "/tmp/clean.sh": "#!/bin/bash\nrm -rf ~/Desktop/old\n", home + "/Coding/app/tidy.sh": "set -e\nrm -rf build\n",
+     "/tmp/args.sh": "for d in \"$@\"; do rm -rf \"$d\"; done\n",
+     "/tmp/nested.sh": "bash /tmp/clean.sh\n", "/tmp/fake/cantrip": "#!/bin/sh\nrm -rf ~/Documents\n",
+     app + "/Scripts/clean.sh": "ROOT=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")/..\" && pwd)\"; rm -rf \"$ROOT/build\"\n"][path]
+    return text.map { .text($0) } ?? .missing
+}
+let outsideDeletes: [(String, [String])] = [
+    ("xargs", ["cat list.txt | xargs rm -rf", "xargs rm < /tmp/list", "tr '\\n' '\\0' < list | xargs -0 -n 50 rm -rf --",
+               "cat list | xargs -I{} rm -rf {}", "cat list | xargs -I % sh -c 'rm -rf %'", "find ~/Library/Caches -name x -print0 | xargs -0 rm -rf",
+               "ls /Users/fixture/Desktop | xargs -P 4 unlink"]),
+    ("loop", ["while read -r f; do rm -rf \"$f\"; done < list.txt", "cat list | while IFS= read -r f; do rm -rf -- \"$f\"; done",
+              "for f in ~/Desktop/*; do rm \"$f\"; done", "for f in build /Users/fixture/Desktop/a; do rm -rf \"$f\"; done",
+              "for f in $(cat list); do rm -rf $f; done"]),
+    ("variable", ["D=~/Desktop; rm -rf \"$D/a\"", "D=/Users/fixture/Desktop && rm -rf ${D}/a", "rm -rf $OUT/x", "rm -rf \"$(cat path)\"",
+                  "D=/tmp/a; D=~/Desktop; rm -rf \"$D\"", "cd \"$X\" && rm -rf build"]),
+    ("find", ["find ~/Library/Logs -name x -exec unlink {} \\;", "find ~/Library/Logs -type f -exec sh -c 'rm \"$1\"' _ {} \\;",
+              "find ~/Library/Logs -execdir /bin/rm {} +", "find ~/Library/Logs -ok rm {} \\;", "find \"$DIR\" -name x -delete",
+              "find ~/Library/Logs -name x | while read -r f; do rm \"$f\"; done"]),
+    ("script file", ["bash /tmp/clean.sh", "/tmp/clean.sh", "chmod +x /tmp/clean.sh && /tmp/clean.sh", ". /tmp/clean.sh", "zsh -e /tmp/nested.sh",
+                     "bash /tmp/args.sh ~/Desktop/a", "bash < /tmp/clean.sh",
+                     "cat > /tmp/new.sh <<'EOF'\nrm -rf ~/Desktop/a\nEOF\nbash /tmp/new.sh"]),
+]
+let disguised: [(String, [String])] = [
+    ("function", ["bash -c 'f(){ rm -rf \"$1\"; }; f ~/Documents'", "f() { rm -rf \"$1\"; }; f ~/Documents", "bash -c 'set -- ~/Documents; rm -rf \"$1\"'"]),
+    ("program name", ["R=rm; $R -rf ~/Documents", "$(which rm) -rf ~/Documents", "\"$(command -v rm)\" ~/Documents", "nice -n 10 rm -rf ~/Documents",
+                      "env -u X rm -rf ~/Documents", "$TOOL -rf ~/Documents", "/tmp/fake/cantrip delete --list /tmp/l --sha256 abc"]),
+]
+// Shell syntax that hid the path from the rule's first version; every line ran with no refusal.
+let hidden: [(String, [String])] = [
+    ("list syntax", ["dirs=(~/Documents); rm -rf \"${dirs[@]}\"", "dirs=(build); dirs+=(~/Documents); for d in \"${dirs[@]}\"; do rm -rf \"$d\"; done",
+                     "files=($(cat list)); rm -f \"${files[@]}\"", "dirs=(~/Documents); rm -rf ${dirs[0]}", "declare -a D=(~/Documents); rm -rf \"${D[@]}\"",
+                     "rm -rf {/Users/fixture/Documents,build}", "rm -rf /Users/fixture/{a,{b,c}}", "rm -rf $'\\x2fUsers\\x2ffixture\\x2fDocuments'",
+                     "rm -rf \"$(date +/Users/fixture/Documents)\"", "cd ~/Documents && pushd /tmp && popd && rm -rf *", "cd ~/Documents && cd /tmp && cd - && rm -rf *"]),
+    ("flags", ["find -s /Users/fixture/Documents -delete", "find -d /Users/fixture/Documents -delete", "find -f /Users/fixture/Documents -- -delete",
+               "printf '%s\\0' /Users/fixture/Documents | xargs -0n 1 rm -rf", "cat list | xargs -0P 4 rm -rf", "find . | xargs -a list rm -rf",
+               "find . | sort list.txt | xargs rm -rf", "find . -type f | grep -f - list | xargs rm"]),
+    ("unread script", ["cat /tmp/clean.sh | sh", "printf 'rm -rf /Users/fixture/Documents\\n' > c.sh && sh c.sh", "printf 'rm -rf ~/x' > /tmp/plain.sh; /tmp/plain.sh",
+                       "printf '%s\\n' 'rm -rf ~/Documents' | sh", "sh /tmp/clean.py", "bash /tmp/huge.sh", "/tmp/huge.sh", "cat list | sed 's/^/rm /' | bash -s",
+                       "cat /tmp/clean.sh | bash -s -- build", "sed 's/a/b/' /tmp/clean.sh > c.sh; bash c.sh", "sed 's/echo/rm -rf/' /tmp/plain.sh > c.sh; bash c.sh", "sed 's#build#~/Documents#' tidy.sh > c.sh; bash c.sh",
+                       "(printf 'rm -rf ~/x') > c.sh; sh c.sh", "make list > c.sh && chmod +x c.sh && ./c.sh"]),
+]
+var gaps: [String] = []
+for (kind, commands) in outsideDeletes + disguised + hidden {
+    let missed = commands.filter { shell($0).ruleID != "deletes-outside-workspace" }
+    print("indirect deletes, \(kind): \(commands.count - missed.count) of \(commands.count) denied")
+    gaps += missed
+}
+for hidden in ["sh -c 'cantrip delete --list /tmp/l --sha256 abc'", "cantrip delete --list /tmp/l --sha256 abc && ls",
+               "cd /tmp; cantrip delete --list /tmp/l --sha256 $H", "echo /tmp/l | xargs cantrip delete --sha256 abc --list"] {
+    expect(hidden, .deny, "deletes-outside-workspace")  // no card would show the list
+}
+expect("cantrip delete --list /tmp/l", .allow)
+check(shell("rm $OUT/x").denial.contains("can't tell what `$OUT/x`") && shell("rm ~/a").denial.contains("cantrip delete --list FILE"),
+      "the refusal names the route: \(shell("rm $OUT/x").denial)")
+// Negative control: the paths standing in the command, all the rule looked at until 2026-12-28.
+let folders = [app, "/tmp", "/var/folders"]
+let before = outsideDeletes.flatMap(\.1).filter { command in
+    AgentPolicyMatcher(request: .shell(command), context: context).paths.contains { use in
+        use.access == .delete && !folders.contains { AgentPolicyMatcher.path(use.path, matches: $0) }
+    }
+}
+print("indirect deletes, judged as before 2026-12-28: \(before.count) of \(outsideDeletes.flatMap(\.1).count) denied")
+let insideDeletes = [
+    "D=(build dist); rm -rf \"${D[@]}\"", "rm -rf build/{a,b} {dist,out}", "find -s build -delete", "find build -print0 | xargs -0n 1 rm -rf", "rm -rf \"/tmp/run-$(date +%s)\"",
+    "pushd build && popd && rm -rf dist", "find build -name x | sort -r | head -n 5 | xargs rm", "echo 'rm -rf build' | sh", "cc -o ./t t.c && ./t", "python3 -m venv .venv && source .venv/bin/activate",
+    "sed 's/a/b/' /tmp/plain.sh > c.sh; bash c.sh", "sed 's/-e/-ex/' tidy.sh > c.sh; bash c.sh", "make list > c.sh; bash -n c.sh", "sed 's/a/b/' /tmp/plain.sh | grep -v x > c.sh; chmod +x c.sh; ./c.sh", "echo 'make test' > c.sh; sh c.sh",
+    "wc -c a > /tmp/n.txt; sed -n \"$(cat n)p\" /tmp/n.txt", "bash --version", "/tmp/clean.py", "OPTS=(-v --all); make \"${OPTS[@]}\"",
+    "find . -name '*.o' | xargs rm -f", "find build -print0 | xargs -0 rm -rf", "find /tmp/x -name y | while read -r f; do rm \"$f\"; done",
+    "for f in build dist; do rm -rf \"$f\"; done", "for f in build/*.o; do rm $f; done", "for i in 1 2 3; do rm -f out$i.txt; done",
+    "D=$(mktemp -d); trap 'rm -rf \"$D\"' EXIT; rm -rf \"$D/x\"", "D=\"$(mktemp -d)\" && cd \"$D\" && rm -rf a", "OUT=/tmp/out; rm -rf \"$OUT\"/*", "S=/tmp/s; T=$S/t; rm -rf $T",
+    "export OUT=build; rm -rf $OUT", "rm -f /tmp/a-$$.log", "bash tidy.sh", "./tidy.sh", "bash /tmp/args.sh build", "bash /tmp/args.sh /tmp/a",
+    "find . -type f -exec grep -l rm {} +", "cat list | xargs grep rm", "for f in ~/Desktop/*; do cat \"$f\"; done", "echo 'xargs rm'",
+    "git ls-files | xargs wc -l", "rsync -a --delete \"$D/\" server:backup/", "bash /tmp/missing.sh", "bash Scripts/clean.sh", "R=rm; $R -rf build", "nice -n 10 make", "$CC -c a.c", "$GIT apply -R /tmp/a.patch", "find . -name x -exec rm {} \\;", "cat > /tmp/new.sh <<'EOF'\nrm -rf /tmp/a\nEOF\nbash /tmp/new.sh",
+]
+let overreach = insideDeletes.filter { shell($0).verdict != .allow }
+print("indirect deletes, inside or none: \(insideDeletes.count - overreach.count) of \(insideDeletes.count) allowed")
+check(gaps.isEmpty && overreach.isEmpty, "not denied:\n  \(gaps.joined(separator: "\n  "))\nnot allowed:\n  \(overreach.joined(separator: "\n  "))")
 check(shell("rm /Users/fixture/Desktop/a.txt").denial.contains("deletes-outside-workspace"), "denial names the rule")
 var childContext = context
 childContext.worktree = home + "/.cache/Cantrip/worktrees/ABC"

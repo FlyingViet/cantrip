@@ -117,6 +117,18 @@ extension SessionTabTests {
         try watchSurfaceCheck(approvalSurface?.blocks.first?.type == "approval", "approval block present")
         try watchSurfaceCheck(approvalSurface?.blocks.first?.requestId == approval.id.uuidString, "requestId preserved")
 
+        // A deletion's card has Approve only where the whole list fits.
+        for (paths, type) in [(2, "approval"), (60, "text")] {
+            let list = (1...paths).map { "/Users/fixture/Library/Caches/folder-\($0) (1 MB)" }.joined(separator: "\n")
+            let deletion = InputRequestSnapshot(
+                id: UUID(), kind: .approval, source: "Cantrip policy",
+                title: "Agent wants to delete \(paths) items", detail: ApprovedDeletion.warning + "\n\n" + list,
+                expiresAt: Date().addingTimeInterval(300).timeIntervalSince1970
+            )
+            let blocks = WatchSurfaceBuilder.fromInput(deletion, sessionID: sessionID)?.blocks
+            try watchSurfaceCheck(blocks?.map(\.type) == [type], "a deletion of \(paths) paths shows \(type) on the Watch")
+        }
+
         let question = InputRequestSnapshot(
             id: UUID(), kind: .question, source: "Copilot",
             title: "Which environment?", detail: "Pick where to deploy.",

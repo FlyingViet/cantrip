@@ -73,7 +73,13 @@ A rule matches any of these, limited by optional `hours` (`"21:45-22:50"`),
   and `xcrun`.
 - `paths` with `access` (`write`, `delete`, `read` or `any`); `$WORKTREE` (the
   tab's folder), `$PROJECT` (its git repository), `$TMP` and `~` expand.
-- `deletesOutside`: deletes whose targets fall outside these folders.
+- `deletesOutside`: deletes whose targets fall outside these folders. Cantrip follows
+  the paths through `xargs`, loops, variables, `find -delete` and `-exec`, `trap`,
+  and shell scripts the command runs. When it can't tell what would be deleted
+  (`rm -rf "$OUT"` with `OUT` set elsewhere, a list read from a file), it counts as
+  outside; so does a script it can't read, or text piped into a shell. It goes by
+  the words of the command: deletes inside another language (`python3 -c …`),
+  through a link, or of something the agent first moved into its folder aren't seen.
 - `mcp` (`server/tool` globs), optionally only tools whose names contain one of
   `verbs` (`send`, `delete`); `tools` (such as `WebFetch`); `kinds` (`shell`,
   `write`, `read`, `url`, `mcp`).
@@ -93,6 +99,14 @@ A rule matches any of these, limited by optional `hours` (`"21:45-22:50"`),
 - `askEveryTime` on an ask rule requires a fresh approval card on every
   matching call instead of letting an earlier approval cover identical calls
   for the rest of the turn.
+
+**A cleanup you asked for** outside those folders goes through one card. The agent
+writes the full paths to a file, one per line (at most 500), and runs
+`cantrip delete --list FILE`, which checks them and prints the command that
+deletes. That command always asks, also with **Act on my behalf** on: the card
+shows every path with its size (a list too long for the Watch is answered on iPhone or Mac), and a yes removes exactly those, once. If the list
+changes after the card, nothing is removed. `~/Library/Logs/Cantrip.log` records
+each removal. System folders, whole volumes and home folders can't be listed.
 
 The built-in message rule (`outbound-messages`) finds commands by name, so Cantrip
 also reads what they do: an AppleScript that only reads from an app (`return (count

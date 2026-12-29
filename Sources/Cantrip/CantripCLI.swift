@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "cluster", "schedule", "space", "spaces", "deploy-hold", "deploy-holds", "train", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "backup", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "delete", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "cluster", "schedule", "space", "spaces", "deploy-hold", "deploy-holds", "train", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "backup", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -17,6 +17,7 @@ enum CantripCLI {
             case "status": try status(json: arguments.contains("--json"))
             case "doctor": return doctor()
             case "cleanup": return cleanup(Array(arguments.dropFirst()))
+            case "delete": return ApprovedDeletion.run(Array(arguments.dropFirst()), say: { print($0) }, log: Log.write)
             case "seed-worktree": return try seedWorktree(Array(arguments.dropFirst()))
             case "tab", "tabs": return try tab(Array(arguments.dropFirst()))
             case "action": return try action(Array(arguments.dropFirst()))
@@ -88,6 +89,8 @@ enum CantripCLI {
       cantrip config get KEY
       cantrip config set KEY VALUE [KEY VALUE ...]
       cantrip doctor              Check the host, Remote, backends and Tailscale
+      cantrip delete --list FILE  Check a list of full paths, one per line, and print the command that deletes
+                                  them. An agent's asks first, with the whole list on one card
       cantrip cleanup [options]   Remove unused agent sessions, worktrees and build caches now, and show cache
                                   sizes (Cantrip also does this daily)
           --dry-run               Only show what would be removed

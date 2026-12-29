@@ -511,6 +511,11 @@ enum WatchSurfaceBuilder {
             block.source = request.source
             block.title = request.title
             block.detail = String(request.detail.prefix(800))
+            if request.detail.count > 800, request.detail.hasPrefix(ApprovedDeletion.warning) {
+                // A yes covers every path, so it isn't given where only some can be read.
+                block = WatchSurface.Block(type: "text")
+                block.text = "The list is too long to show here. Answer on your iPhone or Mac."
+            }
             block.approveLabel = request.kind == .login ? "Confirm" : "Approve"
             block.denyLabel = "Deny"
             block.expiresAt = request.expiresAt
