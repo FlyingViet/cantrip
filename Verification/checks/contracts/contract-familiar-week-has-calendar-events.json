@@ -1,0 +1,31 @@
+{
+ "id": "contract-familiar-week-has-calendar-events",
+ "summary": "Familiar fetches the Mac's calendar with its other lists and hands the events to the week, and says so when they can't be read; the Mac never asks for Calendar access for it",
+ "clauses": [
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarStore.swift",
+   "snippets": [
+    "async let calendarFetch: Void = refreshCalendar(remote: remote, force: !silent)",
+    "setCalendarNote(FamiliarCalendarResponse.olderMacNote)",
+    "FamiliarWeekItem.build(dashboardTiles, reminders: comingUp, events: calendarEvents ?? [])"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarWeekAhead.swift",
+   "snippets": [
+    "if let note = store.calendarNote {"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/HomeCalendar.swift",
+   "snippets": [
+    "case .notDetermined: return Reading(access: .notAsked)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripFamiliar/Sources/FamiliarStore.swift",
+  "old": "FamiliarWeekItem.build(dashboardTiles, reminders: comingUp, events: calendarEvents ?? [])",
+  "new": "FamiliarWeekItem.build(dashboardTiles, reminders: comingUp)"
+ }
+}

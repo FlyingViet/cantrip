@@ -1,0 +1,6 @@
+{
+ "id": "suite-streamed-deltas",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "StreamedDeltaXCTests (differential and real handler): the kept reply offset equals String.count at every delta over 300 seeded replies cut inside flags, ZWJ sequences, CRLF and combining marks; 211 deltas through ChatSession.handle build no one-tab state and end in one publish holding the whole reply and its latest sequence number; other changes still show at once; the delta log accounts for every delta"
+}

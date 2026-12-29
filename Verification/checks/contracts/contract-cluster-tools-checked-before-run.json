@@ -1,0 +1,20 @@
+{
+ "id": "contract-cluster-tools-checked-before-run",
+ "summary": "the main device checks scope and policy itself before a member's tool call reaches a server, and takes the server's credentials out of every answer",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Cluster/ClusterTools.swift",
+   "snippets": [
+    "Self.withheld(server, policy: policy, shared: host.withKernel({ $0.sharedPrivateServers }) ?? []) == nil, !MCPShared.staysPerDevice(server) else {",
+    "if let why = refusal(server, tab: tab, backend: backend) ?? (method == \"tools/call\" ? refusal(server, tool: tool, params[\"arguments\"], policy) : nil) {",
+    "let safe = Self.without(hidden + ((try? secretValues(server)) ?? []),",
+    "seat.send(data, id: number)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Cluster/ClusterTools.swift",
+  "old": "let safe = Self.without(hidden + ((try? secretValues(server)) ?? []),",
+  "new": "let safe = Self.without([],"
+ }
+}

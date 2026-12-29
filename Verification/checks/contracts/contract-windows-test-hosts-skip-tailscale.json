@@ -1,0 +1,29 @@
+{
+ "id": "contract-windows-test-hosts-skip-tailscale",
+ "summary": "the Windows test hosts are given a Tailscale answer instead of asking this computer's, and the settings test checks that it was used",
+ "clauses": [
+  {
+   "file": "Clients/CantripGatewayMac/windows/src/main/host/server.ts",
+   "snippets": [
+    "void (this.options.detectTailscale ?? detectTailscaleDNSName)().then("
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/tests/clusterHosts.ts",
+   "snippets": [
+    "detectTailscale: async () => {"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/tests/single-device-settings-parity.test.ts",
+   "snippets": [
+    "expect(host.tailscaleAsked).toBe(1);"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripGatewayMac/windows/src/main/host/server.ts",
+  "old": "(this.options.detectTailscale ?? detectTailscaleDNSName)()",
+  "new": "detectTailscaleDNSName()"
+ }
+}

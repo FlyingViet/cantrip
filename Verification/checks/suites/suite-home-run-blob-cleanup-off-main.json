@@ -1,0 +1,7 @@
+{
+ "id": "suite-home-run-blob-cleanup-off-main",
+ "classes": [
+  "HomeRunBlobCleanupXCTests"
+ ],
+ "what": "retiring a real Home background run leaves the unreferenced-blob scan to the maintenance queue and the cleanup still removes the run's blob; a cleanup started between a session event's blob being indexed and its row being written deletes nothing"
+}

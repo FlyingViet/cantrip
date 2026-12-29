@@ -1,0 +1,6 @@
+{
+ "id": "contract-landing-recheck-verified-by-git",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "CantripHomeLanding requires the merge commit on the remote tracking branch, the landing re-check goes through applyRecheck (never a send-back), and refresh looks for landings"
+}

@@ -1,0 +1,17 @@
+{
+ "id": "release-script-build-refused-at-restart",
+ "title": "A private host build made by Scripts/release-mac.sh carried no verification stamp or build record, so cantrip restart refused to install it although the gate had passed for its sources",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-21: staged build v1.1.40-11-ga5f9f769 was refused (no verification stamp); its sources had a passing stamp (142 of 142). Build tooling only, not in any app. No real signed and notarized build has been made with the fixed script yet."
+ },
+ "obligations": [
+  "exec-release-build-carries-stamp"
+ ]
+}

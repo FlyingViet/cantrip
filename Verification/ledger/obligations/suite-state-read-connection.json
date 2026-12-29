@@ -1,0 +1,6 @@
+{
+ "id": "suite-state-read-connection",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "StateReadConnectionXCTests: a long read on the read connection blocks neither sessionUpdatedAt nor a write, cached row counts and cached session times follow every write and rollback, retrieval returns before the blob cleanup"
+}

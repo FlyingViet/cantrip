@@ -1,0 +1,6 @@
+{
+ "id": "suite-action-card-approval",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ActionCardFromAnywhereXCTests, over HTTP with only the pairing token: an approve without a proof answers at once with the ways to approve and opens nothing on the Mac; the Mac's dialog, asked for, leaves other requests answered while it blocks, approves only the revision it showed, and isn't asked about a card too long to show in full; an attested approver phone approves a card, on a member too; a token, a replay, a proof for another card, revision, Mac or wording, another key, app or build and a stopped phone are refused beside an accepted twin"
+}

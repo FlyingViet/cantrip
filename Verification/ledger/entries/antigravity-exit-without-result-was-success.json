@@ -1,0 +1,18 @@
+{
+ "id": "antigravity-exit-without-result-was-success",
+ "title": "An agy process that ended with status 0 before its result counted as a finished turn, so a cut-off reply looked complete",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Antigravity stop.cutShort: ended with done , not failure. On the fixed code the case passes."
+ },
+ "obligations": [
+  "fixture-backend-contract",
+  "suite-backend-contract"
+ ]
+}

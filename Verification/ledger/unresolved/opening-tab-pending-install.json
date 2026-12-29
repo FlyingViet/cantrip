@@ -1,0 +1,8 @@
+{
+ "id": "opening-tab-pending-install",
+ "entry": "opening-tab-said-not-found",
+ "kind": "external wait",
+ "summary": "No installed host has the fix yet.",
+ "evidence": "2026-12-29: not in an installed build.",
+ "closes_when": "Every Mac of the cluster has a build with this change."
+}

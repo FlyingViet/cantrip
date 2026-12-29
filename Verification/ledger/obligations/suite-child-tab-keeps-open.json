@@ -1,0 +1,6 @@
+{
+ "id": "suite-child-tab-keeps-open",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ChildTabKeepOpenXCTests: on the real SessionManager, child-tab coordinator, Upcoming and git, a child tab without changes whose turn ends on a wait stays open with its checkout on four backends and that wait starts its own next turn; with commits it merges only after that; with nothing to merge it stays open while its handoff's Done when isn't confirmed and closes once met; a cancelled wait, or nothing open, closes it as before"
+}

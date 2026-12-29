@@ -1,0 +1,18 @@
+{
+ "id": "contract-claude-cost-is-the-turns",
+ "summary": "Claude's result cost goes through the ledger that takes the running total apart",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Backends/ClaudeCodeBackend.swift",
+   "snippets": [
+    "if obj[\"total_cost_usd\"] is NSNumber { let cost = turnCost(of: obj)",
+    "reportsCost: cost != nil"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Backends/ClaudeCodeBackend.swift",
+  "old": "                let cost = turnCost(of: obj)\n",
+  "new": "                let cost = obj[\"total_cost_usd\"] as? Double\n"
+ }
+}

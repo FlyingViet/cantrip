@@ -1,0 +1,6 @@
+{
+ "id": "suite-engine-start-off-main",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "EngineStartXCTests (real EngineStart with an injected start): begin returns while a blocked start runs on another thread, a second request while it runs starts nothing, the next one runs again; a start that throws saves its message, one that returns saves nothing, and only an engine appearing clears it"
+}

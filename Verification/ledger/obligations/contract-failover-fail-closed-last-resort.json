@@ -1,0 +1,6 @@
+{
+ "id": "contract-failover-fail-closed-last-resort",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "automaticFailover keeps the call shape the failover trace recorder mirrors"
+}

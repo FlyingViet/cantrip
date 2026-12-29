@@ -1,0 +1,19 @@
+{
+ "id": "contract-gate-busy-limit",
+ "summary": "a light gate's limit is stretched by the Mac's load before it starts, and only a timeout, only in the light lane and only on a busy Mac puts it off",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/TieredGates+Scheduling.swift",
+   "snippets": [
+    "let limited = GateBusyLimit.stretched(gate, loadPerCore: load)",
+    "let raw = executeCommandGate(limited,",
+    "} else if raw.timedOut, outcome.status == .failed, lane == .light, GateBusyLimit.isBusy(max(load, loadPerCore())),"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/TieredGates+Scheduling.swift",
+  "old": "let raw = executeCommandGate(limited,",
+  "new": "let raw = executeCommandGate(gate,"
+ }
+}

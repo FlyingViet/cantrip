@@ -1,0 +1,6 @@
+{
+ "id": "contract-done-when-check-failure-is-not-unproven-work",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a failed Done when check is saved as checkFailed and never as unverified work"
+}

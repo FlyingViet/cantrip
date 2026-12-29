@@ -1,0 +1,6 @@
+{
+ "id": "suite-make-check",
+ "tier": "EXISTING SUITE",
+ "exercises": "suite",
+ "summary": "make check (linters, parity, guards, privacy scan)"
+}

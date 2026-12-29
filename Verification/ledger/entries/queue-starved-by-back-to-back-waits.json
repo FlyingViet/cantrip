@@ -1,0 +1,19 @@
+{
+ "id": "queue-starved-by-back-to-back-waits",
+ "title": "A tab that always had a schedule wait running never ended its turn, so two Home handoffs that depended on none of the running waits sat in its queue for over ten hours",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: one of the two real handoffs named a wait that had already ended and stayed held behind a later one, the other named nothing. testBackToBackWaitsHoldIndependentWorkNoLongerThanTheLimit and testAParkedTabStartsIndependentWorkAtTheLimitAndKeepsDependentWork on the old code: both time out waiting for the independent handoff (0 deliveries instead of 2); on the new code 4 of 4 pass. Broken implementation, caught: a handoff that depends on a running wait treated as free gives 8 failures. Known limits: a handoff that names, only by title, a wait that ended before this build recorded ended waits stays held, and so does one whose dependsOn names no wait; the user's own queued messages keep meaning 'after this' unless the planner found them independent."
+ },
+ "obligations": [
+  "suite-wait-parked-queue",
+  "contract-wait-hold-has-a-limit",
+  "contract-wait-holds-only-dependent-work"
+ ]
+}

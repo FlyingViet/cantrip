@@ -1,0 +1,20 @@
+{
+ "id": "engine-not-respawned-after-rebuild",
+ "title": "After a crash the background engine stayed down for 20 minutes: its app had been rebuilt in place and launchd could not spawn the new executable",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "n/a",
+  "evidence": "2026-12-19 15:45 to 16:05, launchd's log: the first respawn ended in `OS_REASON_CODESIGNING | Launch Constraint Violation`, the next 130 in `Unable to get updated LWCR`, each of the window app's kickstarts was answered `launch already in progress`, and the agent stayed enabled. The engine returned within a second once the agent was booted out by hand and the app registered it again. The fix is committed on a child branch and is in no installed build yet. Closed engine-recovery-pending-install, 2026-12-23: Cantrip.log '[2026-12-23T05:37:44Z] launch: build v1.1.45-14-g1b839918'; git merge-base --is-ancestor finds the fix (fd03dd8d) in 1b839918. No recovery line has been logged since, so the launchd item stays open."
+ },
+ "obligations": [
+  "diff-engine-recovery-decisions",
+  "fixture-engine-stale-launch-constraint",
+  "suite-engine-recovery",
+  "contract-watcher-confirms-engine"
+ ]
+}

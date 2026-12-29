@@ -1,0 +1,6 @@
+{
+ "id": "single-device-settings-parity",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote, plus one pinned section (Add a device); negative controls: an added Cluster name field, another field in that section and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-voice-food-cannot-order",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a voice call itself runs only the Uber Eats search, menu, add-to-cart and cart tools"
+}

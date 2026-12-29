@@ -1,0 +1,6 @@
+{
+ "id": "recorded-prompt-client-refresh",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "the real client shows a question on the open tab from the event stream: a finished pass of ios-tests for these very client sources"
+}

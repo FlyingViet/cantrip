@@ -1,0 +1,44 @@
+{
+ "id": "contract-stream-append",
+ "summary": "the Mac text view appends what a revealed reply adds instead of setting the whole text and measures with the kept stacks, the iPhone view still sets the whole text, a code fence's text is kept by its view, and the client and host copies append only after comparing characters and attributes",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/CantripRichText.swift",
+   "snippets": [
+    "@State private var memo = CantripCodeMemo()",
+    "view.attributedText = text",
+    "if !CantripRichText.appendTail(of: text, after: shown, to: view.textStorage) {",
+    "view.textStorage?.setAttributedString(text)",
+    "CantripTextMeasurer.shared.measure(text, width: width)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripRichText.swift",
+   "snippets": [
+    "if !CantripRichText.appendTail(of: text, after: shown, to: view.textStorage) {",
+    "CantripTextMeasurer.shared.measure(text, width: width)"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/CantripRichTextAppend.swift",
+   "snippets": [
+    "characters.rangeOfComposedCharacterSequence(at: length).location == length",
+    "next.attributedSubstring(from: NSRange(location: 0, length: length)).isEqual(to: current)",
+    "guard let storage, storage.length == current?.length,"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripRichTextAppend.swift",
+   "snippets": [
+    "characters.rangeOfComposedCharacterSequence(at: length).location == length",
+    "next.attributedSubstring(from: NSRange(location: 0, length: length)).isEqual(to: current)",
+    "guard let storage, storage.length == current?.length,"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripIOS/Sources/CantripRichTextAppend.swift",
+  "old": "next.attributedSubstring(from: NSRange(location: 0, length: length)).isEqual(to: current)",
+  "new": "next.string.hasPrefix(current.string)"
+ }
+}

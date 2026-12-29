@@ -1,0 +1,31 @@
+{
+ "id": "contract-windows-stopped-host-stays-stopped",
+ "summary": "a Windows host that has closed neither starts its member nor opens its kernel for an answer that comes later; its test holds a check-in back until after the close",
+ "clauses": [
+  {
+   "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/settings.ts",
+   "snippets": [
+    "refresh(): void {\n    if (this.closed) return;",
+    "close(): void {\n    this.closed = true;"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/hostCluster.ts",
+   "snippets": [
+    "if (closed) return null;",
+    "close: () => {\n      closed = true;"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/tests/cluster-standby-hosts.test.ts",
+   "snippets": [
+    "a heartbeat that is answered after Cantrip stopped starts nothing again"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/settings.ts",
+  "old": "refresh(): void {\n    if (this.closed) return;",
+  "new": "refresh(): void {"
+ }
+}

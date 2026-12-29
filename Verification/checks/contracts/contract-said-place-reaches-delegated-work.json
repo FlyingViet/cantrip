@@ -1,0 +1,21 @@
+{
+ "id": "contract-said-place-reaches-delegated-work",
+ "summary": "the place said in a voice call goes with the brain's turn and with work handed over, to Cantrip or to Familiar's chat",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/DuplexVoiceGateway.swift",
+   "snippets": [
+    "whereabouts.hear(utterance)",
+    "if let note = whereabouts.note { contextualized +=",
+    "let place = whereabouts.note.map",
+    "familiarBackground(recentVoiceTurns: recentVoiceOnlyTurnsLocked()) + place",
+    "+ place, kind: kind)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/DuplexVoiceGateway.swift",
+  "old": "+ place, kind: kind)",
+  "new": ", kind: kind)"
+ }
+}

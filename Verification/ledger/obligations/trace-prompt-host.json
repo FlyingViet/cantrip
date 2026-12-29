@@ -1,0 +1,6 @@
+{
+ "id": "trace-prompt-host",
+ "tier": "TRACE CONFORMANCE",
+ "exercises": "real-code",
+ "summary": "seeded runs of the real ChatSession input requests (raise, answer, timed expiry, turn stop) stay inside InputPromptDelivery"
+}

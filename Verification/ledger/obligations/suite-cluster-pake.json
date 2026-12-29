@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-pake",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterPAKEXCTests: CPace reproduces the CFRG draft's vectors and, after the key, the Windows host's proofs and sealed messages; negative controls: a wrong code, another context, swapped labels, a reflected or replayed message, points of small order"
+}

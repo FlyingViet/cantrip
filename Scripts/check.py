@@ -30,6 +30,8 @@ Rules:
   13. swift-self-shadow Rejects `let (a, b) = f { (x, b) }`: the closure reads `b` while the same
                       statement declares it. Swift 6.4 accepts it; the older compiler on GitHub's
                       hosted Macs stops with "failed to produce diagnostic for expression".
+  14. verification-lists Every file of the verification lists (`Verification/ledger/`,
+                      `Verification/checks/`) reads as its entry, and no ID is used twice.
 """
 
 from __future__ import annotations
@@ -1889,6 +1891,21 @@ def check_temp_home(root: Path) -> list[Finding]:
     return findings
 
 
+def check_verification_lists(root: Path) -> list[Finding]:
+    """What two branches' entries can break after a clean merge: an ID used twice, a damaged file."""
+    folder = root / "Verification"
+    if not (folder / "gate" / "lists.py").is_file():
+        return []
+    sys.path.insert(0, str(folder))
+    try:
+        from gate import lists
+    finally:
+        sys.path.remove(str(folder))
+    return [Finding("verification-lists", *problem.split(": ", 1)[:1], None, problem.split(": ", 1)[1],
+                    "One file per entry, named <id>.json, with an ID nothing else has (Verification/README.md).")
+            for problem in lists.problems(root)]
+
+
 def run_all_checks(
     root: Path,
     base_ref: str | None = None,
@@ -1920,6 +1937,7 @@ def run_all_checks(
     findings.extend(check_swift_self_shadow(root))
     findings.extend(check_retired_mac_app(root))
     findings.extend(check_temp_home(root))
+    findings.extend(check_verification_lists(root))
 
     if run_typecheck:
         changed = _changed_files(root, base_ref) if not force_typecheck else set()

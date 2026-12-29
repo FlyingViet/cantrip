@@ -1,0 +1,18 @@
+{
+ "id": "spending-guardrail-asks-for-text",
+ "title": "The approval-before-spending guardrail asked about harmless commands that only mention a payment word (echo text about a git checkout, a search pattern), and an unattended run waited ten minutes for each",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24: negative controls seen: with the word alone deciding, as before, testTextSearchesPathsAndGitDoNotAsk fails; with every shell command called harmless, testCommandsThatCanSpendStillAsk fails."
+ },
+ "obligations": [
+  "diff-spending-guardrail-decisions",
+  "suite-spending-guardrail"
+ ]
+}

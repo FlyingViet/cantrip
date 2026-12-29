@@ -1,0 +1,17 @@
+{
+ "id": "contract-done-when-reads-outcome-block",
+ "summary": "the Done when input looks for the closing Outcome block in the whole reply, not only in its last characters",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CantripHomeDoneWhen.swift",
+   "snippets": [
+    "let block = outcomeBlock(in: reply)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CantripHomeDoneWhen.swift",
+  "old": "let block = outcomeBlock(in: reply)",
+  "new": "let block = outcomeBlock(in: String(reply[cut...]))"
+ }
+}

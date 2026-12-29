@@ -1,0 +1,7 @@
+{
+ "id": "suite-transcript-saves-off-main",
+ "classes": [
+  "TranscriptSaveXCTests"
+ ],
+ "what": "saving a real tab returns at once while another thread holds the database; saves keep their order, a read, search, tab read or client delta right after one sees it, quitting and closing the store finish them, deleted and private tabs aren't written back, and saves, transactions, seq reads and streams don't deadlock"
+}

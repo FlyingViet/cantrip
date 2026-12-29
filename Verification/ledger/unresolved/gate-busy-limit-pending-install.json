@@ -1,0 +1,8 @@
+{
+ "id": "gate-busy-limit-pending-install",
+ "entry": "passed-check-failed-at-its-limit",
+ "kind": "external wait",
+ "summary": "The installed host still stops light checks at their written limit.",
+ "evidence": "2026-12-24: not in an installed build yet.",
+ "closes_when": "A host with this change is installed."
+}

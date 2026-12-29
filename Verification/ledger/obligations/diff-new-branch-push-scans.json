@@ -1,0 +1,6 @@
+{
+ "id": "diff-new-branch-push-scans",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real gate on real repositories: first pushes with clean commits run, ones with a private detail or that can't be read ask; the scan before, of only the names in the push, asks for clean ones and clears one with a private detail"
+}

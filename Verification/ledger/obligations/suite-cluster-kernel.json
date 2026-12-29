@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-kernel",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterKernelXCTests: join refusals each with an accepted control, 10,000 seeded placements with no violation, Linux-member restrictions, drain/remove, lease generations, hold scopes, secret scope/rollback, signed settings, no plaintext in the kernel file"
+}

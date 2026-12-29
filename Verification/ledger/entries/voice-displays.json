@@ -1,0 +1,20 @@
+{
+ "id": "voice-displays",
+ "title": "In Familiar's full-duplex voice, a recipe, the weather, a timer, a list or an Uber Eats menu and cart is drawn on screen while the voice says the short version. Before, a call showed only transcript text",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-22: 30 host tests pass (VoiceDisplayXCTests, VoiceDisplayRelayXCTests, VoiceFoodXCTests). Broken implementations, each caught: next stays on the same step, today's high one degree off, a pause that forgets the time already run, figures the tool never returned let through, the tip left out of the cart, displays sent to a client that didn't ask, a tapped dish taken as words the user said, page text reaching the voice model unmarked, a quantity nobody said. The first weather check accepted any number from the forecast and missed the wrong high; it now compares each figure. FamiliarLiveVoiceUITests pass in the simulator on iPhone and on the folded and unfolded Duo against the real gateway with scripted speech, model and food tools."
+ },
+ "obligations": [
+  "suite-voice-displays",
+  "suite-voice-food",
+  "contract-voice-food-cannot-order",
+  "contract-voice-displays-asked-for"
+ ]
+}

@@ -1,0 +1,8 @@
+{
+ "id": "gate-timed-out-pending-install",
+ "entry": "gate-timeout-shown-as-failure",
+ "kind": "external wait",
+ "summary": "The installed host still calls a gate stopped at its limit failed.",
+ "evidence": "2026-12-29: not in an installed build yet.",
+ "closes_when": "A host with this change is installed."
+}

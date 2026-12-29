@@ -1,0 +1,6 @@
+{
+ "id": "contract-engine-start-off-main",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "ClientApp's timer starts the engine only through EngineStart.begin, a repair waits for a running start, and the saved error is cleared when an engine holds the host lock"
+}

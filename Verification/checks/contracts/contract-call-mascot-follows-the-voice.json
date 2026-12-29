@@ -1,0 +1,40 @@
+{
+ "id": "contract-call-mascot-follows-the-voice",
+ "summary": "calls in both apps show the Cantrip mascot, moved by the microphone while listening and the playback while speaking, and Reduce Motion and Low Power Mode hold it still",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/DuplexVoiceMascot.swift",
+   "snippets": [
+    "case .listening: mic",
+    "case .speaking: playback",
+    "case .thinking, .muted, .interrupted: 0",
+    "let move = reduceMotion || lowPowerMode ? 0 : level",
+    "CantripMascotView(",
+    "audioLevel: move"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/DuplexVoiceSharedViews.swift",
+   "snippets": [
+    "mascot(size: 48)",
+    "mascot(size: 150)",
+    "DuplexVoiceMascot(duplex,",
+    "isLocalPrivate: isLocalPrivate"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarLiveVoice.swift",
+   "snippets": [
+    "FamiliarVoiceMascot(duplex: duplex, size: reply.isEmpty ? 168 : 104)",
+    "DuplexVoiceMascot(duplex,",
+    "if showsMascot { FamiliarVoiceMascot(duplex: duplex, size: 48) }",
+    "FamiliarVoiceMascot(duplex: duplex, size: 152)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripIOS/Sources/DuplexVoiceMascot.swift",
+  "old": "let move = reduceMotion || lowPowerMode ? 0 : level",
+  "new": "let move = level"
+ }
+}

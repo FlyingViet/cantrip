@@ -1,0 +1,7 @@
+{
+ "id": "suite-new-branch-push-scan",
+ "classes": [
+  "PublicPushScanXCTests"
+ ],
+ "what": "a branch's first push through the real gate and real repositories, also when the same command line makes the branch: clean commits run, a private detail asks and is shown, and a line that commits, builds, merges, switches or uses a variable first asks, since what it would send can't be read yet"
+}

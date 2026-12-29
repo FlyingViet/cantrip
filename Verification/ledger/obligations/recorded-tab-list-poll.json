@@ -1,0 +1,6 @@
+{
+ "id": "recorded-tab-list-poll",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "an unchanged tab list poll answers 304 and announces nothing: a finished pass of ios-tests and mac-home-tests for these very client sources"
+}

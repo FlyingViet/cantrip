@@ -1,0 +1,7 @@
+{
+ "id": "suite-watch-internet-route",
+ "classes": [
+  "WatchInternetRouteXCTests"
+ ],
+ "what": "turning off the watch's internet route also closes the connections that came in on it"
+}

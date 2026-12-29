@@ -1,0 +1,30 @@
+{
+ "id": "contract-wait-hold-has-a-limit",
+ "summary": "Upcoming's check offers every tab the work its waits held past the limit; work that depends on a running wait, or on something that can't be checked, has no limit",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/HomeUpcoming.swift",
+   "snippets": [
+    "for session in manager?.sessions ?? [] { session.takeWorkPastWaitHold() }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionWaitBound.swift",
+   "snippets": [
+    "if running.contains(where: { names(need, $0.id, $0.title) }) { return .open }",
+    "case .open: return nil"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift",
+   "snippets": [
+    "if !waits.isEmpty, let item = nextPastWaitHold() {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Session/ChatSessionWaitBound.swift",
+  "old": "        case .open: return nil\n",
+  "new": "        case .open: return queuedAt.addingTimeInterval(Self.waitHoldLimit)\n"
+ }
+}

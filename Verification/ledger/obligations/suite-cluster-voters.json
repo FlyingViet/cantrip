@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-voters",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterVotersXCTests on Tests/Fixtures/cluster/voters.json, written by the Windows host: which lists of voters a device takes, which address and certificate one may name, and how the voters change one step at a time, a removed one first. Seen failing with a removed voter left on the list"
+}

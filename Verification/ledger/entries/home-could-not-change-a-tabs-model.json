@@ -1,0 +1,18 @@
+{
+ "id": "home-could-not-change-a-tabs-model",
+ "title": "Cantrip Home could not change any tab's model: the only route was the Remote API's model-settings POST, which needs the pairing token Home's safety policy keeps it from reading, and a picker or client re-saving a child tab's inherited model would have turned it into an owner pin",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-21: TabModelCLIXCTests pass (3 tests) over the real CLI socket in the xctest scratch home. Negative control seen: with updateModelSettings dropping the inherited flag on every save, 3 assertions fail (re-saved inherited model reads as pinned and unrouted)."
+ },
+ "obligations": [
+  "suite-tab-model-cli",
+  "contract-tab-model-revision-checked-and-guarded"
+ ]
+}

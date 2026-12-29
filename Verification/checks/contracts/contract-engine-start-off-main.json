@@ -1,0 +1,32 @@
+{
+ "id": "contract-engine-start-off-main",
+ "summary": "the window app never starts the engine on its own thread: its timer goes through EngineStart, a repair waits for a start, and the saved error is cleared when an engine appears",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ClientApp.swift",
+   "snippets": [
+    "private let engineStart = EngineStart()",
+    "engineStart.engineAppeared()",
+    "guard !repairing, !engineStart.running, let downSince = engineDownSince",
+    "private func startEngineIfDue() {",
+    "if repairing || engineStart.running { return }",
+    "engineStart.begin { [weak self] outcome in"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/EngineStart.swift",
+   "snippets": [
+    "guard !running else { return false }",
+    "queue.async {",
+    "try start()",
+    "outcome = .requested",
+    "if case .failed(let message) = outcome { self.saveError(message) }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ClientApp.swift",
+  "old": "engineStart.begin { [weak self] outcome in",
+  "new": "({ (report: (EngineStart.Outcome) -> Void) in try? BackgroundEngine.start(); report(.requested) }) { [weak self] outcome in"
+ }
+}

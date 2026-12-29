@@ -1,0 +1,8 @@
+{
+ "id": "home-run-blob-cleanup-unproven-on-host",
+ "entry": "home-run-retire-scans-blobs-on-main-thread",
+ "kind": "external wait",
+ "summary": "The fix is proven on a scratch store and a copy of a large database, not yet on the installed host over a day of Home runs.",
+ "evidence": "2026-12-21: before the fix, 16 main-stall samples in 24 h showed StateDatabase.hasUnreferencedBlobs under CantripHomeBackgroundRunner.retire.",
+ "closes_when": "Over 24 h on a host with the fix, no main-stall sample shows hasUnreferencedBlobs or pruneUnreferencedBlobs."
+}

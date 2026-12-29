@@ -1,0 +1,12 @@
+{
+ "id": "recorded-reply-voice",
+ "what": "Phonon speaks a reply in order and to its end, hands what it can't say to the system voice, and is used only when chosen and intact",
+ "needs": {
+  "ios-tests": [
+   "PhononVoiceTests"
+  ],
+  "mac-home-tests": [
+   "PhononVoiceTests"
+  ]
+ }
+}

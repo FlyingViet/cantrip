@@ -1,0 +1,6 @@
+{
+ "id": "trace-sse-broker",
+ "tier": "TRACE CONFORMANCE",
+ "exercises": "real-code",
+ "summary": "seeded publish/disconnect/reconnect runs of the real RemoteSSEBroker stay inside SSEResyncReplay"
+}

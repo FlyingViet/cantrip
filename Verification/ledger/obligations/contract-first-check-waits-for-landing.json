@@ -1,0 +1,6 @@
+{
+ "id": "contract-first-check-waits-for-landing",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a finished child's handoff waits for its commits to land before its first Done when check, and the check reads the landing"
+}

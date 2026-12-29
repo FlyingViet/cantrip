@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-workspace",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterWorkspaceXCTests: uncommitted work travels between real repositories; ignored files, credentials and unsafe remotes don't, nothing is pushed or overwritten, and a member's tab returns in place only with the commits that were there; a project without a tracked file travels too; seen failing on the code before (git: pathspec '.' did not match any file(s))"
+}

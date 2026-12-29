@@ -1,0 +1,25 @@
+{
+ "id": "contract-familiar-edit-needs-host-support",
+ "summary": "Familiar approves an edited prompt in place only when the Mac says it runs edits; otherwise Edit hands the text to the companion",
+ "clauses": [
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarSuggestionsView.swift",
+   "snippets": [
+    "if editable && store.supportsEditedApproval {",
+    "Task { await store.approveSuggestion(suggestion, editedPrompt: edited) }",
+    "Button(\"Ask companion\") {"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarStore.swift",
+   "snippets": [
+    "supportsEditedApproval = capabilities.supportsEditedApproval == true"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripFamiliar/Sources/FamiliarSuggestionsView.swift",
+  "old": "if editable && store.supportsEditedApproval {",
+  "new": "if editable {"
+ }
+}

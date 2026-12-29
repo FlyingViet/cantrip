@@ -1,0 +1,7 @@
+{
+ "id": "suite-release-train",
+ "classes": [
+  "ReleaseTrainXCTests"
+ ],
+ "what": "three child branches through the train on a real repository and the real gate engine: the two good ones land in one push after one combined check and one build with their own gate stamps reused, the one that breaks a test in combination is returned with that test named; a combined-check failure is traced to the child that brought it in; a failing target blames no child; the build installs only without a deploy hold"
+}

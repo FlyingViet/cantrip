@@ -1,0 +1,7 @@
+{
+ "id": "suite-message-rule",
+ "classes": [
+  "MessageRuleXCTests"
+ ],
+ "what": "the built-in message rule from a saved policy file, through the real gate: AppleScripts that only read, opening Mail and another program called Mail don't ask; sends by AppleScript (also over several lines), keystroke or click, the Unix mail senders by any path or link, messages-send and scripts that can't be read whole ask, each time anew"
+}

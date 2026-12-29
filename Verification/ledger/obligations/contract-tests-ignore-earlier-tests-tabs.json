@@ -1,0 +1,6 @@
+{
+ "id": "contract-tests-ignore-earlier-tests-tabs",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "tests that count what Home was told, or what holds a restart, start without the conversations and tabs that earlier tests of the same process saved"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-stream-append",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "StreamAppendXCTests (the Mac panel's copy of CantripRichText): only the same text with more after it is appended, never a prefix whose formatting changed or half a composed character; a reveal's frames edit only the end of the storage, which ends equal to one given the reply whole; the kept measuring stacks return the sizes of a fresh layout at every frame and three widths, for prose and a code fence, and a very long text is measured as before"
+}

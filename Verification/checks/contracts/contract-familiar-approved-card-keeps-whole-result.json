@@ -1,0 +1,25 @@
+{
+ "id": "contract-familiar-approved-card-keeps-whole-result",
+ "summary": "an approved card stores the whole reply (up to 8,000 characters) and folds a long one behind Show all",
+ "clauses": [
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarApprovals.swift",
+   "snippets": [
+    "static let outcomeCharacters = 8_000",
+    "static func folded(_ outcome: String) -> String { firstWords(of: outcome, limit: foldedCharacters) }"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarSuggestionsView.swift",
+   "snippets": [
+    "Text(FamiliarLinkedText.attributed(showsWholeOutcome ? outcome : folded))",
+    "Button(showsWholeOutcome ? \"Show less\" : \"Show all\") { showsWholeOutcome.toggle() }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripFamiliar/Sources/FamiliarApprovals.swift",
+  "old": "static let outcomeCharacters = 8_000",
+  "new": "static let outcomeCharacters = 600"
+ }
+}

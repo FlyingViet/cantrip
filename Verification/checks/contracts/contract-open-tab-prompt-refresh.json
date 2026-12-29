@@ -1,0 +1,26 @@
+{
+ "id": "contract-open-tab-prompt-refresh",
+ "summary": "a pending-input count that differs from what the open tab shows fetches the tab (iOS/Mac Home and web)",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift",
+   "snippets": [
+    "reconcileOpenTabInputs(payload, incomingByID: incomingByID)",
+    "private func reconcileOpenTabInputs(",
+    "guard shown != entry.pendingInputCount else { return }",
+    "requestRefresh()"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteWebApp.swift",
+   "snippets": [
+    "(Number(openTab.pendingInputCount)||0)!==(openCached.pendingInputs||[]).length)refresh()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift",
+  "old": "reconcileOpenTabInputs(payload, incomingByID: incomingByID)",
+  "new": ""
+ }
+}

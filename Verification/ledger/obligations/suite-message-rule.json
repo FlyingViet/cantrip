@@ -1,0 +1,6 @@
+{
+ "id": "suite-message-rule",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "MessageRuleXCTests, through the real gate and a policy file saved by an older host: AppleScripts that only read, open -g -a Mail and other programs called Mail don't ask; sends, keystrokes, clicks, the Unix senders by any path or link, messages-send and scripts that can't be read whole ask with a new scope each time; negative controls: excusing nothing or everything fails"
+}

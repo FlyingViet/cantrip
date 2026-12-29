@@ -1,0 +1,17 @@
+{
+ "id": "small-host-suites-missed-a-source",
+ "title": "Three of Cantrip CI's small host suites stopped compiling: TabDefaults.swift came to need ClaudeCostLedger.swift, which their source lists lacked, and the gate didn't run them",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-22: test-cantrip-paths failed in Cantrip CI (run 51201918032); it, test-copilot-parser and test-message-routing failed the same way here. Negative control seen: with the old lists the gate's new suite fails."
+ },
+ "obligations": [
+  "suite-host-fast"
+ ]
+}

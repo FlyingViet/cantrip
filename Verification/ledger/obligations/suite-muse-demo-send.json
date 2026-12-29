@@ -1,0 +1,6 @@
+{
+ "id": "suite-muse-demo-send",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "MuseDemoXCTests: Muse's demo script takes the arguments the real bridge passes to send"
+}

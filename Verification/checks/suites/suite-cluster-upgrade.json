@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-upgrade",
+ "classes": [
+  "ClusterUpgradeXCTests"
+ ],
+ "what": "the steps of a rolling upgrade, on the macOS kernel: the same as the Windows host's fixture, a Linux member that has the build says so and is no proof for a Mac, a voter is never restarted without a majority left, the approval has to be signed, and a device still hears how an earlier or stopped rollout ended for it"
+}

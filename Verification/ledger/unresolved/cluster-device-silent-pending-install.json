@@ -1,0 +1,8 @@
+{
+ "id": "cluster-device-silent-pending-install",
+ "entry": "cluster-device-silent-while-it-copies",
+ "kind": "external wait",
+ "summary": "No installed host has the fix yet.",
+ "evidence": "2026-12-24: not in an installed build yet.",
+ "closes_when": "The Macs of the cluster have a build with the fix."
+}

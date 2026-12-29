@@ -1,0 +1,24 @@
+{
+ "id": "contract-landing-recheck-verified-by-git",
+ "summary": "a child tab's landing is taken from git (its merge commit on the remote branch), not from its record, and Home's refresh looks for it",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CantripHomeDoneWhenLanding.swift",
+   "snippets": [
+    "guard ChildTabGit.isAncestor(repo, tip, of: target.trackingRef) else { return nil }",
+    "self.applyRecheck(id, through: UUID(), verdict: verdict)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripHomeDelegation.swift",
+   "snippets": [
+    "refreshLandingRechecks(handoffs, now: now)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CantripHomeDoneWhenLanding.swift",
+  "old": "            guard ChildTabGit.isAncestor(repo, tip, of: target.trackingRef) else { return nil }\n",
+  "new": ""
+ }
+}

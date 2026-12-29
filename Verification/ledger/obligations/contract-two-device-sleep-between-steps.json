@@ -1,0 +1,6 @@
+{
+ "id": "contract-two-device-sleep-between-steps",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the test of a device that falls asleep stops it only when all the steps it may do are done and copied, never while it asks for the next one"
+}

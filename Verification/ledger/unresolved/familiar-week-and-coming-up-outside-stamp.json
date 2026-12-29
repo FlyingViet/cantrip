@@ -1,0 +1,8 @@
+{
+ "id": "familiar-week-and-coming-up-outside-stamp",
+ "entry": "familiar-week-and-coming-up",
+ "kind": "external wait",
+ "summary": "A one-off Home task hasn't been seen in Coming up on a device.",
+ "evidence": "2026-12-23: recorded-familiar-week-ahead is in the stamp. FamiliarSectionsUITests isn't recorded.",
+ "closes_when": "An installed build shows a one-off Home task in Coming up on a device."
+}

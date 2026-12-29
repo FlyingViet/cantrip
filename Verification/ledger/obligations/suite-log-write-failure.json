@@ -1,0 +1,6 @@
+{
+ "id": "suite-log-write-failure",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "LogWriteFailureXCTests: appends to a closed descriptor, a read-only handle and a full disk image come back as errors"
+}

@@ -1,0 +1,22 @@
+{
+ "id": "contract-failover-fail-closed-last-resort",
+ "summary": "automaticFailover classifies fail-closed and asks for the next backup with the last-resort rule",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift",
+   "snippets": [
+    "func recordFailureInTracker",
+    "failClosed: true",
+    "func automaticFailover(after errorText: String, end stated: TurnEnd? = nil)",
+    "BackendFallback.next(after: failedKind",
+    "excluding: attemptedTargetKeys",
+    "lastResort: true"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift",
+  "old": "lastResort: true",
+  "new": "lastResort: false"
+ }
+}

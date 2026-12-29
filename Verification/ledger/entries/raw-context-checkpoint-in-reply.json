@@ -1,0 +1,21 @@
+{
+ "id": "raw-context-checkpoint-in-reply",
+ "title": "A context checkpoint an agent wrote during a long turn showed as about 80 lines of raw monospaced text in the reply or its progress notes: every client now shows one collapsed 'Checkpoint, part N' row that opens to the whole text",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-21: on a child branch, in no installed host or client build yet. Seen on an iPhone in a turn that had reached part 7. All splitters run Specs/turn-events/reply-checkpoints.v1.json: Swift and browser in ReplyCheckpointsXCTests, Windows in tests/reply-checkpoints.test.ts, the iPhone app in CantripReplyCheckpointsTests. Negative controls: showing the raw block, and folding it only once closed, both disagree with the recorded splits. Closed reply-checkpoint-client-suites-outside-stamp, 2026-12-23: recorded-reply-checkpoint-rows is in the stamp."
+ },
+ "obligations": [
+  "diff-reply-checkpoint-rows",
+  "suite-reply-checkpoints",
+  "suite-context-checkpoints",
+  "suite-make-check",
+  "recorded-reply-checkpoint-rows"
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "backends-drifted-unnoticed",
+ "title": "Nothing said what every agent backend must do, so backends drifted apart unnoticed: one contract, one capability table and one replay now cover Copilot, Claude Code, Codex, Antigravity and Local Model (test infrastructure; also keeps tests out of the real `~/.gemini/config/hooks.json`)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-23: the first run found 9 defects in 5 backends (Copilot 11/12, Claude Code 11/12, Codex 10/12, Local Model 8/12; Antigravity 7/12, of which 3 were the replay not asking the tool hook). An early run also wrote a test path into the real agy hook file; it was restored and testTheHookFileIsTheTestsOwn covers it."
+ },
+ "obligations": [
+  "fixture-backend-contract",
+  "suite-backend-contract",
+  "suite-make-check"
+ ]
+}

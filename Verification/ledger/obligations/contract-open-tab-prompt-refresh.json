@@ -1,0 +1,6 @@
+{
+ "id": "contract-open-tab-prompt-refresh",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the iOS/Mac Home model and the web app fetch the open tab when its pending-input count differs from what is shown"
+}

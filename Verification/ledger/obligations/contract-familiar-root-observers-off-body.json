@@ -1,0 +1,6 @@
+{
+ "id": "contract-familiar-root-observers-off-body",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "FamiliarRootView.body keeps its change observers in FamiliarRootObservers, off the body's own arm64 frame"
+}

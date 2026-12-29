@@ -1,0 +1,6 @@
+{
+ "id": "contract-antigravity-input-has-cached",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Antigravity's usage event adds the cached part to the input it reports"
+}

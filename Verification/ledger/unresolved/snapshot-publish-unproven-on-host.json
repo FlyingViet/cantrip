@@ -1,0 +1,8 @@
+{
+ "id": "snapshot-publish-unproven-on-host",
+ "entry": "snapshot-publish-encodes-home-list-on-main-thread",
+ "kind": "external wait",
+ "summary": "Measured on a fixture, not yet on the installed host over a day. Building the tab summaries (86 of the 243 publish samples) is still on the main thread.",
+ "evidence": "2026-12-21: before the fix, a 503-sample stall had 129 samples in the two list encodes and 86 in the tab summaries.",
+ "closes_when": "Over 24 h on a host with the fix, no main-stall sample shows a Home task list being encoded under publishMVCCSnapshot."
+}

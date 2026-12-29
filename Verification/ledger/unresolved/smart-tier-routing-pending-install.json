@@ -1,0 +1,8 @@
+{
+ "id": "smart-tier-routing-pending-install",
+ "entry": "smart-tier-routing-bypassed-on-almost-every-turn",
+ "kind": "external wait",
+ "summary": "The router and cantrip tab model are on main but not in the installed host, which still routes no turns.",
+ "evidence": "2026-12-21: cantrip telemetry turns --days 7 --json before the change, 593 turns, 0 smartRouted.",
+ "closes_when": "After the host with these commits is installed, cantrip telemetry turns --days 2 --json shows smartRouted=true on routed turns."
+}

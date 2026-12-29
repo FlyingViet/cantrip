@@ -1,0 +1,18 @@
+{
+ "id": "contract-push-privacy-test-ignores-ids",
+ "summary": "the push test looks for private words and amounts outside the payload's IDs, with an ID that always holds the amount",
+ "clauses": [
+  {
+   "file": "Tests/SessionTabTests/RemoteNotificationTests.swift",
+   "snippets": [
+    "serverID: UUID(uuidString: \"41241241-2412-4412-8412-412412412412\")!",
+    "!sugText.contains(\"Chase\") && !sugText.contains(\"Firefly\") && !sugText.contains(\"412\")"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Tests/SessionTabTests/RemoteNotificationTests.swift",
+  "old": "!sugText.contains(\"412\")",
+  "new": "!sugRaw.contains(\"412\")"
+ }
+}

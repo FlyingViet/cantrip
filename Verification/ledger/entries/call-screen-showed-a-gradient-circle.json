@@ -1,0 +1,18 @@
+{
+ "id": "call-screen-showed-a-gradient-circle",
+ "title": "A live call shows the Cantrip mascot, not a gradient circle: it listens, thinks and speaks with the voice, dozes while muted and frowns while another app has the audio (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-22: FamiliarVoiceMascotTests on the pool iPhone simulator compares real frames: every state moves over time and with the voice, and with Reduce Motion no pixel changes. FamiliarLiveVoiceUITests shows each state on the iPhone and the folded and unfolded Duo, clear of the controls and the display."
+ },
+ "obligations": [
+  "contract-call-mascot-follows-the-voice",
+  "recorded-familiar-mascot"
+ ]
+}

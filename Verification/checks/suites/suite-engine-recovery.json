@@ -1,0 +1,7 @@
+{
+ "id": "suite-engine-recovery",
+ "classes": [
+  "EngineRecoveryXCTests"
+ ],
+ "what": "headless host recovery against a simulated launchd"
+}

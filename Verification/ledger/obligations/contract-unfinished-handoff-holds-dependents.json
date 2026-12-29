@@ -1,0 +1,6 @@
+{
+ "id": "contract-unfinished-handoff-holds-dependents",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a tab's queue starts the first message no unfinished handoff holds, and asks again when Home's handoffs change"
+}

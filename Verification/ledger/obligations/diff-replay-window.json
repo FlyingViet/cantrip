@@ -1,0 +1,6 @@
+{
+ "id": "diff-replay-window",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the broker's replay-or-resync choice matches an independent reference for every cursor, ring size and gap limit in the grid"
+}

@@ -1,0 +1,7 @@
+{
+ "id": "suite-verification-stamp",
+ "classes": [
+  "VerificationStampXCTests"
+ ],
+ "what": "restart gate (embedded stamp check)"
+}

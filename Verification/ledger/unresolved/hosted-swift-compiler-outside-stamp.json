@@ -1,0 +1,8 @@
+{
+ "id": "hosted-swift-compiler-outside-stamp",
+ "entry": "hosted-swift-rejects-self-shadow",
+ "kind": "missing proof",
+ "summary": "The gate compiles with the build Mac's Swift only; code that GitHub's older compiler rejects for another reason passes the gate and fails in Cantrip CI.",
+ "evidence": "No Mac here has Swift 6.3. The swift-self-shadow rule catches this one pattern.",
+ "closes_when": "The gate compiles the host with the hosted Macs' Swift version, or its result there is recorded for the stamp."
+}

@@ -1,0 +1,18 @@
+{
+ "id": "new-branch-push-asked-without-a-finding",
+ "title": "The push check asked for the first push of a branch made by the same command line, since the branch wasn't there to scan; and git switch -c x other && git push origin HEAD was cleared by a scan of the old HEAD",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24: negative control seen: a scan of only the names in the push, as before, asks for 4 of the clean pushes and clears one with a private detail. A line that also commits before it pushes still asks: its commits don't exist when it is checked."
+ },
+ "obligations": [
+  "diff-new-branch-push-scans",
+  "suite-new-branch-push-scan"
+ ]
+}

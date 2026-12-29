@@ -1,0 +1,18 @@
+{
+ "id": "done-when-failed-check-recorded-as-unproven-work",
+ "title": "A Done when check that couldn't run was recorded like work without proof: 'unchecked' in the history and 'unverified' in telemetry. It is now saved as checkFailed, has no acceptance, and is counted and worded apart (fix)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-22: in no installed host build yet. testAFailedCheckIsRecordedApartFromUnprovenWork passes. Negative control seen: with the old recording the history says 'unchecked' and telemetry 'unverified', as for work without proof."
+ },
+ "obligations": [
+  "suite-done-when-evidence",
+  "contract-done-when-check-failure-is-not-unproven-work"
+ ]
+}

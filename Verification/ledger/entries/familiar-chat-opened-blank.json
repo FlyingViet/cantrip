@@ -1,0 +1,18 @@
+{
+ "id": "familiar-chat-opened-blank",
+ "title": "Familiar's Chat page opened as a bare background with no composer: a finished swipe back left the page past the screen's edge, and the chat stays mounted; it was also bare while its conversation was loading or couldn't load",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-22: FamiliarChatOpensTests on the pool iPhone simulator. Without the fix the transcript reopens at x = 417 on a 393 pt screen with the composer beside it, the loading and failed chats draw one flat shade, and the chat keeps its own swipe under a call (4 of 4 fail); with it 5 of 5 pass. FamiliarLiveVoiceUITests swipes away with real touches twice and finds the composer each time."
+ },
+ "obligations": [
+  "contract-familiar-chat-returns-after-swipe",
+  "recorded-familiar-chat-opens"
+ ]
+}

@@ -1,0 +1,7 @@
+{
+ "id": "suite-context-checkpoints",
+ "classes": [
+  "ContextCheckpointXCTests"
+ ],
+ "what": "a long turn on the real ChatSession continues in a fresh backend session from its checkpoint as one run and one telemetry turn with its segments; a held lease, background work, an unsupported backend and the setting put it off; an incomplete checkpoint is asked for once more and never costs the context, and one the agent worked past is not used; a continued session carries only the tab's last earlier turn; Home, Familiar and agents are exempt; a resume right after a checkpoint carries it"
+}

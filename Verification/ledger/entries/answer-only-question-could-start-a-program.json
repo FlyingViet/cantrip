@@ -1,0 +1,17 @@
+{
+ "id": "answer-only-question-could-start-a-program",
+ "title": "A tab ask question's read-only copy could start another program or write a file through an option or variable of a reading command (rg --pre, GIT_EXTERNAL_DIFF, tree -o)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: AnswerOnlyCommandsXCTests. Negative control seen: without the new rules every refused command in the test is accepted."
+ },
+ "obligations": [
+  "suite-answer-only-commands"
+ ]
+}

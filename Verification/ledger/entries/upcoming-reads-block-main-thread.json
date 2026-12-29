@@ -1,0 +1,18 @@
+{
+ "id": "upcoming-reads-block-main-thread",
+ "title": "The Upcoming list ran ps and launchctl on the main thread and read their pipes to the end with no timeout",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-20: read in the code, not timed on a live host. ps now has a 5 s timeout and launchctl 10 s (ProcessRunner, read while they run). GET /api/v1/home/upcoming, its cancel and resume, cantrip schedule list, cancel and resume, and the 15 s timer when a wait is past its deadline read off the main thread first and answer from that read; polls arriving meanwhile share it. The list is as fresh as before (ps 10 s, launchd 30 s; a stop reads ps again). Still on the main thread, now bounded by the timeouts: a tab's queue reaping a wait past its deadline (activeWaits), and the launchctl calls that pause or resume a Mac job. A read that times out keeps the last one; with none yet, no Mac jobs are listed. The audit's suggestion to reuse MachineJobs.Live.shared does not fit: it caches classified jobs, not the ps rows this list needs. Negative controls seen: with the reads made inline and fresh requests ignored, testListReadsAreMadeOffTheMainThread and testAFreshReadIsMadeAgainForTheWorkThatNeedsIt fail; with the timeouts removed, testACommandThatNeverAnswersIsGivenUpOn takes 120 s and fails; with the route listing directly, testTheRouteAnswersFromReadsMadeOffTheMainThread fails (2 reads on the main thread). The existing waits scenario (SessionTabTests upcoming-waits) and make test-upcoming pass. The CLI's wiring is covered by the source contract only. Committed on a perf branch; in no installed build yet. 2026-12-27: the tests no longer time the reads (owner's decision); they check the reads' thread and what a read that timed out gives back."
+ },
+ "obligations": [
+  "suite-upcoming-machine-reads",
+  "contract-upcoming-reads-off-main"
+ ]
+}

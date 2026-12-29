@@ -1,0 +1,6 @@
+{
+ "id": "contract-call-mascot-follows-the-voice",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "calls show the Cantrip mascot, moved by the microphone and the playback, still with Reduce Motion or Low Power Mode"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-engine-recovery",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "EngineRecoveryXCTests: confirm, register again, start directly, give up, daemon, test-home refusal"
+}

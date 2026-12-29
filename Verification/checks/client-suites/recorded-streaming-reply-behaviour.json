@@ -1,0 +1,23 @@
+{
+ "id": "recorded-streaming-reply-behaviour",
+ "what": "a streamed reply keeps the reader's place, resumes after the last event, ends as its final text and card, and never opens the reasoning",
+ "needs": {
+  "ios-tests": [
+   "CantripSSETests/testDroppedStreamResumesAfterTheLastEventAndShowsTheFinishedAnswerAndCard",
+   "CantripSSETests/testTheStatusLineShowsWhatTheStreamReportsUntilTheTurnEnds",
+   "CantripSSETests/testStreamingProtocolAndCardFencesHiddenMidStreamAndReconciledAcrossQueuedTurn",
+   "CantripSSETests/testLongLiveProgressReconcilesWithoutTextOrLosingTheActiveRow",
+   "ChatTranscriptLayoutTests/testOpensAtActualEndOfVariableHeightTranscript",
+   "CantripReasoningTests/testLiveProgressNeverOpensTheClosedReasoningSection",
+   "CantripHomeTests/testHomeHandoffCardsDecodeAndOpenTheirTab",
+   "CantripCollectionTranscriptTests/testStreamingMarkdownPast512BytesAppendsDownwardWithoutPushUpOrBounceWhileDraggingAndParked",
+   "CantripCollectionTranscriptTests/testEarlyUpwardPrefetchTriggersWithinThreeViewportsAndChainsWithoutOverlap",
+   "CantripCollectionTranscriptTests/testPrependDuringActiveDragKeepsReadingAnchorAndPanTrackingIntact",
+   "CantripCollectionTranscriptTests/testZeroJumpSynchronousPrependPreservesVisualAnchorUnderHeaderInset",
+   "CantripCollectionTranscriptTests/testScrollUpSlightlyThenBackDownWithRubberBandHidesLatestAndResumesFollow",
+   "CantripCollectionTranscriptTests/testTabEntryImmediateUpwardScrollThroughColdVariableHeightCellsNeverSnapsBackToBottom",
+   "CantripCollectionTranscriptTests/testTabEntryCachedToLiveGeneralReloadDuringActiveUpwardDragPreservesAnchorAndNeverSnapsToBottom",
+   "CantripCollectionTranscriptTests/testTurnViewSuppressesInlineThinkingMascotByDefaultAndAllowsStandaloneDirectLocal"
+  ]
+ }
+}

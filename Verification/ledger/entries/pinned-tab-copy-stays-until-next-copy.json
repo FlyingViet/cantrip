@@ -1,0 +1,18 @@
+{
+ "id": "pinned-tab-copy-stays-until-next-copy",
+ "title": "When a tab on another device read private data and had to stay there, its earlier copy on the main device went only when the next copy was due: up to a minute, or ten times as long as the last copy took",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-25: GitHub run 51856278661 waited 14.2 s where the test allows ten (a copy took 1.4 s there). The earlier copy was made before the private data was read. ClusterTwoDevicesXCTests.testACopyWhoseAnswerWasLostGoesToo now puts the next copy a minute away: it passes in 3 to 4 s (3 of 3), and fails when the pin tells nobody."
+ },
+ "obligations": [
+  "suite-cluster-two-devices",
+  "contract-a-pin-removes-the-copy-at-once"
+ ]
+}

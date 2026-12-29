@@ -1,0 +1,7 @@
+{
+ "id": "suite-fuzz-child-tab-merge",
+ "classes": [
+  "ChildTabMergeFuzzXCTests"
+ ],
+ "what": "seeded child-tab merge fuzz"
+}

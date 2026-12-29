@@ -1,0 +1,6 @@
+{
+ "id": "contract-standby-hang-up-is-noticed",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "both hosts drop a standby's waiting request when its connection closes, so a main device that handed over live asks at once and steps down"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-main-stall-says-why-unsampled",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a stall that gets no sample logs why: the hourly limit, earlier samples still being written, or a sample that failed"
+}

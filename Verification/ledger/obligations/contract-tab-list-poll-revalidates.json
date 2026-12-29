@@ -1,0 +1,6 @@
+{
+ "id": "contract-tab-list-poll-revalidates",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the tab list read sends If-None-Match on the local-network route, a 304 for the tag in hand returns unchanged without decoding, the poll compares the list only after a write to it, and a status entry that moves only historyRevision or latestSeq is stored without objectWillChange"
+}

@@ -1,0 +1,23 @@
+{
+ "id": "cluster-phase1",
+ "title": "Distributed control plane phase 1 (docs/distributed-control-plane.md section 16): a SQLite coordination kernel on both hosts, device keys, one-tap join with signed approvals, capability probe and placement, leases with generations and deploy-hold scopes, the sealed secret store with signed versions and an audit chain, protocol version in /health, the config migration, and an optional Linux member (cantrip-member) for a NAS with executor and storage roles only, Settings scopes with signed changes and ?device=, the Devices page on every client, and approval from a paired phone; nothing changes on a single device",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "installed on the iPhone (TestFlight); Windows pending install",
+  "evidence": "2026-12-21: swift test ClusterParityXCTests (5), ClusterKernelXCTests (6), ClusterHostXCTests (5) pass; Windows tests/cluster-kernel, cluster-secrets, cluster-member and cluster-fixtures pass. Negative controls inside the suites: each join refusal has an accepted twin; a sidecar listener is caught by the single-device listener check; a planted canary is caught by the secret-leak gate and a masked one is not; an edited audit copy is rejected. A live check on a Docker NAS: the cantrip-member container joined a throwaway coordinator with a wrong code refused, was listed as executor storage (linux member), received only its own secret, was never placed private, signing, simulator or AI-session work, drained, and erased its key on removal. Settings slice, 2026-12-21: ClusterHostTests and ClusterKernelTests pass, including the web client drawing the shared Devices page with approvals locked (ClusterWebSettingsXCTests) and a value with a line break refused in a signed text; Windows cluster-settings, cluster-client, cluster-devices-page and single-device-settings-parity pass; HermesTests ClusterApprovalTests (7) pass. CantripClusterDevicesUITests drives the page against tests/clusterDemoHost.ts on iPhone, iPhone Duo (folded and unfolded) and iPad: the approval stays locked until the phone is trusted, a wrong code is refused, the right one lets the device in. Its first run failed on a real bug, the enrol button locked by the host's own readOnly, which ClusterApprovalTests now pins. The parity gate fails on an added Cluster name field and on the real Devices page, on both hosts. Closed cluster-phone-approval-on-device-unproven, 2026-12-23: Cantrip.log '[02:40:14.468] cluster: client:... approved nas as linux-member', and cantrip cluster status lists the NAS as ready. That client is the owner's iPhone, enrolled on 2026-12-22 in the same 4 ms the cluster was founded, which only the App Attest path does: it refuses a developer build, and the app ships only through TestFlight. On a real iPhone the signing key is a Secure Enclave key that needs Face ID or Touch ID. Closed cluster-phase1-suites-outside-stamp, 2026-12-23: recorded-cluster-clients is in the stamp. The cantrip-member image workflow passed on 461fa5ddf (run 51262444585) and nothing it builds from has changed since; the stamp doesn't require that run."
+ },
+ "obligations": [
+  "suite-cluster-parity",
+  "suite-cluster-kernel",
+  "suite-cluster-host",
+  "suite-cluster-devices-page",
+  "suite-cluster-settings",
+  "single-device-settings-parity",
+  "recorded-cluster-clients"
+ ]
+}

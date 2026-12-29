@@ -1,0 +1,19 @@
+{
+ "id": "recorded-waiting-prompts-in-live",
+ "what": "the real clients list a question, a permission ask and a child action in Live, drop each once answered, and answer as the chat does",
+ "needs": {
+  "ios-tests": [
+   "CantripApprovalsTests/testAQuestionAPermissionAskAndAChildActionShowInLiveAndAreGoneAfterTheAnswer",
+   "CantripApprovalsTests/testAnAnswerInLiveIsTheOneTheChatSends",
+   "CantripApprovalsTests/testAListedPromptIsCountedOnceAndNeedsNoRowThatOnlyOpensItsTab"
+  ],
+  "mac-home-tests": [
+   "CantripApprovalsTests/testAQuestionAPermissionAskAndAChildActionShowInLiveAndAreGoneAfterTheAnswer",
+   "CantripApprovalsTests/testAnAnswerInLiveIsTheOneTheChatSends",
+   "CantripApprovalsTests/testAListedPromptIsCountedOnceAndNeedsNoRowThatOnlyOpensItsTab"
+  ],
+  "windows-tests": [
+   "tests/waiting-prompts.test.ts"
+  ]
+ }
+}

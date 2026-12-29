@@ -1,0 +1,18 @@
+{
+ "id": "passed-check-failed-at-its-limit",
+ "title": "On a busy Mac a pre-merge check that had printed that it passed was stopped at its time limit before it exited, and the merge was refused as if it had failed",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24: GateBusyLimitXCTests pass. Without the stretched limit and the retry they fail: the slow check does not pass, and the one stopped as it finished is reported failed (timed out after 5s). The case: make check, 60030 ms on 2026-12-23, after 17818 ms two hours earlier."
+ },
+ "obligations": [
+  "suite-gate-busy-limit",
+  "contract-gate-busy-limit"
+ ]
+}

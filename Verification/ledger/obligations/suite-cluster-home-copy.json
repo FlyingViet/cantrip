@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-home-copy",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterHomeCopyXCTests: Home's copy on databases and folders of their own: a sealed object opens only with its key, number, log and what it replaces; the newest whole copy that a main device signed is opened, and one that is forged, doesn't open or lacks a part is refused and costs the own copy nothing; no turn of Home begins while another device has it; the new main device's own messages, notes and lists are kept, also when the step is repeated; a removed device gets no further key; only the home network and Tailscale count as the own network; with the copy off nothing is watched, kept or said; bitwarden and forms are never shared. Seen failing with the header's list not compared, with the signature of an offered copy not checked and with the never-shared names left out"
+}

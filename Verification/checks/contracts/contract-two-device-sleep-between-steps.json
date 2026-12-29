@@ -1,0 +1,17 @@
+{
+ "id": "contract-two-device-sleep-between-steps",
+ "summary": "the test of a device that falls asleep stops it only when all the steps it may do are done and copied, never while it asks for the next one",
+ "clauses": [
+  {
+   "file": "Tests/ClusterHostTests/ClusterTwoDevicesXCTests.swift",
+   "snippets": [
+    "self.lines(workdir).count == 4 && self.ship(id)?.running == true }\n        Self.shared!.sleep()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Tests/ClusterHostTests/ClusterTwoDevicesXCTests.swift",
+  "old": "self.lines(workdir).count == 4 &&",
+  "new": "self.lines(workdir).count >= 2 &&"
+ }
+}

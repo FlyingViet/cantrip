@@ -1,0 +1,6 @@
+{
+ "id": "contract-done-when-reads-outcome-block",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the Done when input looks for the closing Outcome block in the whole reply, not only in its last characters"
+}

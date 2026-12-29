@@ -1,0 +1,7 @@
+{
+ "id": "suite-muse-demo-send",
+ "classes": [
+  "MuseDemoXCTests"
+ ],
+ "what": "Muse's demo script takes the arguments the bridge passes to send"
+}

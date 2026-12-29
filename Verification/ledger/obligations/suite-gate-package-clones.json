@@ -1,0 +1,6 @@
+{
+ "id": "suite-gate-package-clones",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "GatePackageClonesXCTests: the real cleanup keeps a SwiftPM folder that a gate snapshot points into, or that a snapshot or worktree has a used copy of, and removes an unused one; a real gate run restores missing package files before it builds, puts a gate off as this Mac's problem when nobody has the package, and still fails a code error"
+}

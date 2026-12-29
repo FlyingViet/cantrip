@@ -1,0 +1,17 @@
+{
+ "id": "windows-cli-turn-ends-before-exit",
+ "title": "The Windows host reported a CLI turn's end (Claude Code result line, Codex turn/completed, Copilot prompt reply, Antigravity result) while the CLI process was still running in the work directory, so the next checkpoint segment or queued turn started beside it and removing the work directory failed with EPERM on Windows: each runner now ends the CLI and reports done/failure only after its process has exited and its pipes closed (5 s grace after closing stdin, then the tree is ended, then 5 s more at most)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-21: bug seen in CI: Gateway Windows app runs 50800599261 (46161a26) and 50861409058 (1189a165) failed tests/checkpoint-host.test.ts (Claude Code long turn) with EPERM, syscall rm, on the cantrip-checkpoint-work-* directory, the fake CLI's cwd, because the session set isStreaming=false on the result line's done and the test's cleanup removed the directory before the CLI exited. Windows tests/host-cli-exit.test.ts (4/4) drives the real runClaudeStream, runCodexStream and runCopilotACP against scripted CLIs and checks the CLI's pid is gone when done arrives (including a Claude CLI that ignores the closed stdin, ended after the grace). Negative control seen: with origin/main's backends.ts all 4 fail (the CLI was still running when done arrived); checkpoint-host.test.ts (4/4) still passes with the fix. The macOS host keeps one Claude process across turns and terminates a replaced one without waiting, which POSIX tolerates (a process's cwd can be removed), so it has no matching bug. Closed windows-cli-turn-exit-suite-outside-stamp, 2026-12-23: Gateway Windows app passed tests/checkpoint-host.test.ts and tests/host-cli-exit.test.ts (4 tests each) on windows-latest on main in runs 50975218983, 51026877026, 51064092600, 51116675579, 51131221002, 51136289344, 51197737668, 51250407029 and 51262444755. One main run between them, 51023222095, was red from tests/cluster-adoption.test.ts (5 s timeout) while both files passed; the eight after it are green. 2026-12-27: the 10 s limit on a CLI that ignores its closed stdin is gone from the test (owner's decision); that its process is gone when done arrives is still checked."
+ },
+ "obligations": [
+  "suite-make-check"
+ ]
+}

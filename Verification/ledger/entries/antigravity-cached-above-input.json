@@ -1,0 +1,18 @@
+{
+ "id": "antigravity-cached-above-input",
+ "title": "Turn records had more cached tokens than input: Antigravity reports the cached part beside its input, and Cantrip recorded the input without it, also on runs another backend finished",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-22: 33 stored turn rows had cached above input, each on Antigravity or on a run it had tried before another backend. With the input as agy gives it, both tests fail (134174 instead of 748133; 798 instead of 6798). The Windows host had the same fault for Antigravity and Claude Code; its test (tests/host-usage.test.ts, 2/2, both failing on the old sum) runs in npm test, not in the stamp."
+ },
+ "obligations": [
+  "suite-antigravity-cached-tokens",
+  "contract-antigravity-input-has-cached"
+ ]
+}

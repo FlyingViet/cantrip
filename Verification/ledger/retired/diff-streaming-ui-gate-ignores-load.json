@@ -1,0 +1,4 @@
+{
+ "id": "diff-streaming-ui-gate-ignores-load",
+ "reason": "2026-12-29: the owner had the iOS UI smoothness tests and the gate script it judged removed. contract-no-ui-smoothness-gate keeps them out; recorded-streaming-reply-behaviour covers what they checked that isn't timing."
+}

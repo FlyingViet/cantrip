@@ -1,0 +1,6 @@
+{
+ "id": "suite-familiar-team-message-total",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "FamiliarTeamMessageTotalXCTests: the real FamiliarTeamStore keeps counting past the 120-message trim and the count survives a reload"
+}

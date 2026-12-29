@@ -1,0 +1,6 @@
+{
+ "id": "fixture-engine-stale-launch-constraint",
+ "tier": "REPLAY FIXTURE",
+ "exercises": "real-code",
+ "summary": "the real EngineRecovery, replaying the incident against a simulated launchd, registers the agent again at 30 s and has the engine back within the bound"
+}

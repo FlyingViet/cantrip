@@ -1,0 +1,38 @@
+{
+ "id": "contract-kernel-looked-up-under-its-lock",
+ "summary": "withKernel and retireKernel look the kernel up inside the lock their work runs under, a member route goes on only with the kernel that is still this device's, and a member is told no-cluster when its action was not written down",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Cluster/ClusterHost.swift",
+   "snippets": [
+    "try lock.withLock { guard k === kernel else { throw Self.noCluster } return try body() }",
+    "func withKernel<T>(",
+    "return try lock.withLock { guard let k = current(), k.clusterId != nil else { return nil }",
+    "func retireKernel<T>(",
+    "try lock.withLock { guard let k = current() else { throw Self.noCluster }",
+    "let (request, cluster) = try locked(k) {",
+    "return try locked(k) { // A client that paired",
+    "return try locked(k) { let nonceKey"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Cluster/ClusterAdoptionHost.swift",
+   "snippets": [
+    "try host.withKernel({ k in try k.enrollAttested(",
+    "else { throw ClusterHost.noCluster }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Cluster/ClusterRelay.swift",
+   "snippets": [
+    "guard let written = try host.withKernel({ try OutsideActions.handle(",
+    "else { throw ClusterHost.noCluster }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Cluster/ClusterHost.swift",
+  "old": "guard let k = current(), k.clusterId != nil else { return nil }",
+  "new": "guard k.clusterId != nil else { return nil }"
+ }
+}

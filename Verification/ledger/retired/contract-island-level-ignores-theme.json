@@ -1,0 +1,4 @@
+{
+ "id": "contract-island-level-ignores-theme",
+ "reason": "2026-12-20: Familiar's island was removed from main (kept on branch feature/familiar-island); the code this contract pinned no longer exists."
+}

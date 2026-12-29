@@ -1,0 +1,6 @@
+{
+ "id": "trace-cluster-standby",
+ "tier": "TRACE CONFORMANCE",
+ "exercises": "real-code",
+ "summary": "seeded runs of two real kernels, copied, split, promoted and healed, stay inside StandbyPromotion"
+}

@@ -1,0 +1,27 @@
+{
+ "id": "contract-tests-never-touch-the-live-token",
+ "summary": "a test process keeps its pairing token in its own scratch home: a test that removes a client replaces the token, and the Keychain item is the live host's",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Settings.swift",
+   "snippets": [
+    "static var url: URL { CantripPaths.appSupport(\"remote-token\") }",
+    "static var inUse: Bool { CantripPaths.isXCTestHost || exists }"
+   ]
+  },
+  {
+   "file": "Tests/ClusterHostTests/TwoDevices.swift",
+   "snippets": [
+    "let ownHome = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath() == folder.resolvingSymlinksInPath()",
+    "precondition(ownHome || RemoteTokenFile.url.path.contains(\"/cantrip-xctest-home-\")",
+    "try RemoteTokenFile.store(token)",
+    "precondition(RemoteTokenFile.inUse,"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Settings.swift",
+  "old": "CantripPaths.isXCTestHost || exists",
+  "new": "exists"
+ }
+}

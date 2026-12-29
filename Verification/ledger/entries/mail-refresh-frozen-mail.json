@@ -1,0 +1,17 @@
+{
+ "id": "mail-refresh-frozen-mail",
+ "title": "Apple Mail froze and mail-refresh failed every hour without anything acting on it, so mail went stale until someone force-quit Mail",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24: Mail deadlocked in WTF::MemoryPressureHandler::uninstall at about 13:36; mail-refresh failed with an AppleEvent timeout (-1712) at 14:35 and 15:37; kill -9 and open brought Mail back at 15:52. Broken implementations, caught: four variants of the script, each failing its test on every gate run."
+ },
+ "obligations": [
+  "suite-mail-refresh-relaunch"
+ ]
+}

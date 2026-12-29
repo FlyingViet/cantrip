@@ -1,0 +1,30 @@
+{
+ "id": "contract-linux-member-names-its-build",
+ "summary": "the Linux member's build is written into the program when it is made, which stops without a name for it, and its probe carries it; the packaged program's test reads it back",
+ "clauses": [
+  {
+   "file": "Clients/CantripGatewayMac/windows/scripts/build-member.mjs",
+   "snippets": [
+    "if (!identity) {",
+    "define: { \"process.env.CANTRIP_MEMBER_BUILD\": JSON.stringify(identity) },"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/probe.ts",
+   "snippets": [
+    "...(opts.tier === \"linux-member\" && MEMBER_BUILD ? { build: MEMBER_BUILD } : {}),"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/tests/cluster-member.test.ts",
+   "snippets": [
+    "carries its build in its probe, which the cluster's status shows"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/probe.ts",
+  "old": "...(opts.tier === \"linux-member\" && MEMBER_BUILD ? { build: MEMBER_BUILD } : {}),",
+  "new": ""
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-simulator-pool-idle",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "SimulatorPoolIdleXCTests: the real pool over a scripted simctl shuts down, and hands out, a booted simulator with no lease whose only process is its own launchd; xcodebuild, Maestro, simctl, an app running in it, near misses of that launchd line and a live lease each still protect it; negative control: counting the simulator's own launchd as a user again fails the tidy, acquire and expired-lease tests"
+}

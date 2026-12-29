@@ -1,0 +1,18 @@
+{
+ "id": "refused-wait-notice-still-in-delivery",
+ "title": "A waiter notice the running turn refused went back in the queue but still counted as being delivered until the run history was saved: a later notice with the same title didn't replace it, and a step that read its result didn't drop it, so the tab could handle one result twice",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24, Mac mini. testWaitNoticesDuringTurn failed 1 of 141 in the second whole make test-session-tabs run at fefa6a54 (line 404: the step's read didn't drop the notice), and 1 of 18 repeats at background priority (line 371: two notices with one title). With the fix 24 of 24 repeats pass. Negative control: with the save after the refusal held open, the old app code failed the replacement test 3 of 3."
+ },
+ "obligations": [
+  "suite-refused-wait-notice",
+  "contract-refused-notice-requeued-at-once"
+ ]
+}

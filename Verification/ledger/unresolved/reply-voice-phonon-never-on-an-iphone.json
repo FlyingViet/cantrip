@@ -1,0 +1,8 @@
+{
+ "id": "reply-voice-phonon-never-on-an-iphone",
+ "entry": "reply-voice-phonon",
+ "kind": "missing proof",
+ "summary": "Phonon has run on a Mac and in the simulator only: its speed, first load and memory on an iPhone are unknown.",
+ "evidence": "2026-12-29: docs/reply-voice-evaluation.md has the Mac's numbers.",
+ "closes_when": "Replies are heard in Phonon on an iPhone, and the first load and the time to first sound there are written down."
+}

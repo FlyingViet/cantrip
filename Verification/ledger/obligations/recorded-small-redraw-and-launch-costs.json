@@ -1,0 +1,6 @@
+{
+ "id": "recorded-small-redraw-and-launch-costs",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "the sweep pauses, thumbnails are bounded, the window sets nothing unchanged, saved tabs decode off the main thread: a finished pass of ios-tests and mac-home-tests for these very client sources"
+}

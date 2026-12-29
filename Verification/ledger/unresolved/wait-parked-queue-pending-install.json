@@ -1,0 +1,8 @@
+{
+ "id": "wait-parked-queue-pending-install",
+ "entry": "wait-parked-queue-auto-fork",
+ "kind": "missing proof",
+ "summary": "No installed host has auto-forked an independent Home handoff from a wait-parked project tab yet, and the test stubs the router CLI rather than asking a live model planner.",
+ "evidence": "2026-12-20: ChildTabWaitQueueXCTests exercises both the router-failed fallback and a pre-existing after-current-task planner verdict on the real coordinator. Pending install.",
+ "closes_when": "On an installed host, an independent Home handoff queued to a tab parked on a schedule wait starts in a child tab on its own without cantrip handoffs fork."
+}

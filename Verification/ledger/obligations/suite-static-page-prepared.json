@@ -1,0 +1,6 @@
+{
+ "id": "suite-static-page-prepared",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "RemoteStaticPageXCTests: GET / and GET /familiar on a running server return the same bytes as before with an entity tag, answer 304 with no body to a client that names the tag, send the whole page for another tag or without gzip, and make each page once however often it is asked for"
+}

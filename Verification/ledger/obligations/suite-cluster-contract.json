@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-contract",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterContractXCTests: this build serves, follows and opens every recorded release, and the recording is current; Scripts/cluster-contract-replay runs it against the previous release both ways; negative control: a renamed heartbeat field fails both directions"
+}

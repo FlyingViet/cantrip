@@ -1,0 +1,6 @@
+{
+ "id": "contract-a-halted-voter-stays-halted",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a host that quits halts its vote for good on both hosts: no step under way and no later refresh starts its store again"
+}

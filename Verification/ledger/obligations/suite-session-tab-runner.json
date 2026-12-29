@@ -1,0 +1,6 @@
+{
+ "id": "suite-session-tab-runner",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "make test-session-tabs-runner: the runner of make test-session-tabs names a stand-in test that fails, hangs, exits or throws, and still runs the ones after it"
+}

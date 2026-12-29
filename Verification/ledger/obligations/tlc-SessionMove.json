@@ -1,0 +1,6 @@
+{
+ "id": "tlc-SessionMove",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "TLC: whichever answers of a tab's move are lost or refused, only the device the kernel names can start its turns, the tab is never lost and never left held"
+}

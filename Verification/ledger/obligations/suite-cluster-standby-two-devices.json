@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-standby-two-devices",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterStandbyTwoDevicesXCTests, two real hosts in two processes: a change reaches the standby (measured about 60 ms), a tab goes on there after a signed promotion, the old main device stops about 5 s after the split heals and keeps its own changes sealed for review with none applied, a private tab never leaves, and after a kill the roles go back; a paired phone's alert comes from whichever of the two coordinates, with the cluster's key alone at the end. A turn that runs on the standby takes each of its six steps once, across the main device's loss and the promotion. Seen failing when a tab's copy doesn't name its project (the new coordinator then refuses it)"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-waiting-prompts-in-live",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "OpenApprovalsXCTests and WaitingPromptsWebXCTests: everything that waits for the user besides action cards is listed first in Live, over HTTP and in the real browser page: a question, a permission ask and a child tab's action with the chat's own card, a handoff waiting on the user, each gone once answered here or elsewhere; the browser's Live answer sends what the chat sends; a private tab's prompts are in no list; a child Cantrip retries by itself isn't listed"
+}

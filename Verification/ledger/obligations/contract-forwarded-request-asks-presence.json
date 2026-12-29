@@ -1,0 +1,6 @@
+{
+ "id": "contract-forwarded-request-asks-presence",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a request forwarded to a tab's device is answered not found only when that device neither runs the tab nor is opening it, judged from one reading of what is saved and from the open tabs"
+}

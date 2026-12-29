@@ -1,0 +1,64 @@
+{
+ "id": "contract-small-redraw-and-launch-costs",
+ "summary": "the progress sweep asks for 30 frames a second and none off screen, thumbnails are capped by decoded size, the Home window sets its background only when it changed, the browser pages are made once with a tag, and a cold launch decodes saved tabs off the main thread",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/CantripCards.swift",
+   "snippets": [
+    ".animation(minimumInterval: 1.0 / sweepFramesPerSecond, paused: !onScreen)",
+    "TimelineView(Self.sweepSchedule(onScreen: isOnScreen))",
+    ".onDisappear { isOnScreen = false }"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/CantripArtifactThumbnails.swift",
+   "snippets": [
+    "memory.totalCostLimit = memoryBytes",
+    "memory.setObject(Entry(thumbnail), forKey: key as NSString, cost: Self.memoryCost(of: thumbnail.image))"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/Sources/Home/MacHomeWindow.swift",
+   "snippets": [
+    "Self.update(view, window: window, title: windowTitle, isDark: isDark, canvasColor: canvasColor)",
+    "settingBackground: view.applied != wanted",
+    "if settingBackground { window.backgroundColor = canvasColor }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteRouter.swift",
+   "snippets": [
+    "send(page: .webApp, policy: webAppPolicy(request), on: connection)",
+    "send(page: .familiar, on: connection)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/RemoteControlServer.swift",
+   "snippets": [
+    "RemoteStaticPage.prepare()",
+    "prepared?.entityTag ?? HTTPEntityTag.tag(for: body)",
+    "prepared.map(\\.gzipped) ?? HTTPCompression.gzip(body)"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/CantripRemote.swift",
+   "snippets": [
+    "takeSavedTab(id) selectedSession = detailCache[id]",
+    "for (name, entry) in saved where name == Part.home || name == Part.familiar {",
+    "deferSavedTabs(saved.filter { Part.isTab($0.key) }.mapValues(\\.body), pairing: key)"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Sync.swift",
+   "snippets": [
+    "dropSavedTabs(keeping: publicIDs)",
+    "if let chosenID { takeSavedTab(chosenID) }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripIOS/Sources/CantripRemote.swift",
+  "old": "for (name, entry) in saved where name == Part.home || name == Part.familiar {",
+  "new": "for (name, entry) in saved where name == Part.home || name == Part.familiar || Part.isTab(name) {"
+ }
+}

@@ -1,0 +1,18 @@
+{
+ "id": "firewall-refused-exit-status",
+ "title": "The personal-agent firewall refused any command with an unquoted $? (echo exit=$?), read as a wildcard after an unknown variable, and named the first project on its list, which had nothing to do with the command",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-25: the refused command, replayed through the real gate for an agent like the one refused, gave the same refusal with the same unrelated project; echo exit=$? alone does too and a quoted status doesn't. In the saved runs all three commands with an unquoted exit=$? from personal agents were refused. Negative controls seen: the code before fails testAnExitStatusReachesNoProject on all 10 commands, and without the digits testAProjectReachedWithAnExitStatusStaysBlocked fails on paths finished with $?."
+ },
+ "obligations": [
+  "diff-firewall-exit-status",
+  "suite-firewall-exit-status"
+ ]
+}

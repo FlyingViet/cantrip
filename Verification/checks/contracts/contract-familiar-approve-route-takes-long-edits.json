@@ -1,0 +1,17 @@
+{
+ "id": "contract-familiar-approve-route-takes-long-edits",
+ "summary": "the suggestions route takes an approval as long as the longest edited request; the other card actions stay at 4 KB",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift",
+   "snippets": [
+    "request.body.count <= (parts[5] == \"accept\" ? HomeSuggestions.maximumAcceptBodyBytes : 4_096)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift",
+  "old": "request.body.count <= (parts[5] == \"accept\" ? HomeSuggestions.maximumAcceptBodyBytes : 4_096)",
+  "new": "request.body.count <= 4_096"
+ }
+}

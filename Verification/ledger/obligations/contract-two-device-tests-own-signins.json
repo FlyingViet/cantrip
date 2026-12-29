@@ -1,0 +1,6 @@
+{
+ "id": "contract-two-device-tests-own-signins",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the probe and the later record of a backend's status read the same sign-ins, which the two-device tests replace; those tests' late write counts as made only when a kernel took it"
+}

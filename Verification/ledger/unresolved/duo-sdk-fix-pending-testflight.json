@@ -1,0 +1,8 @@
+{
+ "id": "duo-sdk-fix-pending-testflight",
+ "entry": "duo-compiled-out-by-newer-xcode",
+ "kind": "external wait",
+ "summary": "No TestFlight build has been archived with the fixed flag and the Xcode 27.3 pins.",
+ "evidence": "The workflow requires the xcode-27.3 runner label and the iphoneos27.3 SDK since 2026-12-20. Its toolchain selection step, run by hand on the build Mac, selects the system Xcode with SDK 27.3. The workflow itself has not run since.",
+ "closes_when": "The next TestFlight run archives with iphoneos27.3 and that build shows the Duo layout on an iPhone Duo."
+}

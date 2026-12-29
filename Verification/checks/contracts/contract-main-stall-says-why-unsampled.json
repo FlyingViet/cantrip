@@ -1,0 +1,20 @@
+{
+ "id": "contract-main-stall-says-why-unsampled",
+ "summary": "a stall that gets no sample logs why: the hourly limit, earlier samples still being written, or a sample that failed",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/MainThreadWatch.swift",
+   "snippets": [
+    "guard sampleTimes.count < limits.samplesPerHour else { return .stallStarted(.hourlyLimit) }",
+    "main-stall: start sample=skipped reason=",
+    "main-stall: sample=failed reason=",
+    "sample=missed reason="
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/MainThreadWatch.swift",
+  "old": "sample=skipped reason=",
+  "new": "sample=none "
+ }
+}

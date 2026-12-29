@@ -1,0 +1,6 @@
+{
+ "id": "suite-space-publishing",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "HomeSpacePublishingXCTests: the built `cantrip space publish`, run as a tab's own process over the real socket, is refused until the owner allows the tab, then changes the stored page revision and names the tab in the history; a claimed caller is ignored; the pairing token alone never allows a tab: only a yes on the Mac's screen does, and a no saves nothing; an unreadable permission file allows nobody"
+}

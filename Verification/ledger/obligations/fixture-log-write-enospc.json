@@ -1,0 +1,6 @@
+{
+ "id": "fixture-log-write-enospc",
+ "tier": "REPLAY FIXTURE",
+ "exercises": "real-code",
+ "summary": "the real LogWriter, driven through a disk that fills and has room again, drops and reports instead of aborting"
+}

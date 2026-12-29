@@ -1,0 +1,6 @@
+{
+ "id": "contract-upcoming-reads-off-main",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the Upcoming route, the CLI's schedule command and the 15 s timer go through HomeUpcoming.prepared, and ps and launchctl run through ProcessRunner with a timeout"
+}

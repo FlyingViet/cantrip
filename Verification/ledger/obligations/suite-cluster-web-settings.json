@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-web-settings",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterWebSettingsXCTests: the browser draws the shared Devices page, each service with its own page and live buttons, approvals locked"
+}

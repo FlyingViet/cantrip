@@ -1,0 +1,8 @@
+{
+ "id": "familiar-mascot-outside-stamp",
+ "entry": "familiar-home-and-chat-showed-a-gradient-circle",
+ "kind": "external wait",
+ "summary": "Not seen yet on the owner's phone.",
+ "evidence": "2026-12-23: recorded-familiar-mascot is in the stamp. FamiliarLiveVoiceUITests isn't recorded.",
+ "closes_when": "The owner's installed build shows the mascot on both screens."
+}

@@ -1,0 +1,8 @@
+{
+ "id": "windows-settings-window-blank-pending-install",
+ "entry": "windows-settings-window-blank",
+ "kind": "external wait",
+ "summary": "No installed Windows build has the fix, and the vitest proof runs in npm test, not in the stamp (make check runs the typecheck half when Windows files change).",
+ "evidence": "2026-12-21: fixed on the branch only.",
+ "closes_when": "Settings opens on the Windows PC with a build that has the fix."
+}

@@ -1,0 +1,18 @@
+{
+ "id": "cluster-device-silent-while-it-copies",
+ "title": "A device that copied as many tabs at once as it has cores sent no heartbeat and took no call until Git was done, so it counted as offline and its working tabs could be taken over",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24: on GitHub's 3-core Mac a restarted device with three tabs stayed offline for two minutes (runs 51673638959 and 51679531780; the second has the sample). Negative control seen: with Git on the shared threads, testCopiesOfManyTabsLeaveRoomForTheHeartbeat fails (0 of 20 copies under way and no heartbeat while they wait); with a queue of its own per copy it passes."
+ },
+ "obligations": [
+  "suite-cluster-tab-rules",
+  "suite-cluster-two-devices"
+ ]
+}

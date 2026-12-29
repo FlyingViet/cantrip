@@ -1,0 +1,8 @@
+{
+ "id": "familiar-root-stack-pending-install",
+ "entry": "familiar-root-body-stack-frame",
+ "kind": "external wait",
+ "summary": "No record shows a Familiar build with the lighter root view on the owner's phone.",
+ "evidence": "2026-12-23: build 53 (bfa74091), published on the private install page on 2026-12-22, contains it; the page doesn't record what was installed.",
+ "closes_when": "Familiar build 53 or later is seen open on the owner's phone."
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-gate-build-step",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "every gate command compiles a `swift test` first, under the step's own limit, and the gate's own command and limit stay what gates.json says"
+}

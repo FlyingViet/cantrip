@@ -1,0 +1,6 @@
+{
+ "id": "suite-answer-only-commands",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "AnswerOnlyCommandsXCTests: a reading command with an option or variable that starts another program or writes a file is refused, and the same command without it is allowed"
+}

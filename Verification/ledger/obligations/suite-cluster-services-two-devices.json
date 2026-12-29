@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-services-two-devices",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterServicesTwoDevicesXCTests: two hosts as two processes: a drain moves three services within 60 seconds at the same address with the same data and never two copies at once, a hung device's services start elsewhere only after it lost them, and a service nobody can run says so and starts nowhere"
+}

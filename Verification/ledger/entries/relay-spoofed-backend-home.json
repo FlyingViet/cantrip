@@ -1,0 +1,27 @@
+{
+ "id": "relay-spoofed-backend-home",
+ "title": "The MCP relay rejected Home's own backend as a spoofed identity after a failover",
+ "refs": {
+  "handoffs": [],
+  "commits": [
+   "52ee63fa",
+   "2c8f7e68",
+   "31264ce5"
+  ]
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed",
+  "clients": "n/a",
+  "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains all three commits by subject, and its relay accepts this tab's backend. 52ee63fa and 2c8f7e68 are not ancestors of the branch this ledger was seeded on; 31264ce5 carries the fix there."
+ },
+ "obligations": [
+  "tlc-MCPRelayIdentity",
+  "exec-spec-MCPRelayIdentity",
+  "trace-relay-registry",
+  "diff-relay-decisions",
+  "fixture-relay-failover-home",
+  "contract-relay-authorized-backends",
+  "suite-relay-identity-regressions"
+ ]
+}

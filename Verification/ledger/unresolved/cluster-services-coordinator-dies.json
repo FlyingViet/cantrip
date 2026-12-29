@@ -1,0 +1,8 @@
+{
+ "id": "cluster-services-coordinator-dies",
+ "entry": "cluster-services",
+ "kind": "open gap",
+ "summary": "A service's address is on the coordinator. When the coordinator itself fails, not drains, its services stop answering until it is back: that takeover is phase 3.",
+ "evidence": "docs/distributed-control-plane.md, section 16, phase 4.",
+ "closes_when": "Phase 3's coordinator failover is built and a test kills the coordinator with a service on it."
+}

@@ -1,0 +1,17 @@
+{
+ "id": "ci-red-without-a-runner",
+ "title": "Cantrip CI on main showed red when GitHub had no free hosted Mac: the macOS jobs were cancelled after 15 minutes without a runner, a step or a test",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "not needed (CI only)",
+  "clients": "not needed (CI only)",
+  "evidence": "2026-12-22: read-only runs against the GitHub API select both macOS jobs of 51084841465, one of 51116675527 attempt 1 (not the one that ran and failed) and both of attempt 2. Broken rules, each caught: going by the conclusion alone, and no limit. Closed ci-rerun-not-seen-on-main, 2026-12-23: workflow run 51332208373 re-ran the job of CI run 51327865763 (a043e2f2, main) that never got a runner, and attempt 2 ended success. CI run 51271195865 (bfa74091, main) had a real failure: workflow run 51283174920 said 'every job that isn't green got a runner, so its result stands', and it is still a failure."
+ },
+ "obligations": [
+  "fixture-ci-rerun-unassigned"
+ ]
+}

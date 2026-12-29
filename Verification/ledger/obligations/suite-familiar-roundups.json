@@ -1,0 +1,6 @@
+{
+ "id": "suite-familiar-roundups",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "FamiliarRoundUpXCTests: at most 3 notifications a day, none from 10 PM to 8 AM, held notes in the 8 AM round-up, per-bot autonomy persists across a reload"
+}

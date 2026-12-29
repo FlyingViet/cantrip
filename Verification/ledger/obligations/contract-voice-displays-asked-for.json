@@ -1,0 +1,6 @@
+{
+ "id": "contract-voice-displays-asked-for",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "displays go only to a client that says it draws them, never to the Watch"
+}

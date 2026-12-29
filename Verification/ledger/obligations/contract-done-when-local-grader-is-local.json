@@ -1,0 +1,6 @@
+{
+ "id": "contract-done-when-local-grader-is-local",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the local Done when grader refuses servers that aren't on this Mac, the local network or the tailnet, and cloud models, before any request"
+}

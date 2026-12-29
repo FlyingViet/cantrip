@@ -1,0 +1,6 @@
+{
+ "id": "tlc-InputPromptDelivery",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "TLC: a pending prompt is shown on an attached open tab, or a refresh that will show it is armed"
+}

@@ -1,0 +1,18 @@
+{
+ "id": "simulator-pool-booted-always-busy",
+ "title": "A pool simulator left booted without a lease was never shut down, and acquire called it busy and made a copy: its own launchd names its UDID, which counted as someone using it",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-27: a pool iPhone Duo had been booted for four and a half days with no lease while cantrip sim tidy --dry-run said 'Nothing to tidy'; the only process naming it was its own launchd_sim. Broken implementation, caught: with the own-launchd check taken out, the tidy, acquire and expired-lease tests fail."
+ },
+ "obligations": [
+  "suite-simulator-pool-idle",
+  "contract-simulator-pool-own-launchd"
+ ]
+}

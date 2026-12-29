@@ -1,0 +1,8 @@
+{
+ "id": "familiar-week-calendar-pending-install",
+ "entry": "familiar-week-left-out-calendar-events",
+ "kind": "external wait",
+ "summary": "No installed build has shown a real calendar event in This week, and the installed host's own Calendar access hasn't been read.",
+ "evidence": "2026-12-27: tests and simulator runs use a made-up calendar. FamiliarWeekUITests isn't recorded.",
+ "closes_when": "With the new host and client installed, This week on a device lists the Mac calendar's events."
+}

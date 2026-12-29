@@ -1,0 +1,7 @@
+{
+ "id": "suite-smart-tier-classifier-cost",
+ "classes": [
+  "SmartTierClassifierCostXCTests"
+ ],
+ "what": "choosing a model tier for a prompt of a million characters takes a small part of the CPU time the character search took, and gives the same decision for over a thousand prompts"
+}

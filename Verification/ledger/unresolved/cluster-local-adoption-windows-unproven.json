@@ -1,0 +1,8 @@
+{
+ "id": "cluster-local-adoption-windows-unproven",
+ "entry": "cluster-local-adoption",
+ "kind": "missing proof",
+ "summary": "On a real Windows PC nothing has shown that the physical-adapter filter, multicast DNS through Windows Firewall and the code window work, and no Mac and PC have adopted each other live. The Windows suites run outside the stamp.",
+ "evidence": "2026-12-21: tests/cluster-adoption.test.ts and mdns.test.ts pass on macOS, where the Windows code finds and is found by the Mac's own Bonjour; the shared fixture gives both hosts the same proofs and messages.",
+ "closes_when": "A Windows PC and a Mac adopt each other in both directions."
+}

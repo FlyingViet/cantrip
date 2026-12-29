@@ -1,0 +1,25 @@
+{
+ "id": "contract-forwarded-request-asks-presence",
+ "summary": "a request forwarded to a tab's device is answered not found only when that device neither runs the tab nor is opening it, judged from one reading of what is saved and from the open tabs",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Cluster/ClusterRelay.swift",
+   "snippets": [
+    "case let presence = await runner.presence(tab), presence != .absent else {",
+    "guard presence == .open else { return await send(id, 503"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Cluster/ClusterRunner.swift",
+   "snippets": [
+    "func presence(_ id: UUID) -> Presence { let s = state, key = id.uuidString",
+    "manager()?.managedSession(id: id) != nil ? .open : .opening"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Cluster/ClusterRelay.swift",
+  "old": "guard presence == .open else {",
+  "new": "guard TabPlacements.isGuest(tab) else {"
+ }
+}

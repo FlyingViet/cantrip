@@ -1,0 +1,4 @@
+{
+ "id": "ios-streaming-ui-gate-failed-on-machine-load",
+ "reason": "2026-12-29: that gate no longer exists; ios-ui-smoothness-tests-depend-on-the-machine replaces this entry."
+}

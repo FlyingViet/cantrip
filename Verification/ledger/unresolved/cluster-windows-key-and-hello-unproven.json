@@ -1,0 +1,8 @@
+{
+ "id": "cluster-windows-key-and-hello-unproven",
+ "entry": "cluster-phase1",
+ "kind": "missing proof",
+ "summary": "The Windows device key in Credential Manager and the Windows Hello confirmation have not run on a Windows PC: the suites on macOS use a scripted helper, and a real Hello prompt needs a person.",
+ "evidence": "2026-12-21: the Windows PC was unreachable. The Credential Manager round trip in tests/cluster-settings.test.ts runs only on Windows.",
+ "closes_when": "The Gateway Windows app workflow passes the Credential Manager test on windows-latest, and the owner confirms one join with Windows Hello on a PC."
+}

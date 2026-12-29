@@ -1,0 +1,19 @@
+{
+ "id": "windows-hook-test-follows-machine-load",
+ "title": "Three Windows client tests (the agy hook, the hook engine, the checkpointed turns) started several Node processes one after another inside one 5 s limit, so a busy Mac failed them and the child-tab merges they gated",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-21: with every Node start delayed 1.2 s the old test failed (Test timed out in 5000ms) and the new one passed; ten runs in a row passed 5 of 5. Later that day the hook engine and Claude Code checkpoint tests (0.5 s when quiet) timed out beside the other merge gates: with every start delayed 2 s the old ones fail the same way and the new ones pass, and ten runs in a row passed 9 of 9. Closed windows-hook-test-suite-outside-stamp, 2026-12-23: recorded-windows-hook-tests is in the stamp. Only tests changed, so nothing is installed."
+ },
+ "obligations": [
+  "contract-windows-hook-test-no-clock",
+  "suite-make-check",
+  "recorded-windows-hook-tests"
+ ]
+}

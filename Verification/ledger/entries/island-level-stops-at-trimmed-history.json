@@ -1,0 +1,18 @@
+{
+ "id": "island-level-stops-at-trimmed-history",
+ "title": "Familiar's island level must keep growing after a Team room trims its history to 120 messages (behaviour change: running message total)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-19: counting stored messages capped each room at 120, so the level would stall in busy rooms. The host now keeps messageTotal per room; FamiliarTeamMessageTotalXCTests posts past the cap and reloads. Negative control seen: with the increment removed the test fails. Committed on the familiar-island branch; in no installed build yet."
+ },
+ "obligations": [
+  "suite-familiar-team-message-total",
+  "contract-team-message-total-counts-before-trim"
+ ]
+}

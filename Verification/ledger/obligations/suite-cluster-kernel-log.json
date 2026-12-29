@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-kernel-log",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterKernelLogXCTests: a copy of the coordinator's kernel equals it after 600 random changes from two processes' connections; nothing is written without a copy; heartbeats, join codes and commands are never copied; a part of a batch or another coordinator's log is refused whole; the Windows host's copies read the same. Seen failing without the delete triggers, with heartbeats logged, and with a batch that isn't undone"
+}

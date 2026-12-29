@@ -1,0 +1,6 @@
+{
+ "id": "suite-spending-guardrail",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "SpendingGuardrailXCTests, through the real rule library, agent store and compiled policy: 24 commands that only mention a payment word in text, a search, a path or a git command don't ask, though the word alone finds each; 54 that can spend, or can't be read, still ask, wrapped in bash -c, env, pipes, substitutions, variables or files too; look-up tools don't ask and spending tools do"
+}

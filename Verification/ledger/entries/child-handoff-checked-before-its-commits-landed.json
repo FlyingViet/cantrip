@@ -1,0 +1,18 @@
+{
+ "id": "child-handoff-checked-before-its-commits-landed",
+ "title": "A child tab's handoff was checked when its turn ended, before Cantrip had landed its commits, so proof of a landed commit couldn't exist yet and the first check failed or came back undecided",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: 119 handoffs in 7 days failed their first finish check or left it undecided; the largest cause was proof that only exists after the turn (29 of them, 13 of the 29 since the checker fix of 2026-12-23 02:00 UTC), mostly a child tab's own merge. Negative control: on the code before the fix 3 of the 6 tests in DoneWhenLandingXCTests fail (the check runs before the merge: missingEvidence, then met only on a later one)."
+ },
+ "obligations": [
+  "suite-done-when-landing",
+  "contract-first-check-waits-for-landing"
+ ]
+}

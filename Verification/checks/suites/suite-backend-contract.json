@@ -1,0 +1,7 @@
+{
+ "id": "suite-backend-contract",
+ "classes": [
+  "BackendContractXCTests"
+ ],
+ "what": "one contract (text, thinking, tools, usage, limits, stop reason, error, steering, images) replayed from sanitized wire through the real adapters of Copilot, Claude Code, Codex, Antigravity and Local Model; a missing case, an undeclared item, a wrong declaration and renamed protocol words are each caught"
+}

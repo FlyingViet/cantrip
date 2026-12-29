@@ -1,0 +1,6 @@
+{
+ "id": "contract-child-tab-keeps-open-for-waits",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a child tab is checked for open waits before it counts as finished, a wait counts until its end was delivered, and Upcoming's check looks at parked children again"
+}

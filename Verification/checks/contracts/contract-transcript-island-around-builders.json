@@ -1,0 +1,31 @@
+{
+ "id": "contract-transcript-island-around-builders",
+ "summary": "both chat views build their transcript inside an equatable island keyed on the values it shows, so composer state does not rebuild it",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/Chat/ChatTranscriptIsland.swift",
+   "snippets": [
+    "lhs.inputs == rhs.inputs && lhs.remote === rhs.remote && lhs.vm === rhs.vm"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/ChatView.swift",
+   "snippets": [
+    "ChatTranscriptIsland(remote: remote, vm: vm, inputs: transcriptInputs) { transcriptList } .equatable()",
+    "var transcriptInputs: TranscriptInputs {"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/Sources/Home/MacHomeChatView.swift",
+   "snippets": [
+    "ChatTranscriptIsland(remote: remote, vm: vm, inputs: transcriptInputs) { transcript } .equatable()",
+    "private var transcriptInputs: TranscriptInputs {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripGatewayMac/Sources/Home/MacHomeChatView.swift",
+  "old": "{ transcript }\n                .equatable()",
+  "new": "{ transcript }"
+ }
+}

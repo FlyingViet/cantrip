@@ -1,0 +1,24 @@
+{
+ "id": "contract-done-when-approval-is-typed",
+ "summary": "a Done when verdict that relies on an approval is refused unless the user typed it, and only messages marked as typed count",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CantripHomeDoneWhen.swift",
+   "snippets": [
+    "if let refused = CantripHomeDoneWhen.refusedApproval(verdict, input: input) { return refused }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripHomeDoneWhenOwner.swift",
+   "snippets": [
+    "message.typedByUser == true, ",
+    "guard relies, !typed else { return nil }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CantripHomeDoneWhenOwner.swift",
+  "old": "message.typedByUser == true, ",
+  "new": ""
+ }
+}

@@ -1,0 +1,19 @@
+{
+ "id": "cluster-member-founds-second-cluster",
+ "title": "A Mac that is a member of a cluster founded a second one when any device asked it to join, and its stray records then kept it from ever coordinating the first",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24: found by killing the coordinator again and again in a throwaway three-host cluster: the member's takeover failed because a second kernel file was in its place. Control seen failing: without the check the join is answered with 202 and the file is there. The Windows host refused such a join already."
+ },
+ "obligations": [
+  "diff-cluster-join-one-cluster",
+  "suite-cluster-host",
+  "suite-cluster-standby-two-devices"
+ ]
+}

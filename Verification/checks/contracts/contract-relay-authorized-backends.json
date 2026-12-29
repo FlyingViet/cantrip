@@ -1,0 +1,26 @@
+{
+ "id": "contract-relay-authorized-backends",
+ "summary": "the relay accepts a claimed backend from the set the host configured or launched, and a stamp only as itself",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/MCPRelay.swift",
+   "snippets": [
+    "let authorized = state.authorizedBackends",
+    "claimedBackend != stamped.rawValue",
+    "authorized.contains(claimed)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/WorkspaceSandbox.swift",
+   "snippets": [
+    "var authorizedBackends: Set<BackendKind>",
+    "launchedBackends.union(backend.map { [$0] } ?? [])"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/MCPRelay.swift",
+  "old": "let authorized = state.authorizedBackends",
+  "new": "let authorized = Set([state.backend].compactMap { $0 })"
+ }
+}

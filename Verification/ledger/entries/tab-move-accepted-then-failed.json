@@ -1,0 +1,17 @@
+{
+ "id": "tab-move-accepted-then-failed",
+ "title": "A tab asked to move while its last device was still being told it left, or asked twice at once, was accepted and then shown as a failed move for up to five minutes",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: ClusterTwoDevicesXCTests.testAMoveThatCannotStartYetIsRefusedAndNeverShownAsFailed. Negative control seen: the code before the fix answers 202 instead of 409 and shows the failed move; the fixed code passes."
+ },
+ "obligations": [
+  "suite-cluster-two-devices"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "id": "fixture-transcript-row-frames",
+ "tier": "REPLAY FIXTURE",
+ "exercises": "fixture",
+ "summary": "row frames laid out with a recycled cell's stale height intersect; the corrected frames do not"
+}

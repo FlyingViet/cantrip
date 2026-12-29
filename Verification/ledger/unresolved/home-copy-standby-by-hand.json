@@ -1,0 +1,8 @@
+{
+ "id": "home-copy-standby-by-hand",
+ "entry": "home-lost-at-a-takeover",
+ "kind": "open gap",
+ "summary": "With a standby promoted by hand and no voters, a main device that is cut off can't know it was replaced and goes on taking messages for Home and writing the memory until it hears the new one.",
+ "evidence": "2026-12-29: found by a security read of the change; docs/cluster.md says so and recommends voters. What it took is kept there, not merged.",
+ "closes_when": "Home runs with three votes, or a device alone can prove that nobody was promoted."
+}

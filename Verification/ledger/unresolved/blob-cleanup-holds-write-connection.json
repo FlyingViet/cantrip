@@ -1,0 +1,8 @@
+{
+ "id": "blob-cleanup-holds-write-connection",
+ "entry": "home-run-retire-scans-blobs-on-main-thread",
+ "kind": "open gap",
+ "summary": "When a blob is unreferenced, the background cleanup repeats its scan inside a write transaction, which holds the write connection for seconds on a large database. Anything that still uses that connection on the main thread waits for it.",
+ "evidence": "2026-12-21: in the 4.97 s stall during a handoffs report, the background cleanup held the connection in all 525 samples while the main thread waited in sessionExists.",
+ "closes_when": "The cleanup decides what to delete without a scan inside its write transaction, with a test that a blob referenced meanwhile survives."
+}

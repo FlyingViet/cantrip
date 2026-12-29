@@ -1,0 +1,7 @@
+{
+ "id": "suite-state-read-connection",
+ "classes": [
+  "StateReadConnectionXCTests"
+ ],
+ "what": "a Home search holds up neither the write connection nor a tab list's activity time"
+}

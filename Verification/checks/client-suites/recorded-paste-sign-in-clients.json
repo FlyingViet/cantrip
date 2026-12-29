@@ -1,0 +1,15 @@
+{
+ "id": "recorded-paste-sign-in-clients",
+ "what": "the clients ask for a pasted-code sign-in, show its link and field, send the code once and offer Terminal",
+ "needs": {
+  "ios-tests": [
+   "CantripBackendsTests"
+  ],
+  "mac-home-tests": [
+   "CantripBackendsTests"
+  ],
+  "windows-tests": [
+   "tests/backends.test.ts"
+  ]
+ }
+}

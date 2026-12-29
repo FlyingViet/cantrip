@@ -1,0 +1,8 @@
+{
+ "id": "done-when-grading-unproven-live",
+ "entry": "done-when-proof-before-the-reading-window",
+ "kind": "external wait",
+ "summary": "Not yet seen on real handoffs: only handoffs written after the install ask for an Outcome block, and only messages typed after it are marked as typed. A choice picked in a tab's question card doesn't count as a typed approval.",
+ "evidence": "2026-12-21: replayed on 28 real handoffs outside the repository; pending install.",
+ "closes_when": "For 48 hours after install, cantrip handoffs --days 2 shows no handoff left unchecked because every router failed, and no 'Missing evidence' on a reply that ends with an Outcome block."
+}

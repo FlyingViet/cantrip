@@ -1,0 +1,18 @@
+{
+ "id": "attached-image-note-not-recognised",
+ "title": "Codex and Antigravity missed attached pictures: the note Cantrip writes goes on after the path, so Codex got a path as text and Antigravity's copy was never made",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Codex images.attached: the image went as path, declared image; Antigravity images.attached: the image went as path, declared copy. On the fixed code the case passes."
+ },
+ "obligations": [
+  "fixture-backend-contract",
+  "suite-backend-contract"
+ ]
+}

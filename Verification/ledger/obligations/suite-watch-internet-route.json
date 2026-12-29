@@ -1,0 +1,6 @@
+{
+ "id": "suite-watch-internet-route",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "WatchInternetRouteXCTests: turning off the watch's internet route on a running server also closes the connections that came in on it"
+}

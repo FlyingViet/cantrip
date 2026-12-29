@@ -1,0 +1,17 @@
+{
+ "id": "away-tabs-missing-from-surfaces",
+ "title": "The quick panel, cantrip tab commands, mentions, the list of open approvals, /api/v1/ready and live status on the main device didn't know a tab that runs on another device",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: ClusterTwoDevicesXCTests.testAPlacedTabShowsInEveryPartOfTheApp and testAnApprovalRaisedOnTheOtherDeviceIsListedHereAndDecidedThere. Negative controls seen: with ready not merged, cards not merged, the pin check off and the caller check off, the two tests fail; so they do when a question from the other device may use tools, when a Home background run may ask, and when a device may name a card raised here."
+ },
+ "obligations": [
+  "suite-cluster-two-devices"
+ ]
+}

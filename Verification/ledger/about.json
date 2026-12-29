@@ -1,0 +1,18 @@
+{
+ "schema": 1,
+ "scope": "This ledger lists the bugs Cantrip keeps checking for and what checks each one. A passing gate means every obligation below passed and every negative control was caught for the fingerprinted sources. It is not a claim that the app is correct: bounded models, hand-written abstractions and synthetic inputs prove only what each obligation says.",
+ "referenced_suites": [
+  "ios-fuzz-and-transcript",
+  "watch-fuzz",
+  "make-test",
+  "feature-map"
+ ],
+ "assumptions": [
+  "Each trace recorder maps real Swift state to the spec's variables by hand; a wrong mapping could hide a divergence.",
+  "The SSE and prompt traces drive the real host code against the spec's model of a client, not the iPhone app.",
+  "TLC explores bounded models (3 backends, 5 SSE frames, 3 prompt events, 2 tabs and 3 backends for the relay).",
+  "The limit-phrase corpus is synthetic. A provider wording outside it is not covered until it is added.",
+  "The stamp and its cache are a process control, not a security boundary: whoever can write the cache folder can write a stamp.",
+  "A recorded client result is trusted as written: anyone who can commit can write one. Its key leaves out the Xcode version and the package versions Xcode resolved."
+ ]
+}

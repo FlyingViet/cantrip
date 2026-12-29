@@ -1,0 +1,7 @@
+{
+ "id": "suite-done-when-grading",
+ "classes": [
+  "DoneWhenGradingXCTests"
+ ],
+ "what": "the Done when check on real replies and real router processes: proof in a closing Outcome block grades met wherever the block is, an approval counts only when the user typed it in the tab, a local model grades under the same rules when every cloud router fails and is never a cloud service, and handoffs awaiting a re-check survive a restart"
+}

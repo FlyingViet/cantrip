@@ -1,0 +1,7 @@
+{
+ "id": "suite-steering-notes",
+ "classes": [
+  "SteeringNoteDeliveryXCTests"
+ ],
+ "what": "a note sent into a running turn on the real ChatSession: one sent while the checkpoint is being written is in the fresh context in full, also when a wait notice joins the turn; tab read and tab notes show each note and whether it was read, also after a reload; one the turn never read runs next, ahead of an active wait; a scripted Claude Code reads one that arrives in its last call; and over 15,625 event orders a receipt never comes before the call that could have read the note"
+}

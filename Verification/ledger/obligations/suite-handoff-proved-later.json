@@ -1,0 +1,6 @@
+{
+ "id": "suite-handoff-proved-later",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "HandoffProvedLaterXCTests: on the real delegations, sessions and Upcoming a handoff with its finish line proved and later proofs open ends met plus waiting with nothing sent back; each proof has one Upcoming step however often Home refreshes; a due step runs Cantrip's own check of that one proof once and delivers no message; a cancelled step tells the handoff; stored items decode leniently; telemetry counts a waiting handoff apart from a failed one with first pass over graded handoffs only; cantrip handoffs --json has the Done when notes unless --no-notes"
+}

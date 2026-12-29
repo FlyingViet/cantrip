@@ -1,0 +1,8 @@
+{
+ "id": "cluster-tab-placement-pending-install",
+ "entry": "cluster-tab-placement",
+ "kind": "external wait",
+ "summary": "Not installed on either Mac. No tab with a real backend has run on a second device; the tests' replies are scripted, and both hosts run on one computer. The tool servers' programs are not on the Studio yet, because a benchmark was running there.",
+ "evidence": "2026-12-22: ClusterTwoDevicesXCTests with two processes and two homes. 2026-12-23: the same for working moves, a lost, sleeping or drained device, automatic placement and the memory measurement. The clients' replay of the recorded turn (CantripClusterStreamTests on the iPhone simulator and in the Home window's suite, tests/cluster-stream.test.ts) passes by hand and runs outside the stamp.",
+ "closes_when": "Both Macs run a build with this, Scripts/mcp-copy-servers has run, a test tab completes a turn on the Studio, the owner moves a tab there and back from the iPhone, automatic placement puts a new coding tab on the Studio while no benchmark runs, and cantrip cluster memory reports the goal met over 24 hours."
+}

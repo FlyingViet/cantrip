@@ -1,0 +1,17 @@
+{
+ "id": "witness-image-test-refused-a-good-image",
+ "title": "The first build of the witness's container image on main failed: its start-up test read the store's version from standard output, and the store writes it to standard error",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-25: GitHub run 51848013609 printed the store's version and then said it doesn't run. exec-witness-smoke-accepts-a-good-image runs the real script; the script as it was fails it."
+ },
+ "obligations": [
+  "exec-witness-smoke-accepts-a-good-image"
+ ]
+}

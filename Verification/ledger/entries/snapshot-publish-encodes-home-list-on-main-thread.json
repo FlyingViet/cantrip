@@ -1,0 +1,18 @@
+{
+ "id": "snapshot-publish-encodes-home-list-on-main-thread",
+ "title": "Every publish of the remote snapshot encoded the whole Home task list twice on the main thread, changed or not, and every main-queue turn with a change published one: 13 stalls of 2.0 to 4.5 s in 50 minutes on a busy Mac, the publish in 5 of 6 samples",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21, one publish on the main thread with a 1.3 MB list (13 tasks, 312 records) and nine tabs: 26.9 ms before; 7.0 ms with the list unchanged and 7.8 ms with it changed after. 2,065 schedule calls in a second made 12 publishes, the last state 97 ms after the last change. RemoteSnapshotPublishXCTests pass (7 tests). Negative controls seen in one build: with the tick sent before its list the ordering test fails; with every publish encoding again the reuse test counts 100 lists instead of 0; with the cap off the burst makes 80 publishes where 12 are allowed; with the full list built without its live cards the byte comparison fails."
+ },
+ "obligations": [
+  "suite-remote-snapshot-publish",
+  "contract-remote-snapshot-home-list-off-main"
+ ]
+}

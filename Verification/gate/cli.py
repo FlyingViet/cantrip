@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import SCHEMA, SUPPORT_TIERS, TIERS, clients, contracts, fingerprint, ledger as ledger_module, obligations, store, suites
+from . import SCHEMA, SUPPORT_TIERS, TIERS, checks, clients, contracts, fingerprint, ledger as ledger_module, lists, obligations, store, suites
 from .model import Result
 
 TAG = "[verify-gate]"
@@ -35,7 +35,9 @@ def say(text: str = "", err: bool = False) -> None:
 def evaluate(root: Path, payloads: Dict[str, dict], manifest: Optional[Dict[str, str]] = None) -> Tuple[List[Result], dict]:
     """Every obligation, from the suites' artifacts, the recorded client results, the fixtures and the live sources."""
     manifest = fingerprint.manifest(root) if manifest is None else manifest
-    tlc, swift, check = payloads.get("tlc"), payloads.get("swift-host"), payloads.get("make-check")
+    tlc, swift = payloads.get("tlc"), payloads.get("swift-host")
+    ran = checks.Run(root, swift, payloads.get("make-check"), payloads.get("host-fast"), payloads.get("witness"),
+                     payloads.get("mail-refresh"))
     results: List[Result] = []
     results += obligations.model_checked(tlc)
     results += obligations.trace_conformance(swift)
@@ -47,10 +49,12 @@ def evaluate(root: Path, payloads: Dict[str, dict], manifest: Optional[Dict[str,
     results.append(obligations.cluster_commands_routed(root))
     results.append(obligations.witness_smoke_test(root))
     results += obligations.replay_fixtures(swift)
-    results += contracts.run_all(root)
-    results += obligations.existing_suites(swift, check, payloads.get("host-fast"), payloads.get("witness"),
-                                           payloads.get("mail-refresh"))
-    results += clients.recorded_suites(root, manifest)
+    damaged = lists.problems(root)
+    for listed in (lambda: contracts.run_all(root), lambda: obligations.existing_suites(ran), lambda: clients.recorded_suites(root, manifest)):
+        try:
+            results += listed()
+        except ValueError:
+            pass  # a damaged file: said below
     results.append(clients.inputs_complete(root, manifest))
     results.append(obligations.fixtures_current())
     results.append(obligations.swift_inputs_complete())
@@ -58,10 +62,12 @@ def evaluate(root: Path, payloads: Dict[str, dict], manifest: Optional[Dict[str,
         ledger = ledger_module.load(root)
     except (OSError, ValueError) as error:
         ledger = {"schema": None}
-        results.append(Result("ledger-coverage", "GOVERNANCE", False, f"Verification/ledger.json unreadable: {error}"))
+        results.append(Result("ledger-coverage", "GOVERNANCE", False, f"{lists.LEDGER} unreadable: {error}", extra={"problems": damaged}))
     else:
         by_id = {r.id: r for r in results}
-        results.append(ledger_module.coverage_result(ledger, by_id, ledger_module.committed(root)))
+        ids = [r.id for r in results]
+        damaged += [f"{oid}: two obligations have this ID" for oid in sorted({i for i in ids if ids.count(i) > 1})]
+        results.append(ledger_module.coverage_result(ledger, by_id, ledger_module.committed(root), damaged))
     return results, ledger
 
 

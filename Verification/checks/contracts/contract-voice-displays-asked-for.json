@@ -1,0 +1,18 @@
+{
+ "id": "contract-voice-displays-asked-for",
+ "summary": "displays go only to a client that says it draws them, and never to the Watch",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/DuplexVoiceGateway.swift",
+   "snippets": [
+    "if delegationKind != \"watch\", (obj[\"displays\"] as? Int ?? 0) > 0 {",
+    "displays = VoiceDisplaySession()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/DuplexVoiceGateway.swift",
+  "old": "if delegationKind != \"watch\", (obj[\"displays\"] as? Int ?? 0) > 0 {",
+  "new": "if true {"
+ }
+}

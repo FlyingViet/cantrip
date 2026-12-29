@@ -1,0 +1,18 @@
+{
+ "id": "message-rule-asks-for-reads",
+ "title": "The message rule asked before an AppleScript that only read from Mail (count of accounts, because of the word return) and before the Mail app's own program, and an unattended run waited ten minutes for each",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24: negative controls seen: with nothing excused, as before, the read-only commands ask and the policy tests fail; with every AppleScript excused, the ones that send don't ask and they fail; with text added by a substitution or xargs ignored, they fail too."
+ },
+ "obligations": [
+  "diff-message-rule-decisions",
+  "suite-message-rule"
+ ]
+}

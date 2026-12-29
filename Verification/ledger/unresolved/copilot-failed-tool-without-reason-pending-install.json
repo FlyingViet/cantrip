@@ -1,0 +1,8 @@
+{
+ "id": "copilot-failed-tool-without-reason-pending-install",
+ "entry": "copilot-failed-tool-without-reason",
+ "kind": "external wait",
+ "summary": "The installed host still shows a failed Copilot tool without its reason.",
+ "evidence": "2026-12-23: not in an installed build yet.",
+ "closes_when": "After an install, a failed Copilot tool step shows the error text."
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-claude-turn-cost",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClaudeTurnCostXCTests: totals 238.93, 239.80, 240.61, a restart, 1.57 and 2.00 become unknown, 0.87, 0.81, 1.57 and 0.43; a scripted CLI through the real session gives each turn's own cost in turn records and daily totals, with two results in one turn, a killed process and a Cantrip restart; stored running totals stay and are left out of sums; the summary says how many turns its cost covers and each day's cost, and a trim keeps a whole week of turns"
+}

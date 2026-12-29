@@ -1,0 +1,29 @@
+{
+ "id": "contract-cli-saved-tabs-off-main",
+ "summary": "the CLI server prepares a request before answering it, and the preparation reads saved tabs on its own queue",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/HostServices.swift",
+   "snippets": [
+    "CLIServer.shared.controlPreparer = { control.prepare($0, then: $1) }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CLIServer.swift",
+   "snippets": [
+    "if let prepare = self.controlPreparer { prepare(verifiedObj, answer) } else { answer() }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/HostControl.swift",
+   "snippets": [
+    "Self.savedTabsQueue.async { let saved = TabInsight.SavedTabs.read(need, open: open)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/HostServices.swift",
+  "old": "        CLIServer.shared.controlPreparer = { control.prepare($0, then: $1) }\n",
+  "new": ""
+ }
+}

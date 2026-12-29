@@ -1,0 +1,6 @@
+{
+ "id": "suite-gate-timed-out",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "GateTimedOutXCTests: the merge check on a real repository: a gate stopped at its limit times out and says so without the compiler's last words, a real failure beside it is the one reported, and a release train says so too"
+}

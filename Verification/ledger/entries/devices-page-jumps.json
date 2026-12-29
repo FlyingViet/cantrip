@@ -1,0 +1,17 @@
+{
+ "id": "devices-page-jumps",
+ "title": "With Cantrip Home turned off on the host, its error came and went at the top of the client's Devices page every two seconds, so the page jumped under a finger",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-23: seen in recordings of the iPad and iPhone Duo UI test, where taps on Pause and Resume landed elsewhere. CantripMutationTests.testThePairedMacsPageShowsOnlyWhyItIsNotConnected fails with the code before and passes now; CantripClusterDevicesUITests.testAnUpgradeIsPausedGoesOnAndIsStopped also checks that the button stays in place for five seconds, on iPhone, iPad and iPhone Duo."
+ },
+ "obligations": [
+  "suite-make-check"
+ ]
+}

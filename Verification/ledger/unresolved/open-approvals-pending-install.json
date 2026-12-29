@@ -1,0 +1,8 @@
+{
+ "id": "open-approvals-pending-install",
+ "entry": "approval-only-in-the-transcript",
+ "kind": "external wait",
+ "summary": "Not installed: no Mac runs this host and no device has the matching client. Opening a card from Live is proven in the iPhone, iPad and Duo simulators against fixture cards, never with a real card. The Windows notification has not been tried on a real PC, and the web, Windows and Mac Home window panes were tested in code but not looked at on screen.",
+ "evidence": "2026-12-22: host, web, Windows and shared client tests, and the simulator UI test that opens Live from another tab.",
+ "closes_when": "With the host and clients installed, Live lists the real open cards and the owner opens one from Live or its notification on the iPhone."
+}

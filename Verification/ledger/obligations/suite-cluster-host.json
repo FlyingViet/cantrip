@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-host",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterHostXCTests: single device creates no cluster file and keeps its health body; a Linux member joins over the real routes, gets only its own secret and is refused after removal; a write or a join is acknowledged only if it is in the kernel this device retires, and a kernel looked up before that is refused after it; forged and old-protocol requests refused; console approval refuses agents; gate-offload migration exact; a member sends a join to its coordinator and founds nothing (seen failing without that check)"
+}

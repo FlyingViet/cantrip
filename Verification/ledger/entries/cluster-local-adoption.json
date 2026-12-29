@@ -1,0 +1,22 @@
+{
+ "id": "cluster-local-adoption",
+ "title": "Adopt a device on the local network: it shows a six-digit code, the main device finds it with Bonjour, and one owner approval with that code lets it join. The code keys a CPace exchange, both ends accept only the same Wi-Fi or Ethernet subnet, and agents and devices already in a cluster are refused. The owner's iPhone approves from any network: the first one proves itself with App Attest, and can get a new device's code sealed for it",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "installed on the iPhone (TestFlight); Windows pending install",
+  "evidence": "2026-12-21: swift test ClusterPAKEXCTests (6), ClusterAdoptionXCTests (12) and ClusterAdoptionHostXCTests (16, one of them with real Bonjour) pass; the full Windows suite passes (776), with cluster-pake, cluster-adoption and mdns. HermesTests ClusterApprovalTests pass on iOS, and CantripClusterDevicesUITests adopts a demo device from the iPhone simulator. Broken implementations, each caught on both hosts: every address local, every connection direct, no owner signature checked, wrong codes not counted, any proof accepted, leaving a cluster leaves no mark, the code shown or adoption allowed again without the new device's owner, silent peers kept, an abandoned join still counting. On the Mac also: the code window left in a capture. On Windows also: links not counted until closed, half-closed links kept, port 0 answered. The owner's iPhone from anywhere, 2026-12-21: ClusterAdoptionHostXCTests (23, six of them for the phone) and AppAttestXCTests (4) pass; Windows tests/cluster-phone-anywhere.test.ts (11) passes over loopback HTTP without the PC's own key, as Tailscale Serve arrives; HermesTests ClusterApprovalTests pass and CantripClusterDevicesUITests (4) sets up a first phone, adopts, shows a new device's code and stops its offer. Broken implementations, each caught on both hosts: the attestation, challenge or phone signature not checked, a challenge used twice, developer or Mac builds accepted, every phone or the phone of a two-device cluster counted as first, an unverified request replacing a real phone's, a prompt that hides it, the code in the log, the settings answer, the notice or unsealed, the window opened for a phone or left in captures, an offer that never stops or can't be stopped, and the old local-network rule for the phone. Closed cluster-local-adoption-unproven-on-devices and cluster-phone-proof-unproven-on-devices, 2026-12-23. On 2026-12-22 (PT) the Studio's log has '[06:22:25.142] cluster: showing Ready to adopt', '[06:23:38.642] cluster: sent the adoption code to iPhone' (sent only after the App Attest check) and '[06:23:57.717] cluster: adopted by' the main Mac. The main Mac's kernel enrolled that iPhone at 06:23:12 and admitted the Studio at 06:23:57; the settings shared with it carry the iPhone's signature. The owner was away from both Macs' network and reached them over the tailnet, by their own account that day; the request log has no address to confirm it. cantrip cluster status on the main Mac lists both as ready."
+ },
+ "obligations": [
+  "suite-cluster-pake",
+  "suite-cluster-adoption",
+  "suite-cluster-adoption-host",
+  "suite-cluster-phone-proof",
+  "suite-cluster-devices-page",
+  "single-device-settings-parity"
+ ]
+}

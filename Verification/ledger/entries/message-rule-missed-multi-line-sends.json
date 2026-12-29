@@ -1,0 +1,18 @@
+{
+ "id": "message-rule-missed-multi-line-sends",
+ "title": "An AppleScript that sent through Messages or Mail over several lines, or from a heredoc, ran without the approval every message needs: the rule read one line at a time",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24: seen before the change: both a heredoc and a quoted script with send on its own line were allowed. Negative control: without the joined line, testRealSendsAskEveryTime and the policy tests fail on them."
+ },
+ "obligations": [
+  "diff-message-rule-decisions",
+  "suite-message-rule"
+ ]
+}

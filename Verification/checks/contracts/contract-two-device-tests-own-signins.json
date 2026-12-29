@@ -1,0 +1,37 @@
+{
+ "id": "contract-two-device-tests-own-signins",
+ "summary": "the probe and the later record of a backend's status read the same sign-ins, which the two-device tests replace; those tests' late write counts as made only when a kernel took it",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Cluster/ClusterSettings.swift",
+   "snippets": [
+    "let signins = Self.signins()\n        let serves",
+    "static func recordOwnSignins() {\n        let signins = Self.signins()"
+   ]
+  },
+  {
+   "file": "Tests/ClusterHostTests/TwoDevices.swift",
+   "snippets": [
+    "ClusterSettings.signins = { [weak self] in self?.signins ?? [:] }"
+   ]
+  },
+  {
+   "file": "Tests/ClusterHostTests/ClusterTwoDevicesXCTests.swift",
+   "snippets": [
+    "await room(8)\n        ClusterSettings.recordOwnSignins()"
+   ]
+  },
+  {
+   "file": "Tests/ClusterHostTests/ClusterVotersTwoDevicesXCTests.swift",
+   "snippets": [
+    "until: nil) }) != nil else {",
+    "XCTAssertThrowsError(try hold(\"later\")"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Cluster/ClusterSettings.swift",
+  "old": "static func recordOwnSignins() {\n        let signins = Self.signins()",
+  "new": "static func recordOwnSignins() {\n        let signins = ClusterProbe.signins(BackendStatusMonitor.shared.statuses)"
+ }
+}

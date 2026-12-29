@@ -1,0 +1,6 @@
+{
+ "id": "diff-message-rule-decisions",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real gate, with a rule saved by an older host, asks for every command labelled as sending and for none labelled as only reading; the rule before asks for the reading ones too"
+}

@@ -1,0 +1,20 @@
+{
+ "id": "near-me-used-the-macs-city",
+ "title": "Uber Eats near me showed restaurants for another city: with no phone location the model was told to use the Mac's, no search carried a delivery address, and a corrected city went in as search words",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-22: in the action log every search of the failing conversation had no address, and the corrected city was in the query. The Uber server now returns an error and no restaurants when the address doesn't take (its own repository's tests, with saved pages). Here, broken implementations, each caught: a search with no place known goes ahead without asking; the phone's place wins over the one said; an answer for another address, or from a server that doesn't say, is shown; the Mac's city back in a near-me message; handed-over work without the said place; a card for an address that wasn't set; a place taken when only part of it was said; a city on a model-written button, or in saved handed-over work, taken as the user's. A small model given the old note searched the Mac's city, and given the new one asked for the address (one try each)."
+ },
+ "obligations": [
+  "suite-near-me-place",
+  "suite-voice-food",
+  "suite-voice-displays",
+  "contract-said-place-reaches-delegated-work"
+ ]
+}

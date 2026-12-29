@@ -1,0 +1,6 @@
+{
+ "id": "contract-empty-turn-fails-turn",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the turn-finish path calls emptyTurnFailure before marking the turn succeeded"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-smart-tier-classifier-cost",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "SmartTierClassifierCostXCTests: the real classifier takes a small part of the character search's CPU time on a prompt of a million characters, with the same decision for over 1,000 prompts"
+}

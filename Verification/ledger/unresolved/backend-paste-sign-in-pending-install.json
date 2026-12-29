@@ -1,0 +1,8 @@
+{
+ "id": "backend-paste-sign-in-pending-install",
+ "entry": "backend-paste-sign-in",
+ "kind": "external wait",
+ "summary": "No installed host or client has it yet, and no real Claude Code or Antigravity sign-in has been finished this way: only stub CLIs.",
+ "evidence": "2026-12-28: not in an installed build.",
+ "closes_when": "A host and client with this change are installed and a person signs one of the two in from a phone."
+}

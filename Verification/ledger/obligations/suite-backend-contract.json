@@ -1,0 +1,6 @@
+{
+ "id": "suite-backend-contract",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "BackendContractXCTests: the 18 cases of Specs/turn-events/backend-contract.v1.json replayed through the real Copilot, Claude Code, Codex, Antigravity and Local Model adapters from Specs/turn-events/fixtures/backends/; each case passes or its item is declared unsupported in capabilities.v1.json, and a declared-unsupported item that works also fails. Negative controls in the suite: a missing case, an undeclared item, a wrong declaration, renamed protocol words and a usage limit mapped to a plain failure"
+}

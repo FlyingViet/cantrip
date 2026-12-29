@@ -1,0 +1,6 @@
+{
+ "id": "trace-relay-registry",
+ "tier": "TRACE CONFORMANCE",
+ "exercises": "real-code",
+ "summary": "seeded launch/configure/hello runs of the real sandbox registry and MCPRelay.authenticatePeer stay inside MCPRelayIdentity"
+}

@@ -1,0 +1,7 @@
+{
+ "id": "suite-home-calendar",
+ "classes": [
+  "HomeCalendarXCTests"
+ ],
+ "what": "GET /api/v1/home/calendar lists the Mac's events once each without canceled or declined ones, all-day ones as plain dates, read off the main thread and never by asking for access; missing access is said"
+}

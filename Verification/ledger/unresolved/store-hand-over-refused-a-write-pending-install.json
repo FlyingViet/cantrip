@@ -1,0 +1,8 @@
+{
+ "id": "store-hand-over-refused-a-write-pending-install",
+ "entry": "store-hand-over-refused-a-write",
+ "kind": "external wait",
+ "summary": "No installed host votes in a cluster or has the change.",
+ "evidence": "2026-12-25: tested with stand-in stores on both hosts and with three real stores on the Windows host's client.",
+ "closes_when": "A host with this change is installed."
+}

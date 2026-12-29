@@ -1,0 +1,6 @@
+{
+ "id": "contract-transcript-saves-off-main",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "persistTranscript hands its database work to the ordered background queue, message reads and the exit drain wait for it, and no thread queries the database while holding seqLock"
+}

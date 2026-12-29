@@ -12,6 +12,7 @@ import io
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,8 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Verification"))
 
-from gate import SCHEMA, cli, clients, contracts, fingerprint, ledger, obligations, store, suites  # noqa: E402
+from gate import SCHEMA, checks, cli, clients, contracts, fingerprint, ledger, lists, obligations, store, suites  # noqa: E402
+from gate.checks import verification_lists_merge as list_merge  # noqa: E402
 from gate.model import Control, Result  # noqa: E402
 from reference import duo_sdk_settings, engine_recovery, limit_phrases, replay_window  # noqa: E402
 from specs import engine  # noqa: E402
@@ -325,7 +327,7 @@ class TraceConformanceTests(unittest.TestCase):
         self.assertFalse({r.id: r for r in obligations.replay_fixtures(None)}["fixture-backend-contract"].passed)
         # Every bug the ledger calls fixed through this fixture has its old outcome in it.
         defects = json.loads((ROOT / "Verification/fixtures/traces/backend_contract_defects.json").read_text())["defects"]
-        named = {e["id"] for e in json.loads((ROOT / "Verification/ledger.json").read_text())["entries"]
+        named = {e["id"] for e in ledger.load(ROOT)["entries"]
                  if "fixture-backend-contract" in e["obligations"]}
         self.assertEqual({d["ledger_entry"] for d in defects} | {"backends-drifted-unnoticed"}, named)
 
@@ -445,7 +447,7 @@ class ClientResultTests(Sandbox):
         git(self.repo, "commit", "-q", "-m", "app")
         for patch in (mock.patch.object(clients, "SUITES", [self.SUITE]),
                       mock.patch.object(clients, "BY_NAME", {"demo-tests": self.SUITE}),
-                      mock.patch.object(clients, "REQUIREMENTS", [self.NEED])):
+                      mock.patch.object(clients, "requirements", lambda _root: [self.NEED])):
             patch.start()
             self.addCleanup(patch.stop)
         self.said = []
@@ -566,7 +568,7 @@ class RealClientSuiteTests(unittest.TestCase):
             self.assertIn(suite.feature, features)
             self.assertTrue(clients._command_of(suite, ROOT))
         only = [t.split("/", 1)[1] for t in features["ios-client-gate"]["spec"]["onlyTesting"]]
-        for requirement in clients.REQUIREMENTS:
+        for requirement in clients.requirements(ROOT):
             for name in requirement.needs.get("ios-tests", ()):
                 self.assertTrue(name in only or name.split("/")[0] in only, name)
 
@@ -671,6 +673,119 @@ class DuoSDKSettingsTests(unittest.TestCase):
         text = ("settings:\n  base:\n    SWIFT_VERSION: \"5.0\"\ntargets:\n  App:\n    settings:\n      base:\n"
                 "        DUO_SDK_FLAG: AGENTGATEWAY_DUO_SDK\n")
         self.assertEqual(duo_sdk_settings.base_settings(text), [("SWIFT_VERSION", None, "5.0")])
+
+
+class ListMergeTests(unittest.TestCase):
+    """The verification lists on real git: `gate/checks/verification_lists_merge.py`, and what git can't see."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.folder = Path(folder.name).resolve()
+        list_merge.Repository(ROOT, cls.folder / "start")
+
+    def setUp(self):
+        self.repo = copy.copy(self.start())
+        self.root = self.repo.root
+
+    def start(self):
+        repo = list_merge.Repository.__new__(list_merge.Repository)
+        repo.root = self.folder / self.id().rsplit(".", 1)[-1]
+        shutil.copytree(self.folder / "start", repo.root)
+        return repo
+
+    def test_two_branches_that_each_add_to_every_list_merge_in_either_order(self):
+        first, second = list_merge.additions("aa"), list_merge.additions("ab")
+        self.repo.branch("one", first)
+        self.repo.branch("two", second)
+        landed = self.repo.land_both("one", "two")
+        self.assertEqual(len(landed), 6)
+        self.assertEqual(len(set(landed.values())), 1, landed)
+        self.assertFalse(next(iter(landed.values())).startswith("conflict"), landed)
+        for path, text in {**first, **second}.items():
+            self.assertEqual((self.root / path).read_text(), text)
+        self.assertEqual(lists.problems(self.root), [])
+        merged, before = ledger.load(self.root), ledger.load(ROOT)
+        self.assertEqual(len(merged["obligations"]), len(before["obligations"]) + 6)
+        self.assertEqual(len(merged["entries"]), len(before["entries"]) + 2)
+        self.assertEqual(len(clients.requirements(self.root)), len(clients.requirements(ROOT)) + 2)
+        self.assertLessEqual({"AaXCTests", "AbXCTests"}, set(suites.swift_filter(self.root).split("|")))
+
+    def test_the_same_entry_changed_on_both_sides_stops(self):
+        path = list_merge.SHARED
+        entry = lists.parse((ROOT / path).read_text())
+        # Far apart in the file: without the attribute git takes both.
+        self.repo.branch("one", {path: lists.render(dict(entry, title="Another title"))})
+        self.repo.branch("two", {path: lists.render(dict(entry, obligations=entry["obligations"] + ["suite-make-check"]))})
+        self.assertEqual(set(self.repo.land_both("one", "two").values()), {f"conflict: {path}"})
+        # The same new ID with different contents stops too; the same addition on both sides doesn't.
+        new = list_merge.additions("same")
+        self.repo.branch("three", new)
+        self.repo.branch("four", {p: t.replace("works", "still works") for p, t in new.items()})
+        self.repo.branch("five", new)
+        self.assertTrue(self.repo.land("merge", "three", "four").startswith("conflict: "))
+        self.assertFalse(self.repo.land("merge", "three", "five").startswith("conflict"))
+
+    def test_the_obligation_passes_and_fails_without_the_attributes(self):
+        result = list_merge.check(checks.Run(ROOT))
+        self.assertTrue(result.ok, f"{result.detail} / {result.control.detail}")
+        (self.root / ".gitattributes").write_text("")
+        broken = list_merge.check(checks.Run(self.root))
+        self.assertFalse(broken.passed, broken.detail)
+
+    def test_a_duplicate_id_and_a_damaged_file_fail(self):
+        def said(path, text):
+            target = self.root / path
+            before = target.read_text() if target.exists() else None
+            target.write_text(text)
+            try:
+                return lists.problems(self.root)
+            finally:
+                target.write_text(before) if before is not None else target.unlink()
+
+        self.assertEqual(lists.problems(self.root), [])
+        added = list_merge.additions("twice")
+        suite = f"{lists.CHECKS}/suites/suite-twice.json"
+        # One branch adds the obligation as a suite, the other as a contract: git sees two files.
+        (self.root / suite).write_text(added[suite])
+        clash = dict(lists.parse(added[f"{lists.CHECKS}/contracts/contract-twice.json"]), id="suite-twice")
+        self.assertTrue(any("has an obligation with this ID too" in p
+                            for p in said(f"{lists.CHECKS}/contracts/suite-twice.json", lists.render(clash))))
+        copied = f"{lists.LEDGER}/entries/copy.json"
+        entry = (self.root / list_merge.SHARED).read_text()
+        for path, text, why in (
+                (copied, entry, "not the file's name"),
+                (copied, entry[:200], "damaged"),
+                (copied, "<<<<<<< HEAD\n" + entry, "damaged"),
+                (copied, '{"id": "copy", "id": "copy"}', "twice"),
+                (copied, '{"id": "copy", "title": "t"}', "has no `refs`"),
+                (f"{lists.LEDGER}/entries/copy.txt", entry, "not an entry"),
+                (f"{lists.LEDGER}/about.json", "{", "damaged"),
+                (lists.OLD_LEDGER, "{}", "one file per entry now")):
+            found = said(path, text)
+            self.assertTrue(any(why in p for p in found), f"{why}: {found}")
+        self.assertEqual(lists.problems(self.root), [])
+
+    def test_the_gate_fails_on_an_id_that_runs_twice_and_on_a_damaged_file(self):
+        twice = Result("suite-make-check", "EXISTING SUITE", True, "again")
+        with mock.patch.object(checks, "run_all", lambda _run: [twice]), \
+                mock.patch.object(obligations, "model_checked", lambda _tlc: []), \
+                mock.patch.object(obligations, "release_build_vouched", lambda _root: twice), \
+                mock.patch.object(lists, "problems", lambda _root: ["suite-x.json: damaged"]):
+            results, _ = cli.evaluate(ROOT, {})
+        coverage = next(r for r in results if r.id == "ledger-coverage")
+        self.assertFalse(coverage.passed)
+        self.assertIn("suite-make-check: two obligations have this ID", coverage.extra["problems"])
+        self.assertIn("suite-x.json: damaged", coverage.extra["problems"])
+        (self.root / lists.CHECKS / "suites/suite-watch-internet-route.json").write_text("{")
+        self.assertRaises(ValueError, suites.swift_filter, self.root)
+        self.assertRaises(ValueError, obligations.existing_suites, checks.Run(self.root))
+
+    def test_coverage_is_compared_with_the_lists_at_head(self):
+        self.assertEqual(ledger.committed(self.root), ledger.load(self.root))
+        (self.root / list_merge.SHARED).unlink()
+        self.assertIn("prompt-hidden-until-reopen", {e["id"] for e in ledger.committed(self.root)["entries"]})
 
 
 class LedgerTests(unittest.TestCase):

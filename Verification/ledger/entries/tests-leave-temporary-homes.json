@@ -1,0 +1,17 @@
+{
+ "id": "tests-leave-temporary-homes",
+ "title": "Test runs and the gate left their temporary homes in the user's temporary folder after an interruption or a kill, and when a test outlived its shell and wrote the removed home again",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-28: 479 leftovers older than a day had been removed by hand two days before, about 160 from each day. Creators: 22 recipes of the Makefile, the gate's Swift suite, Scripts/check-formal.sh, make-icns.sh and cluster-store. Negative control seen: the old recipe leaves its folder after success, failure, Ctrl-C and a kill when the test has a process that outlives its shell."
+ },
+ "obligations": [
+  "suite-temp-homes-removed"
+ ]
+}

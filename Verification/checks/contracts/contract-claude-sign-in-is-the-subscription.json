@@ -1,0 +1,24 @@
+{
+ "id": "contract-claude-sign-in-is-the-subscription",
+ "summary": "a client's Claude Code sign-in asks for the subscription and one from before pasted codes gets Terminal",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/BackendStatus.swift",
+   "snippets": [
+    "case .claude: return [\"auth\", \"login\", \"--claudeai\"]",
+    "environment[\"BROWSER\"] = \"/usr/bin/true\""
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteAdminRoutes.swift",
+   "snippets": [
+    "terminal: body[\"method\"] as? String != \"code\""
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/BackendStatus.swift",
+  "old": "\"--claudeai\"",
+  "new": "\"--console\""
+ }
+}

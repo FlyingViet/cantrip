@@ -1,0 +1,27 @@
+{
+ "id": "recorded-cluster-clients",
+ "what": "the Windows host's cluster suites and the Apple clients' approvals",
+ "needs": {
+  "ios-tests": [
+   "ClusterApprovalTests"
+  ],
+  "mac-home-tests": [
+   "ClusterApprovalTests"
+  ],
+  "windows-tests": [
+   "tests/cluster-kernel.test.ts",
+   "tests/cluster-secrets.test.ts",
+   "tests/cluster-member.test.ts",
+   "tests/cluster-fixtures.test.ts",
+   "tests/cluster-devices-page.test.ts",
+   "tests/cluster-settings.test.ts",
+   "tests/cluster-client.test.ts",
+   "tests/cluster-pake.test.ts",
+   "tests/cluster-adoption.test.ts",
+   "tests/cluster-phone-anywhere.test.ts",
+   "tests/cluster-home-copy.test.ts",
+   "tests/mdns.test.ts",
+   "tests/single-device-settings-parity.test.ts"
+  ]
+ }
+}

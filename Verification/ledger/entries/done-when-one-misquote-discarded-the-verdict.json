@@ -1,0 +1,18 @@
+{
+ "id": "done-when-one-misquote-discarded-the-verdict",
+ "title": "Finished handoffs ended without a verdict: replies put test names and versions in backticks, the checker quoted them without, the quote match kept the backticks and so missed whole clauses, and one missed quote threw the verdict away with nothing asked again. The same match let a changed number through when enough of the rest matched. Quotes are now compared word by word without formatting, and a refused verdict is asked for once more (fix)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-22: in no installed host build yet. Found in eight real refusals of 2026-12-22: three differed from the reply only by backticks, five joined lines or added words. DoneWhenEvidenceXCTests 6/6 pass. Negative controls seen: with the old match and no second question, the replayed verdicts are refused ('quoted evidence isn't in the replies') and 'make check passed (0 issues in 3392 ms), 14 of 14 runs' and '8,808' for '7,808' are accepted. Five real handoffs replayed twice with the real checker model: the old match refused 6 of 10 verdicts, the new one none after at most one second question (needed in 4)."
+ },
+ "obligations": [
+  "suite-done-when-evidence",
+  "contract-done-when-asks-again-once"
+ ]
+}

@@ -1,0 +1,8 @@
+{
+ "id": "handoff-proved-later-live-check-pending-install",
+ "entry": "handoff-proved-later",
+ "kind": "external wait",
+ "summary": "No installed build has run a later proof's scheduled check: the tests replace the checker's model call with recorded verdicts, so whether the real checker grades a real later reply well is unseen. Reading the parent tab's later replies for a child-tab handoff, the stored-format compatibility and the stats lines are checked only by the session-tab tests, outside the stamp.",
+ "evidence": "2026-12-20: HandoffProvedLaterXCTests in the gate and CantripHomeProvedLaterTests under make test-session-tabs, both with stubbed verdicts. Pending install.",
+ "closes_when": "On an installed host a real Home handoff with a provedLater item shows 'Done now ✓ · waiting on …', its step is listed in Upcoming, and the scheduled check turns it to met with nothing sent to the tab."
+}

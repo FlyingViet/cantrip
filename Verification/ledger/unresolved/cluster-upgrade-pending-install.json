@@ -1,0 +1,8 @@
+{
+ "id": "cluster-upgrade-pending-install",
+ "entry": "cluster-upgrade",
+ "kind": "external wait",
+ "summary": "No real device was upgraded this way: the tests run three hosts on one computer, without the menu bar app's own restart through Launch Services and launchd.",
+ "evidence": "2026-12-23: ClusterUpgradeRolloutXCTests with three processes and three homes.",
+ "closes_when": "Both Macs run a build with this, and after the owner's go an upgrade reaches both with a turn running on each."
+}

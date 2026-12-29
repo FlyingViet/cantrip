@@ -1,0 +1,16 @@
+{
+ "id": "recorded-small-redraw-and-launch-costs",
+ "what": "the sweep pauses, thumbnails are bounded, the window sets nothing unchanged, saved tabs decode off the main thread",
+ "needs": {
+  "ios-tests": [
+   "CantripCardTests",
+   "CantripArtifactThumbnailTests",
+   "CantripSavedTabsTests"
+  ],
+  "mac-home-tests": [
+   "CantripCardTests",
+   "MacHomeWindowChromeTests",
+   "CantripSavedTabsTests"
+  ]
+ }
+}

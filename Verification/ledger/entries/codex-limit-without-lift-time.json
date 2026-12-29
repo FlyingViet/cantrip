@@ -1,0 +1,18 @@
+{
+ "id": "codex-limit-without-lift-time",
+ "title": "A Codex usage limit had no lift time when no rate-limit window was full, though the error said \"try again at …\"; Cantrip waited the default hour instead",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Codex limits.reached: the usage limit doesn't say when it lifts, and the provider did. On the fixed code the case passes."
+ },
+ "obligations": [
+  "fixture-backend-contract",
+  "suite-backend-contract"
+ ]
+}

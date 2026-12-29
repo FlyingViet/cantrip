@@ -1,0 +1,8 @@
+{
+ "id": "linux-member-build-outside-gate",
+ "entry": "linux-member-reports-no-build",
+ "kind": "missing proof",
+ "summary": "This gate runs no Linux member tests; the pre-merge check, the Gateway Windows workflow and the member's image workflow do.",
+ "evidence": "2026-12-24: the tests and their controls were run by hand on the Mac.",
+ "closes_when": "The gate requires a recorded result of the Windows suite."
+}

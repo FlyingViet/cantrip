@@ -1,0 +1,30 @@
+{
+ "id": "contract-deploy-holds-keep-installs-away",
+ "summary": "a deploy hold starts the update watcher's idle count again, refuses restart --now, and keeps a staged build staged at launch",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Headless.swift",
+   "snippets": [
+    "busyWork > 0 || deploy != .clear ? 0 : checks + 1"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/GracefulRestart.swift",
+   "snippets": [
+    "if mode == .now, !deployHolders.isEmpty {",
+    "if !deployHoldDescriptions().isEmpty { return false }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/PendingUpdate.swift",
+   "snippets": [
+    "if let hold = heldAtLaunch(app: app, hold: launchHold) {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Headless.swift",
+  "old": "busyWork > 0 || deploy != .clear ? 0 : checks + 1",
+  "new": "busyWork > 0 ? 0 : checks + 1"
+ }
+}

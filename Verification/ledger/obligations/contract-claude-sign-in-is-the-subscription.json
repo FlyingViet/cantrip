@@ -1,0 +1,6 @@
+{
+ "id": "contract-claude-sign-in-is-the-subscription",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a client's Claude Code sign-in asks for the subscription, never API billing, and a client from before pasted codes gets Terminal"
+}

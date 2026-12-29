@@ -1,0 +1,8 @@
+{
+ "id": "windows-settings-test-outside-gate",
+ "entry": "windows-settings-test-read-real-tailscale",
+ "kind": "missing proof",
+ "summary": "This gate runs no Windows client tests; the pre-merge check and the Gateway Windows workflow do.",
+ "evidence": "2026-12-24: the test and its control were run by hand on the Mac.",
+ "closes_when": "The gate requires a recorded result of the Windows suite."
+}

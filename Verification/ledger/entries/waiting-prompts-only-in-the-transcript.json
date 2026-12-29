@@ -1,0 +1,19 @@
+{
+ "id": "waiting-prompts-only-in-the-transcript",
+ "title": "Questions, permission asks, child tabs' buttons and handoffs waiting on the user were answerable only in the chat that raised them; Live had at most a row that opened the tab. They are now first in Live with the chat's own card and buttons (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-27: OpenApprovalsXCTests 11/11, WaitingPromptsWebXCTests 3/3 (the real page in a web view), ClusterTwoDevicesXCTests 38/38, CantripApprovalsTests 9/9, Windows tests/waiting-prompts.test.ts 3/3, and CantripActionCardUITests' question, permission ask and child tab answered in Live on an iPhone simulator. Negative controls seen failing in one build, each beside passing tests of the same build: private tabs' prompts listed, permission asks left out of the list, the browser's Live card sending another decision than the chat's, and a typed answer lost when its card is drawn again."
+ },
+ "obligations": [
+  "suite-waiting-prompts-in-live",
+  "suite-open-approvals",
+  "recorded-waiting-prompts-in-live"
+ ]
+}

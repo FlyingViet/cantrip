@@ -1,0 +1,6 @@
+{
+ "id": "suite-voice-food",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "VoiceFoodXCTests: dishes, fees and total as the Uber Eats tools returned them, only what was asked for is added, a tap on a restaurant's wording is that dish and never something the user said, and nothing can place an order; it searches only at the place said in the call or the phone's, asks when it knows neither, and shows no restaurants when the address didn't take"
+}

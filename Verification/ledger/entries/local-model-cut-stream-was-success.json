@@ -1,0 +1,18 @@
+{
+ "id": "local-model-cut-stream-was-success",
+ "title": "A Local Model stream that broke off before `[DONE]` or a finish reason counted as a finished reply",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Local Model stop.cutShort: ended with done , not failure. On the fixed code the case passes."
+ },
+ "obligations": [
+  "fixture-backend-contract",
+  "suite-backend-contract"
+ ]
+}

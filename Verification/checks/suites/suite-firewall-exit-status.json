@@ -1,0 +1,7 @@
+{
+ "id": "suite-firewall-exit-status",
+ "classes": [
+  "FirewallExitStatusXCTests"
+ ],
+ "what": "the personal-agent firewall through the real rule library, agent store and gate: printing or keeping $? runs, also after a query, in bash -c and next to other projects; a path into another project, one finished with $?, a process ID before a wildcard and an unknown variable stay refused"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "fixture-silent-empty-turn",
+ "tier": "REPLAY FIXTURE",
+ "exercises": "fixture",
+ "summary": "the silent-empty-turn sequence is forbidden; the failed-over sequence is allowed"
+}

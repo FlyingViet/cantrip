@@ -1,0 +1,26 @@
+{
+ "id": "contract-wait-holds-only-dependent-work",
+ "summary": "on a wait-parked tab a dependsOn handoff gets a queue plan naming the wait and an independent one a child-tab plan, and auto-fork plans the waiting tab's queue first",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ChildTabWaitQueue.swift",
+   "snippets": [
+    "if text.contains(\"\\n\\n\" + CantripHomeHandoffBrief.dependsOnLabel) {",
+    "plan?.explained(reason, kind: .queue)",
+    "guard CantripHomeHandoffBrief.isIndependentHandoff(text), !waitPlanned.contains(item.id) else { continue }",
+    "plan.explained(Self.independentOfWaitReason, kind: .fork)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/ChildTabCoordinator.swift",
+   "snippets": [
+    "planQueueOfWaitingParent(parent)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ChildTabWaitQueue.swift",
+  "old": "plan.explained(Self.independentOfWaitReason, kind: .fork)",
+  "new": "plan.explained(Self.independentOfWaitReason, kind: .queue)"
+ }
+}

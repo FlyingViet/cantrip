@@ -1,0 +1,6 @@
+{
+ "id": "recorded-agent-windows",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "the iPhone, Mac Home and Windows clients list background windows, ask only for the pictures on screen, say why there are none, and never bring a stopped window back"
+}

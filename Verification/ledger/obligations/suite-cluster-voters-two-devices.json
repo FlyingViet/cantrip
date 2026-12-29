@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-voters-two-devices",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterVotersTwoDevicesXCTests: two hosts and the real witness, each a process with the real store that Scripts/cluster-store builds; a witness the owner removed is out of the voting even when it doesn't take part; without those programs the test skips itself and this obligation fails"
+}

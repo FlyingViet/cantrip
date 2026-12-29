@@ -1,0 +1,6 @@
+{
+ "id": "suite-home-prefix-counts-own-turns",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "HomeFTS5RetrievalXCTests in the gate's own test process, after HandoffProvedLaterXCTests, which leaves a Home transcript behind: the prefix test saves a leftover Home transcript itself, the new Home session restores it, and the two turns it sends are the only user turns counted, each with its prompt usage"
+}

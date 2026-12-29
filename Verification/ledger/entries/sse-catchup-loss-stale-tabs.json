@@ -1,0 +1,25 @@
+{
+ "id": "sse-catchup-loss-stale-tabs",
+ "title": "A tab that had been away lost events when it caught up over SSE",
+ "refs": {
+  "handoffs": [],
+  "commits": [
+   "fc1e4b6e"
+  ]
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed",
+  "clients": "unknown",
+  "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains the commit by subject."
+ },
+ "obligations": [
+  "tlc-SSEResyncReplay",
+  "exec-spec-SSEResyncReplay",
+  "trace-sse-broker",
+  "diff-replay-window",
+  "fixture-stale-tab-catchup",
+  "contract-sse-no-gapped-replay",
+  "suite-sse-regressions"
+ ]
+}

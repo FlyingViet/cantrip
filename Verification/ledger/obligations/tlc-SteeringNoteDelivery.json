@@ -1,0 +1,6 @@
+{
+ "id": "tlc-SteeringNoteDelivery",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "TLC: a note sent into a running turn is in the agent's context, on its way there or next in the queue, through a checkpoint, a context switch, late or missing receipts and the end of the turn; it is only called read when the agent has it"
+}

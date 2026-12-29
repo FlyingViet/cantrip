@@ -1,0 +1,6 @@
+{
+ "id": "tlc-CoordinatorLease",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "TLC: with three voters, never two coordinators in one epoch, no write from an older epoch and no job sent twice, whatever is stalled, cut off or late"
+}

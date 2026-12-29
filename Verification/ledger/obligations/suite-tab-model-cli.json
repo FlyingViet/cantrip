@@ -1,0 +1,6 @@
+{
+ "id": "suite-tab-model-cli",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "TabModelCLIXCTests: cantrip tab model get and set through the real CLI socket and HostControl, revision-checked, refusals for stale revisions, unknown models and backends and unrelated tabs; inherited pins survive a same-selection re-save and stay off the wire"
+}

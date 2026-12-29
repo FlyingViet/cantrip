@@ -1,0 +1,17 @@
+{
+ "id": "spaces-screen-over-stack-limit",
+ "title": "The iPhone's Spaces screen kept too much on the main stack in a Release build once it also showed who may publish: 28 dynamic allocations in one body, over the limit of 24",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-23: the archive stack audit (Scripts/ios-release-launch-check.py --audit-archive) refused TestFlight build 100332 (run 51328419094) with 28. With the publishing sheets in their own modifier it measures 20, and all 1,433 view functions pass."
+ },
+ "obligations": [
+  "suite-make-check"
+ ]
+}

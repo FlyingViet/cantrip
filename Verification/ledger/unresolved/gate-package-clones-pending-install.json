@@ -1,0 +1,8 @@
+{
+ "id": "gate-package-clones-pending-install",
+ "entry": "cleanup-removed-packages-gate-snapshots-use",
+ "kind": "external wait",
+ "summary": "The running host still has the old cleanup and gate code.",
+ "evidence": "2026-12-22: proven in tests and with xcodebuild on copies of the real folder only.",
+ "closes_when": "After an install, a nightly cleanup leaves Clients/CantripGatewayMac/.spm in place while a gate snapshot uses it, and gateway-mac-ship passes on a child merge."
+}

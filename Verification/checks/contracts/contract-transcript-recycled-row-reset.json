@@ -1,0 +1,19 @@
+{
+ "id": "contract-transcript-recycled-row-reset",
+ "summary": "a recycled transcript cell drops the previous row's hosting configuration before it is measured",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/CantripTranscriptCollectionView.swift",
+   "snippets": [
+    "if !sameItem {",
+    "if boundItemID != nil { contentConfiguration = nil }",
+    "needsLayoutBeforeMeasure = true"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripIOS/Sources/CantripTranscriptCollectionView.swift",
+  "old": "if boundItemID != nil { contentConfiguration = nil }",
+  "new": ""
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-cluster-tools-checked-before-run",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the main device checks scope and policy itself before a member's tool call reaches a server, and takes the server's credentials out of every answer"
+}

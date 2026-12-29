@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-two-devices",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterTwoDevicesXCTests: two hosts as two processes: a remote turn's stream equals a local one, an idle tab moves both ways in under 30 seconds, a private tab and a device running a benchmark refuse, and after a lost answer, a failed move or a restart the tab runs on exactly one device, a move that can't start yet is refused at once, and a tab that runs on the other device shows in every list here, answers cantrip tab commands and has its approvals decided there; a sleeping, lost or drained device gives up its tabs, also a turn no row or copy had told of yet, a removed one stops them, also when it was off as it was removed, and the Private switch leaves nothing of a tab on the main device, also one that nobody heard before the tab was taken over"
+}

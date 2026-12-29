@@ -1,0 +1,6 @@
+{
+ "id": "recorded-reply-voice",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "Phonon speaks a reply in order and to its end, hands what it can't say to the system voice, and is used only when chosen and intact: a finished pass of ios-tests and mac-home-tests for these very client sources"
+}

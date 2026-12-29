@@ -1,0 +1,17 @@
+{
+ "id": "claude-message-lost-to-a-missing-session",
+ "title": "A message sent to a Claude Code session that no longer exists failed with 'Could not write message to Claude', and Claude counted as unavailable for 5 minutes, when the CLI quit before Cantrip had written the message",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24: failed one gate run on a busy Mac. With the write's error reported at once, testAMessageTheOldSessionNeverReadIsSentOnceInTheNewOne fails 3 of 3 times (its message is longer than a pipe holds). Waiting for the process to end, which knows the reason, the suite passes 8 of 8 times at a load of 65, and the write failed in each of those runs."
+ },
+ "obligations": [
+  "suite-claude-home-background"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-phone-proof",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "AppAttestXCTests: Apple's sample attestation passes under Apple's root and fails as Cantrip; one wrong part at a time (root, app, environment, system, build category, key, counter, statement, date) is refused beside an accepted twin; a challenge counts once; texts and sealing equal the fixture the Windows host uses"
+}

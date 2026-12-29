@@ -1,0 +1,6 @@
+{
+ "id": "suite-home-run-blob-cleanup-off-main",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "HomeRunBlobCleanupXCTests: retiring a real Home background run (discardCantripHomeRun) returns with the run's rows deleted and its blob still on disk while the maintenance queue is held, and the cleanup removes it once the queue runs; a full cleanup started from another thread between a session event's blob being indexed and its row being written deletes nothing, and the blob still loads"
+}

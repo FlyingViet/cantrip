@@ -1,0 +1,6 @@
+{
+ "id": "contract-familiar-approve-route-takes-long-edits",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the approve route takes a body as long as the longest edited request; the other card actions stay at 4 KB"
+}

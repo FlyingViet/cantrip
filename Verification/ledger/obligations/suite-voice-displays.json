@@ -1,0 +1,6 @@
+{
+ "id": "suite-voice-displays",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "VoiceDisplayXCTests and VoiceDisplayRelayXCTests: recipe steps move by next/go back, weather shows and says only the tool's numbers, timers start/pause/add/finish, a client that didn't ask gets no displays"
+}

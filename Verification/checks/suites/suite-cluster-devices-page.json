@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-devices-page",
+ "classes": [
+  "ClusterDevicesPageXCTests"
+ ],
+ "what": "the Devices page and its approvals on the macOS kernel: the same sections as the Windows host's fixture, a P-256 phone key that approves, removes and signs a setting, and each refusal beside its accepted control"
+}

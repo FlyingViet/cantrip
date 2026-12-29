@@ -1,0 +1,18 @@
+{
+ "id": "contract-refused-notice-requeued-at-once",
+ "summary": "a message the turn refused stops counting as being delivered when it goes back in the queue, not after the save that follows",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ChatSession.swift",
+   "snippets": [
+    "if !requeued { self.pendingInjections.remove(item.id) }",
+    "requeued = true\n                    self.pendingInjections.remove(item.id)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ChatSession.swift",
+  "old": "requeued = true\n                    self.pendingInjections.remove(item.id)",
+  "new": ""
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "id": "tlc-BackendFailoverLifecycle",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "TLC: failover never records a silent empty turn as a reply, never halts while a usable backup exists, never loops"
+}

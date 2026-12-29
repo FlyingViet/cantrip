@@ -1,0 +1,8 @@
+{
+ "id": "child-tab-waits-pending-install",
+ "entry": "child-tab-closed-with-its-wait-open",
+ "kind": "external wait",
+ "summary": "The installed host still closes a child tab without changes in its own checkout while a wait it started is open.",
+ "evidence": "2026-12-24: not in an installed build yet.",
+ "closes_when": "After an install, a child tab whose work is in another repository ends a turn on a wait and the host log shows 'delivered the end of wait … to its tab' for it."
+}

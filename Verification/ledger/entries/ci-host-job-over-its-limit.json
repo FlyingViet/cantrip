@@ -1,0 +1,18 @@
+{
+ "id": "ci-host-job-over-its-limit",
+ "title": "GitHub's macOS host job was cancelled at its 25-minute limit once the two-device tests took 16 minutes of it, so main had no result",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-24: run 51673638959 was stopped at 25 minutes with 559 tests left. Tests/CIRerunTests checks that both jobs read one list, that it names existing suites and that every suite with a second device is on it. Broken on purpose, each caught: a suite taken off the list, and the second job's command removed."
+ },
+ "obligations": [
+  "contract-ci-two-device-job",
+  "suite-cluster-two-devices"
+ ]
+}

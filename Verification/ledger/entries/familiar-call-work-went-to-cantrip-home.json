@@ -1,0 +1,19 @@
+{
+ "id": "familiar-call-work-went-to-cantrip-home",
+ "title": "Research asked for in a Familiar call was asked and answered in Cantrip Home's chat, so Familiar's own chat had neither the request nor the work",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23 negative controls through the real relay and real chats with scripted models: with Familiar's default put back to Cantrip Home, and separately with the call's background dropped, testWorkFromAFamiliarCallRunsInFamiliarsChatAndNotInHome fails; the second also fails testACitySaidMidCallIsTheNextSearchsAddressAndReachesDelegatedWork. With both out, all 13 tests of VoiceDisplayRelayXCTests pass."
+ },
+ "obligations": [
+  "suite-answer-displays",
+  "contract-familiar-call-work-stays-in-familiar",
+  "contract-said-place-reaches-delegated-work"
+ ]
+}

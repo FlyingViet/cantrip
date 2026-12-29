@@ -1,0 +1,17 @@
+{
+ "id": "contract-done-when-input-keeps-slashes",
+ "summary": "the Done when input is written without escaped slashes, so a copied quote matches the reply",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CantripHomeDoneWhen.swift",
+   "snippets": [
+    "encoder.outputFormatting = .withoutEscapingSlashes"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CantripHomeDoneWhen.swift",
+  "old": "encoder.outputFormatting = .withoutEscapingSlashes",
+  "new": "encoder.outputFormatting = []"
+ }
+}

@@ -1,0 +1,7 @@
+{
+ "id": "suite-familiar-approvals",
+ "classes": [
+  "FamiliarApprovalXCTests"
+ ],
+ "what": "Familiar's Approve with an edit, long requests kept whole or refused, refused edits, Dismiss suppression and the Scout's open scope"
+}

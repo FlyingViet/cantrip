@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-standby",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterStandbyXCTests: the standby's copy becomes the kernel only by an owner's signed, unexpired, unused approval for that device and epoch, whole or not at all; a removal the copy missed counts at once; what the last coordinator signed can be checked by a device that trusts only the new one; a device follows only a coordinator an owner let in, with a higher (epoch, ID); a role grows only with a fresh owner signature; two voters are refused; both hosts end with the same rows and the same proof; two removals written as one are not signed. Seen failing with nothing signed again, any grant accepted, a promotion's signature or expiry unchecked, a promotion for another device, a removal left out, and a grant accepted that is old, unsigned, of a removed device or without the coordinator's role"
+}

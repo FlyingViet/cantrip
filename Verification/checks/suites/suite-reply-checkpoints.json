@@ -1,0 +1,7 @@
+{
+ "id": "suite-reply-checkpoints",
+ "classes": [
+  "ReplyCheckpointsXCTests"
+ ],
+ "what": "a reply's checkpoints are taken out of its text as numbered markers at every moment of being written, the web row is collapsed until opened and holds the whole text, and an unclosed one ends where the turn goes on"
+}

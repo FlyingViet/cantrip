@@ -1,0 +1,17 @@
+{
+ "id": "familiar-approved-result-cut",
+ "title": "The result on an approved Familiar card stopped after 600 characters, with the rest only in the chat",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-22: FamiliarCompanionTests.testALongReplyStaysWholeOnTheCardBehindShowAll passes on the leased iPhone simulator, and fails with the 600-character cut back. FamiliarSectionsUITests.testApproveSuggestion approves a card in the real app against FamiliarSuggestionSimulatorHost: the 1,600-character request reaches the model whole, and Show all opens the whole reply. In build 52."
+ },
+ "obligations": [
+  "contract-familiar-approved-card-keeps-whole-result"
+ ]
+}

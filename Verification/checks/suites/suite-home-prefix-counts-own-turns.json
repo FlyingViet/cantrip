@@ -1,0 +1,7 @@
+{
+ "id": "suite-home-prefix-counts-own-turns",
+ "classes": [
+  "HomeFTS5RetrievalXCTests"
+ ],
+ "what": "Home's prefix, suffix and prompt-usage test in the process that runs the other Home suites: Home starts from a restored transcript and the test counts only its own two turns"
+}

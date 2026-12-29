@@ -1,0 +1,17 @@
+{
+ "id": "contract-familiar-call-work-stays-in-familiar",
+ "summary": "work from a Familiar call goes to Familiar's own chat unless the user names Cantrip Home",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/DuplexVoiceGateway.swift",
+   "snippets": [
+    "switch delegationKind { case \"watch\": .watch case \"familiar\": .familiar default: .cantrip }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/DuplexVoiceGateway.swift",
+  "old": "        case \"familiar\": .familiar\n",
+  "new": ""
+ }
+}

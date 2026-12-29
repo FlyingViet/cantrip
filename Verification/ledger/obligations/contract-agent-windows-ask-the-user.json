@@ -1,0 +1,6 @@
+{
+ "id": "contract-agent-windows-ask-the-user",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "A background window's action looks at the control again after the answer, only an approval from the tab's own card counts, and the switch can't be turned on from a paired client"
+}

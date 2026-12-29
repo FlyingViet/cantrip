@@ -1,0 +1,8 @@
+{
+ "id": "premerge-test-race-outside-stamp",
+ "entry": "premerge-test-races-retry-tick",
+ "kind": "missing proof",
+ "summary": "Left over from premerge-test-race-pending-hosted-run, whose own condition is met. The stamp only checks that the pause is still in the test: the test itself runs on GitHub's hosted Macs, not in the gate. The same collision can stop a held child as unmerged when a person commits in its checkout during a tick (every 30 s or 2 min); that is unchanged, and its note says to choose Try Again.",
+ "evidence": "2026-12-23: the entry's only obligation is contract-premerge-test-pauses-retries, a source contract, so the gate has no real-code proof of this fix. The test passed in five hosted main runs that contain it.",
+ "closes_when": "The gate runs the child-tab pre-merge test, with a negative control that takes the pause out."
+}

@@ -1,0 +1,29 @@
+{
+ "id": "contract-restart-checks-stamp",
+ "summary": "a restart that would install a staged build checks its verification stamp first, on every path",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/GracefulRestart.swift",
+   "snippets": [
+    "func request(",
+    "throw GracefulRestartError(409, \"A graceful restart is already in progress.\")",
+    "try VerificationStamp.require(problem: stagedBuildProblem(), override: unverified",
+    "let decision = policyDecision(at: now)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripCLI.swift",
+   "snippets": [
+    "case \"restart\":",
+    "try VerificationStamp.require(",
+    "problem: VerificationStamp.stagedBuildProblem(),",
+    "guard Daemon.isInstalled else {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/GracefulRestart.swift",
+  "old": "try VerificationStamp.require(problem: stagedBuildProblem(), override: unverified",
+  "new": "_ = (stagedBuildProblem(), unverified"
+ }
+}

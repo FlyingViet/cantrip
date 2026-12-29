@@ -1,0 +1,19 @@
+{
+ "id": "contract-contradictory-verdict-asked-again",
+ "summary": "a Done when verdict that names missing proof and something to wait for at once is refused the first time and taken as it is the second",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CantripHomeDoneWhen.swift",
+   "snippets": [
+    "var contradictory: Bool { !met && issue != nil && (needsUser || waitingFor != nil) }",
+    "if !settled, verdict.contradictory {",
+    "parse: { try Verdict.parse($0, input: input, settled: asked) }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CantripHomeDoneWhen.swift",
+  "old": "if !settled, verdict.contradictory {",
+  "new": "if false {"
+ }
+}

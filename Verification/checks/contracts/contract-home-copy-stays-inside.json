@@ -1,0 +1,32 @@
+{
+ "id": "contract-home-copy-stays-inside",
+ "summary": "Home's copy is handed out only to an authenticated device that may keep it and never through a public address, its key is sealed to full hosts only, and CI installs what the storage-only device in its test needs",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Cluster/HomeCopyFeed.swift",
+   "snippets": [
+    "guard !HomeCopy.isPublic(headers) else { throw ClusterError(code: \"public\"",
+    "let device = try host.authenticate(k, method: method, path: path, headers: headers, body: body, now: now)",
+    "guard Self.mayKeep(device) else { throw ClusterError(code: \"role\""
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Cluster/HomeCopy.swift",
+   "snippets": [
+    "k.devices().filter { $0.tier == .member && $0.state != .removed }) })",
+    "for d in full { keys[d.id] = ClusterCrypto.seal(bytes, to: d.publicKey) }"
+   ]
+  },
+  {
+   "file": ".github/workflows/ci.yml",
+   "snippets": [
+    "run: npm ci # Without it the test of Home's copy would skip."
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Cluster/HomeCopy.swift",
+  "old": "k.devices().filter { $0.tier == .member && $0.state != .removed }) })",
+  "new": "k.devices().filter { HomeCopyFeed.mayKeep($0) && $0.state != .removed }) })"
+ }
+}

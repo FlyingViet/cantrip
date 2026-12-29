@@ -1,0 +1,18 @@
+{
+ "id": "home-run-refused-records-reported-as-saved",
+ "title": "A Home background task run whose record changes were refused, and refused again after its one correction, was saved as succeeded with a summary that said the records were updated; the refusal didn't name the wrong record ID",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-26, Mac mini. The CLI's own transcript of the run shows that the first block had one record ID put together from three real ones; the correction came 41 s later with the same 7 changes and another ID wrong by one digit, and Cantrip refused it whole with the same nameless message. That refusal was added to the reply, but a reply with a Summary: section is saved without Cantrip's notices. Negative control: with the runner not passing on what was unsaved and the old message, 5 of the 6 tests fail; the sixth, a corrected block that is saved, passed before too."
+ },
+ "obligations": [
+  "suite-home-unsaved-records",
+  "contract-home-run-result-names-unsaved"
+ ]
+}

@@ -1,0 +1,20 @@
+{
+ "id": "long-turn-context-cut-late-and-refilled-by-its-checkpoint",
+ "title": "A long turn's context was cut long after its 180,000-token limit, because a segment needed 40 tool calls first, and each fresh context began with a checkpoint of up to 57,000 characters and the tab's older turns",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: replayed on the Mac's and Windows' own checkpoint engines, three recorded turns cost 373.8M instead of 420.7M, 49.5M instead of 56.9M and 36.3M instead of 42.7M input tokens (11%, 13% and 15% fewer). The new request text gave checkpoints of 9,369 and 8,322 characters for 36,921 and 41,351, and fresh sessions given either named the same open waits, limits and next work. Negative control: with the 40-call minimum and the old wording 3 of 6 tests in TurnContractConformanceXCTests, 3 in ContextCheckpointXCTests and 3 of 5 Windows contract tests fail."
+ },
+ "obligations": [
+  "suite-context-checkpoints",
+  "suite-turn-contract-conformance",
+  "diff-context-checkpoint-decisions",
+  "recorded-windows-turn-contract"
+ ]
+}

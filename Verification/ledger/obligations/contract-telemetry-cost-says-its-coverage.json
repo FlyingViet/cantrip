@@ -1,0 +1,6 @@
+{
+ "id": "contract-telemetry-cost-says-its-coverage",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the telemetry summary counts the turns its cost covers and prints that with each day's cost, and a trim drops only rows older than 9 days"
+}

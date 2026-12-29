@@ -1,0 +1,7 @@
+{
+ "id": "suite-mcp-shared-process",
+ "classes": [
+  "MCPSharedProcessXCTests"
+ ],
+ "what": "one process per local tool server for every session on a cluster's main device, each answer to the session that asked; a single device, a private server and one tied to a device keep a process per session"
+}

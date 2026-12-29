@@ -1,0 +1,6 @@
+{
+ "id": "suite-claude-home-background",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClaudeHomeBackgroundXCTests: what a scripted CLI received from the real Home session; unchanged background once, a changed task still sent, everything again after compaction (also inside the compacted turn), a lost, cleared or reset session, and a model or private mode change; a resumed session still holds it; backends other than Copilot and Claude get everything; a 220,000-character message the CLI quit without reading over a missing session goes once in the new one, without an error; negative control: failing at the first write error fails that test every time"
+}

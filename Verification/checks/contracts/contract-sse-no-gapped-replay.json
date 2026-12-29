@@ -1,0 +1,20 @@
+{
+ "id": "contract-sse-no-gapped-replay",
+ "summary": "the ring replays only when it holds everything after the cursor; otherwise the client resyncs",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteSSEBroker.swift",
+   "snippets": [
+    "private func catchUpLocked(",
+    "return .resync(reason: \"gap\", latestSeq: latest)",
+    "let floor = replayFloorBySession[sessionID], floor <= afterSeq",
+    "return .resync(reason: \"truncated\", latestSeq: latest)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/RemoteControl/RemoteSSEBroker.swift",
+  "old": "let floor = replayFloorBySession[sessionID], floor <= afterSeq",
+  "new": "let floor = replayFloorBySession[sessionID], floor <= latest"
+ }
+}

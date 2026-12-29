@@ -1,0 +1,6 @@
+{
+ "id": "contract-places-map-fits-its-new-size",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "A places map frames its pins once it has its new size, so a row that lays out in steps or an opening Duo doesn't leave them tiny"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "diff-model-scoped-limits",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "for a grid of refusals, backups and readings, the real BackendLimitTracker's model scopes, BackendFallback's pick and whether a read at each room lifts a limit match an independent reference"
+}

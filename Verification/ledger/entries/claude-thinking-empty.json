@@ -1,0 +1,18 @@
+{
+ "id": "claude-thinking-empty",
+ "title": "Claude Code's thinking steps were empty: the CLI sends thinking blocks without text unless `showThinkingSummaries` is on",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Claude Code thinking.streamed: thinking is \"\", not \"Checking the number first.\". On the fixed code the case passes."
+ },
+ "obligations": [
+  "fixture-backend-contract",
+  "suite-backend-contract"
+ ]
+}

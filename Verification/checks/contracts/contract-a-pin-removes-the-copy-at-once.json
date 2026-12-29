@@ -1,0 +1,31 @@
+{
+ "id": "contract-a-pin-removes-the-copy-at-once",
+ "summary": "a tab that may not leave its device any more tells the copier at once, also while a copy is on its way, so an earlier copy doesn't wait for the time of the next one; the two-device test sets that a minute away and waits ten seconds",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Cluster/TabPin.swift",
+   "snippets": [
+    "_ = known.insert(id) }\n        TabShipper.progressed(id, now: true)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Cluster/TabShipping.swift",
+   "snippets": [
+    "return tabs[id]?.next == .distantPast",
+    "if !again || hurry { pump() }"
+   ]
+  },
+  {
+   "file": "Tests/ClusterHostTests/ClusterTwoDevicesXCTests.swift",
+   "snippets": [
+    "change(id, [\"copies\": 60, \"private\": false])",
+    "wait(\"that copy to go\", seconds: 10)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Cluster/TabPin.swift",
+  "old": "TabShipper.progressed(id, now: true)",
+  "new": ""
+ }
+}

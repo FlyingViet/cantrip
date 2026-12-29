@@ -1,0 +1,6 @@
+{
+ "id": "gate-swift-inputs-complete",
+ "tier": "GOVERNANCE",
+ "exercises": "source-text",
+ "summary": "the cached Swift suite is keyed by every target folder in Package.swift, and by the list of suites to run, so a change in any of them runs it again; negative control: the inputs without the cluster targets, and without the list, are reported"
+}

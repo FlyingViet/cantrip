@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-memory",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterMemoryXCTests: the memory of the agents' programs is measured by footprint and compared per working tab; fewer busy tabs, a gap, part of a day or any swap is never a goal met, and one device measures nothing"
+}

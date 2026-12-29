@@ -1,0 +1,7 @@
+{
+ "id": "suite-main-thread-watch",
+ "classes": [
+  "MainThreadWatchXCTests"
+ ],
+ "what": "a command run on the main thread is reported with its caller, and a main thread that leaves a ping unanswered logs one stall with one sample"
+}

@@ -1,0 +1,18 @@
+{
+ "id": "done-when-recheck-lost-at-restart",
+ "title": "The re-check after a child tab's work lands never ran for most handoffs: a restart restored only Home's last 30 messages, and only loaded cards are looked at. A restart now keeps the cards still to be re-checked (fix)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: in no installed host build yet; on the installed host the landing re-check had run for exactly 3 handoffs. DoneWhenGradingXCTests pass. Negative control seen: with 30 messages restored as before, testARestartKeepsCardsStillToBeRechecked finds 30 messages instead of 76 and the card gone."
+ },
+ "obligations": [
+  "suite-done-when-grading",
+  "contract-done-when-cards-survive-restart"
+ ]
+}

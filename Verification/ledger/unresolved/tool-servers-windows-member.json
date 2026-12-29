@@ -1,0 +1,8 @@
+{
+ "id": "tool-servers-windows-member",
+ "entry": "tool-servers-per-device-and-session",
+ "kind": "open gap",
+ "summary": "A Windows PC in a cluster doesn't call the main device's tool servers, serve its own or share one process between tabs.",
+ "evidence": "2026-12-29: its bundle reader skips an entry without a command; docs/windows.md says so.",
+ "closes_when": "The Windows host has the same route and tests."
+}

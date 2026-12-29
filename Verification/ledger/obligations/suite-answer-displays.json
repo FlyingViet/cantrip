@@ -1,0 +1,6 @@
+{
+ "id": "suite-answer-displays",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "AnswerDisplayXCTests and VoiceDisplayRelayXCTests: an answer handed back from Cantrip is drawn whole with its groups, links and map, adds no word or number the answer lacks, a two-option comparison needs no code of its own, a link or card value no tool returned isn't kept as one, work from a Familiar call runs in Familiar's chat and not in Cantrip Home, and an answer reaches Familiar's chat but never to or from a private one"
+}

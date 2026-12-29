@@ -1,0 +1,6 @@
+{
+ "id": "contract-tests-never-use-the-live-push-key",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a test process looks for Apple's push key in its own scratch home and the test devices write alerts to a file, so no throwaway cluster gets this Mac's key"
+}

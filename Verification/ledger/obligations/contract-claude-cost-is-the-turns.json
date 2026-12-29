@@ -1,0 +1,6 @@
+{
+ "id": "contract-claude-cost-is-the-turns",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Claude's result cost goes through the ledger that takes the running total apart"
+}

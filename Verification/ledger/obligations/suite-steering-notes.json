@@ -1,0 +1,6 @@
+{
+ "id": "suite-steering-notes",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "SteeringNoteDeliveryXCTests: a note sent while a checkpoint is being written is in the fresh context in full, also with a wait notice joining; tab read, tab notes and a saved transcript show it with whether it was read; an unread one runs next despite an active wait; a scripted Claude Code reads one that arrives in its last call; receipts never run ahead over 15,625 event orders"
+}

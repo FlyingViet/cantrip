@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-home-copy",
+ "classes": [
+  "ClusterHomeCopyXCTests"
+ ],
+ "what": "Home's copy on databases and folders of their own: a sealed object opens only with its key, number, log and what it replaces; the newest whole copy that a main device signed is opened and a forged one refused; what only the new main device had is kept; a removed device gets no further key; only the home network and Tailscale count as the own network; with the copy off nothing is watched, kept or said; bitwarden and forms are never shared"
+}

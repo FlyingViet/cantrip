@@ -1,0 +1,8 @@
+{
+ "id": "call-mascot-outside-stamp",
+ "entry": "call-screen-showed-a-gradient-circle",
+ "kind": "external wait",
+ "summary": "The mascot is proven with scripted levels; it hasn't been seen in a real call on a device.",
+ "evidence": "2026-12-23: recorded-familiar-mascot is in the stamp. FamiliarLiveVoiceUITests isn't recorded.",
+ "closes_when": "The owner sees the mascot move in a real call."
+}

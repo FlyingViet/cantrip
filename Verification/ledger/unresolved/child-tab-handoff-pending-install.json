@@ -1,0 +1,8 @@
+{
+ "id": "child-tab-handoff-pending-install",
+ "entry": "child-tab-closed-with-its-handoff-unmet",
+ "kind": "external wait",
+ "summary": "The installed host still closes a child tab with nothing to merge before its handoff's Done when is confirmed.",
+ "evidence": "2026-12-24: not in an installed build yet.",
+ "closes_when": "After an install, a child tab with nothing to merge whose handoff isn't met stays in the tab list with that reason on its card."
+}

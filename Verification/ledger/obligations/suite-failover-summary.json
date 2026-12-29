@@ -1,0 +1,6 @@
+{
+ "id": "suite-failover-summary",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "FailoverSummaryXCTests: a resumed run that fails again on its only backend shows that backend's error, not that every backend failed"
+}

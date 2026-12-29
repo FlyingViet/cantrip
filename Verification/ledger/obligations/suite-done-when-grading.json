@@ -1,0 +1,6 @@
+{
+ "id": "suite-done-when-grading",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "DoneWhenGradingXCTests: on the real input builder, routers (scripted CLIs and a local HTTP server) and verdict rules, proof before the 3,000-character cut grades met when it is in the Outcome block, only a labelled block is read past the cut, an archived child's whole reply is read; an approval typed in the tab grades met and one only claimed in a reply grades not met; with every cloud router failing the local model grades, its invented proof is refused, its missing proof outweighs a reason to wait, and public servers and cloud models are refused; a restart keeps the cards still to be re-checked"
+}

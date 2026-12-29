@@ -1,0 +1,25 @@
+{
+ "id": "contract-home-run-result-names-unsaved",
+ "summary": "a finished Home run hands what it did not save to both saved results, apart from the model's own summary",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CantripHomeBackgroundRunner.swift",
+   "snippets": [
+    "let unsaved = session.cantripHomeUnsavedSummary",
+    "store.complete(runID: jobID, status: status, summary: text, unsaved: unsaved, cards: cards)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripHome.swift",
+   "snippets": [
+    "[modelNote, unsaved, result].compactMap { $0 }",
+    "[modelNote, unsaved, clipped].compactMap { $0 }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CantripHomeBackgroundRunner.swift",
+  "old": "unsaved: unsaved, cards: cards",
+  "new": "cards: cards"
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-maintenance-command-exit",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "MaintenanceCommandExitXCTests: 40 commands that exit after their output was handed on all end, and a failed one reports its status and output"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "cluster-services-pending-install",
+ "entry": "cluster-services",
+ "kind": "external wait",
+ "summary": "Not installed on either Mac, and no real service has moved: the tests use stand-ins for the Builds page and the operations board, with both hosts on one computer. A Windows host keeps the registry and shows the pages but runs no services.",
+ "evidence": "2026-12-23: ClusterServicesTwoDevicesXCTests with two processes and two homes.",
+ "closes_when": "Both Macs run a build with this, the owner's Builds page is registered as a service, and draining its device keeps the page at the same address with the same builds."
+}

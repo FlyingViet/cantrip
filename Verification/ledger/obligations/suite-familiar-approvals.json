@@ -1,0 +1,6 @@
+{
+ "id": "suite-familiar-approvals",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "FamiliarApprovalXCTests: the approved suggestion carries the edited prompt; a request of over 5,000 characters approved over HTTP reaches Familiar's chat whole, as suggested and as edited; one over 6,000 is refused with its length; an edit to a link is refused and the card stays active"
+}

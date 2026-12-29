@@ -1,0 +1,17 @@
+{
+ "id": "lease-checkpoint-test-outrun-by-its-agent",
+ "title": "The test of a checkpoint written under a lease failed on a busy machine: its scripted agent finished before the checkpoint was asked for (test only)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-23: testACheckpointWrittenUnderALeaseKeepsTheSession failed once in the gate under heavy load. Negative control seen: with the lease lookup held 0.3 s, the old test fails on the same two lines and the new one passes."
+ },
+ "obligations": [
+  "suite-context-checkpoints"
+ ]
+}

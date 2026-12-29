@@ -1,0 +1,8 @@
+{
+ "id": "spaces-screen-stack-audit-outside-gate",
+ "entry": "spaces-screen-over-stack-limit",
+ "kind": "missing proof",
+ "summary": "The gate compiles no iOS code. The archive audit runs only in the TestFlight workflow, and the source check can't tell this screen from ones that pass.",
+ "evidence": "2026-12-23: this screen had 18 chained modifiers when it measured 28; three other files have views with as many and pass.",
+ "closes_when": "The gate or a referenced suite audits a Release archive, and a TestFlight build with the fix is installed."
+}

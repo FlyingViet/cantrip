@@ -1,0 +1,8 @@
+{
+ "id": "duo-sdk-settings-resolved-by-a-model",
+ "entry": "duo-compiled-out-by-newer-xcode",
+ "kind": "missing proof",
+ "summary": "The gate resolves the project files with its own model of Xcode's build-setting conditions. Nothing the stamp requires asks Xcode itself, or builds the app and looks for the Duo code.",
+ "evidence": "Checked by hand on 2026-12-20: xcodebuild -showBuildSettings with Xcode 27.3 and with Xcode 27.2 agrees with the model for the iphoneos and iphonesimulator SDKs, and a scratch project that names the 27.3 SDK among the excluded ones loses the flag under 27.3 only. The TestFlight workflow checks the archive's SDK name, not the flag.",
+ "closes_when": "An obligation runs xcodebuild -showBuildSettings on the generated projects with the installed Xcode, or checks a Release build for a Duo-only symbol."
+}

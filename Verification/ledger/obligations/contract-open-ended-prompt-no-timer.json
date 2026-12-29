@@ -1,0 +1,6 @@
+{
+ "id": "contract-open-ended-prompt-no-timer",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "receiveInput starts an expiry timer only for requests that expire"
+}

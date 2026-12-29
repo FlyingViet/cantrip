@@ -1,0 +1,6 @@
+{
+ "id": "diff-duo-sdk-build-settings",
+ "tier": "DIFFERENTIAL",
+ "exercises": "model",
+ "summary": "the real Cantrip Agent and Familiar project.yml build settings, resolved for 30 SDKs by a model of Xcode's sdk conditions, define AGENTGATEWAY_DUO_SDK for the iPhone 27.1 SDK and every later one, and for no older or other-platform SDK"
+}

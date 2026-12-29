@@ -1,0 +1,17 @@
+{
+ "id": "contract-done-when-cards-survive-restart",
+ "summary": "a restart restores Home's messages back to its cards still to be re-checked, not only the last few",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionPersistence.swift",
+   "snippets": [
+    "limit: isCantripHome ? CantripHomeDoneWhen.restoredMessageLimit : Self.restoredMessageCount"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Session/ChatSessionPersistence.swift",
+  "old": "limit: isCantripHome ? CantripHomeDoneWhen.restoredMessageLimit : Self.restoredMessageCount",
+  "new": "limit: Self.restoredMessageCount"
+ }
+}

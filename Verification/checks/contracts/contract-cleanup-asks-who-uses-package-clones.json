@@ -1,0 +1,26 @@
+{
+ "id": "contract-cleanup-asks-who-uses-package-clones",
+ "summary": "before the cleanup removes a checkout's SwiftPM folder it asks whether a gate snapshot or another checkout uses it, and a cloned folder is made to use its own files",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/BuildCaches.swift",
+   "snippets": [
+    "if candidate.isPackageClones { repairPackageClones(at: target) }",
+    "let user = packageClonesUser(found.url, in: repository, snapshots: snapshots,",
+    "category: .checkoutBuildOutput)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/TieredGates+Scheduling.swift",
+   "snippets": [
+    "return restorePackages(slot: slotURL, checkouts: [sourceRoot] + others, log: log)",
+    "let package = GateSnapshotPool.missingPackage("
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/BuildCaches.swift",
+  "old": "let user = packageClonesUser(found.url, in: repository, snapshots: snapshots,",
+  "new": "let user = nil as URL?,"
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-upcoming-machine-reads",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "UpcomingMachineReadsXCTests: the real /api/v1/home/upcoming route on a running server lists and stops from reads made off the main thread (none on it); polls share a read on its way; ps is read again after 10 s and launchd after 30 s; a stop gets its own fresh read; a failed read keeps the last one; the real readers give up on a command that never answers at their timeout, and still return a real command's output and exit status"
+}

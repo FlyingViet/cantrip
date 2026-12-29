@@ -1,0 +1,7 @@
+{
+ "id": "suite-claude-turn-cost",
+ "classes": [
+  "ClaudeTurnCostXCTests"
+ ],
+ "what": "Claude's running session total becomes each turn's own cost in turn records and daily totals across several results in a turn, a restart, a killed process, a resume and /clear, unknown when it can't be told; the old running totals stay stored and are left out of every sum; the summary says how many turns its cost covers and each day's cost, and a trim keeps a whole week of turns"
+}

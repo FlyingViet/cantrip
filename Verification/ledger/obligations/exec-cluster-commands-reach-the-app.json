@@ -1,0 +1,6 @@
+{
+ "id": "exec-cluster-commands-reach-the-app",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "every cluster command the app's own help lists is sent to the app by the real cantrip script; negative control: the list as it was sends join, leave and service to an agent"
+}

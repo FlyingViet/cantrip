@@ -1,0 +1,18 @@
+{
+ "id": "unfinished-handoff-released-what-depends-on-it",
+ "title": "A handoff that ended with unmet items or an owner's decision open still started the work queued to depend on it",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: a handoff that had stopped for two owner decisions was listed as completed and the phase after it started. Negative control: on the code before the fix all 4 tests in HandoffDependencyXCTests fail (the dependent one starts at once; a success follow-up fires on unmet items)."
+ },
+ "obligations": [
+  "suite-handoff-dependencies",
+  "contract-unfinished-handoff-holds-dependents"
+ ]
+}

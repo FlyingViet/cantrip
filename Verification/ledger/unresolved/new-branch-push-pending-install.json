@@ -1,0 +1,8 @@
+{
+ "id": "new-branch-push-pending-install",
+ "entry": "new-branch-push-asked-without-a-finding",
+ "kind": "external wait",
+ "summary": "No installed host has the fix yet.",
+ "evidence": "2026-12-24: not in an installed build yet.",
+ "closes_when": "After an install, git switch -c x && git push -u origin x of clean commits to a public repository is logged as auto-approved."
+}

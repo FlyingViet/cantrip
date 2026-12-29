@@ -1,0 +1,25 @@
+{
+ "id": "contract-child-tab-keeps-open-for-waits",
+ "summary": "a child tab whose turn ended is checked for open waits before it counts as finished, a wait counts until its end was delivered, and Upcoming's 15 s check looks at parked children again",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ChildTabCoordinator.swift",
+   "snippets": [
+    "let waiting = openWaitNote(child)",
+    "record.state = status == \"succeeded\" ? .finished"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/HomeUpcoming.swift",
+   "snippets": [
+    "manager?.childTabs?.recheckParkedChildren()",
+    "records.waits.contains { $0.tabID == tab }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/HomeUpcoming.swift",
+  "old": "records.waits.contains { $0.tabID == tab }",
+  "new": "records.waits.contains { $0.tabID == tab && Self.isRunning($0) }"
+ }
+}

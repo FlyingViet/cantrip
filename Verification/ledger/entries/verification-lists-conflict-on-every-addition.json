@@ -1,0 +1,17 @@
+{
+ "id": "verification-lists-conflict-on-every-addition",
+ "title": "Two child tabs that each added an entry to the ledger, the gate obligations or the client suites conflicted, and the second had to be rebased by hand",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-29: two rebases of finished child tabs that day stopped only on these lists. Broken implementation, caught on every run: the same additions to one file conflict, and without .gitattributes an entry both sides changed merges unseen."
+ },
+ "obligations": [
+  "suite-verification-lists-merge"
+ ]
+}

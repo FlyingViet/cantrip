@@ -1,0 +1,10 @@
+{
+ "id": "recorded-transcript-row-layout",
+ "what": "real recycled transcript cells fit their new row on the first pass",
+ "needs": {
+  "ios-tests": [
+   "CantripCollectionTranscriptTests/testRecycledCellFitsCompletedAnswerAndThreadQuoteOnFirstPass",
+   "CantripCollectionTranscriptTests/testReturningToChangedReplyDoesNotReuseOldHeightAboveStatusCard"
+  ]
+ }
+}

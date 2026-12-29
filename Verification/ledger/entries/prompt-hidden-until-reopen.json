@@ -1,0 +1,28 @@
+{
+ "id": "prompt-hidden-until-reopen",
+ "title": "A question or approval from an agent did not appear until the tab was reopened",
+ "refs": {
+  "handoffs": [
+   "26919398"
+  ],
+  "commits": [
+   "2215e829",
+   "6df5b728"
+  ]
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed",
+  "clients": "installed on the iPhone (TestFlight)",
+  "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains both commits by subject. Whether the iPhone/iPad build on devices contains 2215e829 cannot be read from the repository. Closed client-builds-on-devices-unknown, 2026-12-23: the owner's iPhone enrolled, adopted a Mac and approved with App Attest on 2026-12-22, code that first shipped in ebb556cb. git merge-base --is-ancestor finds 2215e829 and d675b3a6 in ebb556cb, and the hosts accept that proof only from a TestFlight or App Store build; the app ships only through TestFlight. This says nothing about an iPad. Closed prompt-client-refresh-unproven-in-stamp, 2026-12-23: recorded-prompt-client-refresh is in the stamp."
+ },
+ "obligations": [
+  "tlc-InputPromptDelivery",
+  "exec-spec-InputPromptDelivery",
+  "trace-prompt-host",
+  "fixture-prompt-hidden-until-reopen",
+  "contract-open-ended-prompt-no-timer",
+  "contract-open-tab-prompt-refresh",
+  "recorded-prompt-client-refresh"
+ ]
+}

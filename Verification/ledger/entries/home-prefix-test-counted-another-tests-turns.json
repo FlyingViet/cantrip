@@ -1,0 +1,20 @@
+{
+ "id": "home-prefix-test-counted-another-tests-turns",
+ "title": "CI on main failed 7 runs in a row: the Home prefix test counted a Home turn that an earlier test had saved (3 user turns for the 2 it sent), because a new Home session restores its transcript from the store all tests in a process share and the test did not start from an empty one (a test fix; Home's behaviour is unchanged)",
+ "refs": {
+  "handoffs": [],
+  "commits": [
+   "a2318954"
+  ]
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-20: tests and gate only, nothing to install. Found by bisecting: at 7f56efbd the test passes; at a2318954, which added HandoffProvedLaterXCTests, it fails in one process with that class (HomeFTS5RetrievalXCTests.swift:832, 3 is not equal to 2, then :833), and with that class's testEachLaterProofGetsOneStepWhoseCheckGradesOnlyThatProof alone as the other test; with the class's other tests it passes. That test appends a user turn to a session with Home's fixed ID and the handoff refresh saves it; ChatSession.init then restores it for the next test that makes a Home session. The gate's filter ran HandoffProvedLaterXCTests without HomeFTS5RetrievalXCTests, so the gate passed and only CI's whole swift test failed. Now the prefix test saves a leftover transcript itself, checks that it is restored, and empties it before its first turn, as the other Home tests already did; the gate runs the class. Negative control seen: without the line that empties the transcript the test fails when run alone, with the two failures CI showed."
+ },
+ "obligations": [
+  "suite-home-prefix-counts-own-turns",
+  "contract-home-prefix-test-starts-empty"
+ ]
+}

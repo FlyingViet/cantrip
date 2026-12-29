@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-adoption-host",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterAdoptionHostXCTests: a device is found locally, adopted with the right code and listed; refused, each beside its accepted twin: a wrong code, two devices that don't share a network (at both ends), a device in a cluster, one that left before its owner allows it, an agent, an unreachable main device, and an admission by a key that did not prove the code; the new device's owner confirms before its code shows, no screen capture shows that window, and silent peers and abandoned joins stop counting; a paired iPhone on another network is set up first, adopts, approves a join and gets a new device's code sealed for it, an unproven or later phone waits for the Mac, the code is in no log, settings answer, notice or capture, and an offer stops from anywhere and after 15 minutes"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "standalone-mac-client-leftovers-pending-install",
+ "entry": "standalone-mac-client-leftovers",
+ "kind": "external wait",
+ "summary": "The installed host's pairing command still names the retired standalone Mac client.",
+ "evidence": "2026-12-22: not in an installed build yet.",
+ "closes_when": "After an install, cantrip pair says another Mac's Cantrip."
+}

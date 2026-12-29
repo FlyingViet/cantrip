@@ -1,0 +1,8 @@
+{
+ "id": "lan-port-keeps-old-token-pending-install",
+ "entry": "lan-port-keeps-old-token",
+ "kind": "external wait",
+ "summary": "The installed host's LAN port still keeps the old token's key after a replacement.",
+ "evidence": "2026-12-25: not in an installed build yet.",
+ "closes_when": "After an install, a client paired after a token replacement connects on the LAN without a restart."
+}

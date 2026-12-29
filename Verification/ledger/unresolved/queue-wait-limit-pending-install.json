@@ -1,0 +1,8 @@
+{
+ "id": "queue-wait-limit-pending-install",
+ "entry": "queue-starved-by-back-to-back-waits",
+ "kind": "external wait",
+ "summary": "The installed host still holds independent queued handoffs for as long as a tab has a wait running.",
+ "evidence": "2026-12-23: not in an installed build yet.",
+ "closes_when": "After an install, a handoff that depends on no running wait leaves the queue of a tab with back-to-back waits within about half an hour (host log: 'was held by this tab's waits')."
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-done-when-approval-is-typed",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "every Done when verdict passes refusedApproval before it is used, and the user's messages the checker gets are only those marked typedByUser"
+}

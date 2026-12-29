@@ -1,0 +1,6 @@
+{
+ "id": "contract-restart-checks-stamp",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the restart paths call the staged-build stamp check before anything else changes"
+}

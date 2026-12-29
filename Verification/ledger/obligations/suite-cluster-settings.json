@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-settings",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterSettingsXCTests: scopes for every manifest key, phone approval with each refusal beside an accepted control, signed settings verified by members (unsigned, forged and replayed refused), a device that leaves stays out when a heartbeat's reply arrives late, 409 on a stale revision, migration with gate offload off and credentials kept home, ?device= over the heartbeat"
+}

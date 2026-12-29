@@ -1,0 +1,8 @@
+{
+ "id": "familiar-call-work-pending-install",
+ "entry": "familiar-call-work-went-to-cantrip-home",
+ "kind": "external wait",
+ "summary": "Not installed. That the voice model hands over with the right tag is instructed; where an ordinary hand-over goes is decided by code.",
+ "evidence": "2026-12-23: VoiceDisplayRelayXCTests, with the voice model and both chats' models scripted.",
+ "closes_when": "With the host installed, the owner asks a Familiar call for something it has to look up, and the request and answer are in Familiar's chat and not in Cantrip Home's."
+}

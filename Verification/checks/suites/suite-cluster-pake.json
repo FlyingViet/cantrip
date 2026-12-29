@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-pake",
+ "classes": [
+  "ClusterPAKEXCTests"
+ ],
+ "what": "the code exchange for adopting a device reproduces the CPace draft's vectors, and the same proofs and sealed messages as the Windows host; a wrong code, another context, swapped labels, a reflected or replayed message and points of small order all fail beside an accepted run"
+}

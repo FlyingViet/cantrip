@@ -1,0 +1,8 @@
+{
+ "id": "suite-sse-regressions",
+ "classes": [
+  "RemoteSSECatchUpPlanXCTests",
+  "RemoteSSEResyncXCTests"
+ ],
+ "what": "SSE catch-up and resync regressions"
+}

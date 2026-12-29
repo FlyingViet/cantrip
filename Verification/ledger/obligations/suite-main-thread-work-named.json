@@ -1,0 +1,6 @@
+{
+ "id": "suite-main-thread-work-named",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "MainThreadWorkXCTests: steps of 0.25 s or longer on the main thread are reported by name, quick ones and ones off it aren't, and a real Home run retired while another writer holds the database names the delete step that waited"
+}

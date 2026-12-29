@@ -1,0 +1,8 @@
+{
+ "id": "familiar-autonomy-ui-unproven-in-stamp",
+ "entry": "familiar-roundups-and-autonomy",
+ "kind": "missing proof",
+ "summary": "The stamp proves the Mac's rules (budget, quiet hours, round-ups, autonomy storage). Familiar's island and its autonomy rows were removed on 2026-12-20, so autonomy can only be set through the Mac's API, and no round-up has reached a real device.",
+ "evidence": "FamiliarIslandUITests.testAutonomyIsSavedOnTheMac passes on iPhone and the unfolded Duo simulators against the fixture host (set Ledger to Round-ups only, reopen, the Mac returns it), outside the stamp.",
+ "closes_when": "A host build with round-ups is installed and an 8 AM round-up is seen on a device, or the round-up engine is retired."
+}

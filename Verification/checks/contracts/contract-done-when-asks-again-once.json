@@ -1,0 +1,24 @@
+{
+ "id": "contract-done-when-asks-again-once",
+ "summary": "a refused Done when verdict is asked for again at most once per check, and only a refused one",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CantripHomeDoneWhen.swift",
+   "snippets": [
+    "guard !asked, let again = retry(input, after: error, answer: answer) else { return nil }",
+    "asked = true"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripHomeDoneWhenEvidence.swift",
+   "snippets": [
+    "guard case MessageRoutingError.rejected = error, let verdict = try? Verdict.parse(answer) else { return nil }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CantripHomeDoneWhen.swift",
+  "old": "guard !asked, let again",
+  "new": "guard let again"
+ }
+}

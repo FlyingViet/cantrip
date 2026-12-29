@@ -1,0 +1,6 @@
+{
+ "id": "suite-pairing-token-replacement",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "PairingTokenReplacementXCTests: a running server answers the request that replaces the pairing token before the old token's connections close"
+}

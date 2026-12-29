@@ -1,0 +1,6 @@
+{
+ "id": "contract-premerge-test-pauses-retries",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the pre-merge check test stops the retry ticks, and waits for a running one, before it commits in a held child's checkout"
+}

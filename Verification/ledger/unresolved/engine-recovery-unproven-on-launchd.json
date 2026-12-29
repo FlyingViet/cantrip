@@ -1,0 +1,8 @@
+{
+ "id": "engine-recovery-unproven-on-launchd",
+ "entry": "engine-not-respawned-after-rebuild",
+ "kind": "missing proof",
+ "summary": "No test kills a real engine after its bundle changed: the decisions are proven against a simulated launchd, the repair itself (bootout, unregister, register through SMAppService) has not run.",
+ "evidence": "EngineRecoveryXCTests and the replay fixture drive the real EngineRecovery with a fake launchd. That registering again clears the stale launch constraint rests on the incident's own log (16:05:40: bootout, then the app's unregister and register, engine running 0.4 s later). Whether the crash watcher's helper process may call SMAppService is untested; starting the engine directly is the fallback if it may not.",
+ "closes_when": "On an installed build, the engine is killed after Cantrip.app's executable was replaced and Cantrip.log shows `recovery: the background engine is running again` within the bound."
+}

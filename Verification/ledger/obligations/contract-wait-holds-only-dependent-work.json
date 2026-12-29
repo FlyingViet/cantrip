@@ -1,0 +1,6 @@
+{
+ "id": "contract-wait-holds-only-dependent-work",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "ChildTabWaitQueue gives a dependsOn handoff a queue plan and an independent Home handoff a child-tab plan on a wait-parked tab, and considerAutoFork plans that queue first"
+}

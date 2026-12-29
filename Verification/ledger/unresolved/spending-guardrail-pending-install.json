@@ -1,0 +1,8 @@
+{
+ "id": "spending-guardrail-pending-install",
+ "entry": "spending-guardrail-asks-for-text",
+ "kind": "external wait",
+ "summary": "No installed host has the fix yet.",
+ "evidence": "2026-12-24: not in an installed build yet.",
+ "closes_when": "After an install, an unattended run of an agent with this guardrail echoes text with the word checkout and the host log shows no ask for it."
+}

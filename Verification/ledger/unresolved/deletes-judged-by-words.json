@@ -1,0 +1,8 @@
+{
+ "id": "deletes-judged-by-words",
+ "entry": "deletes-outside-missed-indirect-ones",
+ "kind": "open gap",
+ "summary": "The rule reads a command's words, so three kinds of delete outside the folder still run: in another language (python3 -c), through a link inside the folder, and of something the same agent first moved into its folder.",
+ "evidence": "2026-12-28: a security read of the change named ln -s \"$HOME\" h && rm -rf h/x and mv ~/x ./junk && rm -rf junk; the rule compares path text and doesn't judge a move.",
+ "closes_when": "The system itself limits where an agent's commands can write."
+}

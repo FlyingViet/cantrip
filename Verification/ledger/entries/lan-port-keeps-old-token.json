@@ -1,0 +1,17 @@
+{
+ "id": "lan-port-keeps-old-token",
+ "title": "After the pairing token was replaced while Remote Control was running, the encrypted LAN port still took only the old one and notifications stayed registered under it, until Cantrip restarted",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-25: found by reading start(), which returned early because the running token was already the new one."
+ },
+ "obligations": [
+  "suite-lan-port-token"
+ ]
+}

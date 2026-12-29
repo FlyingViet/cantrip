@@ -1,0 +1,17 @@
+{
+ "id": "standalone-mac-client-leftovers",
+ "title": "Text, the pairing command and the client project still offered the retired standalone Mac client (behaviour change: the project builds only a test host, and the clients name Cantrip's Home window)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-22: make check names every line that offers the retired app, and its test sees a planted one. Negative control: the contract fails with another product name in project.yml."
+ },
+ "obligations": [
+  "contract-no-standalone-mac-client"
+ ]
+}

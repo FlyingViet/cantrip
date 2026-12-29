@@ -1,0 +1,18 @@
+{
+ "id": "linux-member-exits-on-empty-reply",
+ "title": "The Linux cluster member ended when the coordinator's reply to its check-in was empty or cut off, as while the main device restarts, and only its container's restart brought it back",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "Linux member pending install; the Windows host already took such a reply as no answer",
+  "evidence": "2026-12-24: a member's container had restarted 8 times. windows/tests/cluster-member.test.ts runs the packaged program against an empty reply, one cut off halfway and a dropped connection: the same process asks again and is ready with the next good reply; an empty reply, an empty error, a cut-off reply and a dropped connection leave a full and a Linux member's membership as it was. Negative control seen: with the reply read as before, the program ends on the first empty reply and the three Linux cases with an unreadable reply fail; the Windows host's cases pass on both."
+ },
+ "obligations": [
+  "contract-linux-member-unreadable-reply-is-no-answer",
+  "suite-make-check"
+ ]
+}

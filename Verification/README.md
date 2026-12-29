@@ -21,7 +21,7 @@ The last line is the verdict:
 ```
 
 **A pass is not a claim that Cantrip is correct.** It says that every obligation in
-[`ledger.json`](ledger.json) passed, and every negative control was caught, for exactly the
+[the ledger](ledger/) passed, and every negative control was caught, for exactly the
 sources named by the fingerprint. The models are bounded, the mapping from Swift state to spec
 variables is written by hand, and the inputs are synthetic. `unresolved_failures` and
 `assumptions` in the ledger list what is known to be missing.
@@ -38,7 +38,7 @@ whose control is not caught fails.
 | TRACE CONFORMANCE | Seeded runs of the real Swift code, recorded as spec-level states, are replayed through the executable spec: every step must be a transition the spec allows. The control injects a step from the broken variant. | `Tests/DuplexVoiceTests/VerificationTraceXCTests.swift`, [`specs/engine.py`](specs/engine.py) |
 | DIFFERENTIAL | A pure function of the real code agrees with a small independent reference on every input in a corpus or grid. The control swaps in a broken implementation. | [`reference/`](reference/) |
 | REPLAY FIXTURE | A recorded bug, reduced to a sanitized sequence, is rejected; the corrected sequence is accepted. | [`fixtures/traces/`](fixtures/traces/) |
-| SOURCE CONTRACT | A line the stronger tiers rely on is still in the source, in order. The control breaks that line in a copy. The weakest tier: never a bug's only coverage. | [`gate/contracts.py`](gate/contracts.py) |
+| SOURCE CONTRACT | A line the stronger tiers rely on is still in the source, in order. The control breaks that line in a copy. The weakest tier: never a bug's only coverage. | [`checks/contracts/`](checks/contracts/) |
 
 Three support categories hold what the gate folds in or keeps for itself: EXISTING SUITE
 (`make check`, the seeded `ChildTabMergeFuzzXCTests`, the SSE and relay regression suites),
@@ -75,7 +75,7 @@ once per version of the client code, and the gate reads what it said.
    fresh clone can stamp the same sources. It is also kept in the gate's cache folder, for other
    checkouts here. The file merges by keeping both sides' lines (`.gitattributes`).
 3. **Require.** Each RECORDED SUITE obligation names the test classes that prove its bug
-   ([`gate/clients.py`](gate/clients.py)). It passes only if the newest result for the current
+   ([`checks/client-suites/`](checks/client-suites/)). It passes only if the newest result for the current
    inputs passed and every named class ran with no failure.
 
 What fails the gate: no result, a result for other inputs (any edit to the client's code makes it
@@ -101,7 +101,7 @@ What that means day to day:
 
 ## The ledger
 
-[`ledger.json`](ledger.json) lists each recurring bug with its references, install status and
+[`ledger/`](ledger/) lists each recurring bug with its references, install status and
 obligations, plus:
 
 - `unresolved_failures`: what is not fixed, not proven or not installed, each with its evidence
@@ -114,6 +114,29 @@ not pass, when a `fixed` bug has no obligation that executes real code, when a n
 is missing or not caught, or when an obligation or entry present at the last commit is gone
 without a `retired` record that says why.
 
+### One file per entry
+
+Every entry of a list is a file named after its ID, so nothing has to be added in the middle of a shared one:
+
+| Folder | One file is |
+|---|---|
+| `ledger/obligations/` | an obligation: `tier`, `exercises`, `summary` |
+| `ledger/entries/` | a bug, with its install state and obligations |
+| `ledger/unresolved/`, `ledger/retired/` | an open gap; an ID that is gone, with the reason |
+| `checks/suites/` | XCTest `classes` the gate runs, and `what` they prove. Naming a class here is what makes the gate run it. |
+| `checks/contracts/` | a SOURCE CONTRACT: `clauses` and the `mutation` that must break it |
+| `checks/client-suites/` | a RECORDED SUITE: the test classes each client suite must show passing |
+| `gate/checks/*.py` | an obligation that needs code: `check(run)` returns its result |
+
+Two branches that add different entries merge, rebase and cherry-pick by themselves, with the same
+result in either order. `.gitattributes` (`-merge`) makes an entry that both changed a conflict even
+where their lines don't touch: git leaves your side in place without markers; take one side, add what
+the other changed (`git show :3:PATH`) and `git add` it. This was chosen over a merge driver, which
+every clone and worktree would have to configure before it did anything, and over `merge=union`, which
+keeps both versions of a changed entry. `make check` and the gate refuse what git can't see: an ID used
+twice, a file that isn't its entry (cut short, conflict markers, a missing or unknown field) or that is
+named after another ID.
+
 ### Adding an obligation (every bug fix and behaviour change)
 
 1. Decide the strongest tier that fits. A protocol bug: extend the TLA+ spec and its Python form
@@ -121,8 +144,8 @@ without a `retired` record that says why.
    inputs to the corpus or grid and, if needed, the reference. Anything: a replay fixture of the
    bug as it happened (`fixtures/make_fixtures.py`; no names, messages, tokens or paths).
 2. Give it a negative control that fails against the bug. Run it and see it fail.
-3. Add the obligation and the bug's entry to `ledger.json`. If the fix is not proven by real
-   code, not installed, or not yet made, add an `unresolved_failures` item with the evidence.
+3. Add the obligation's and the bug's files (above). If the fix is not proven by real
+   code, not installed, or not yet made, add a file in `ledger/unresolved/` with the evidence.
 4. `Scripts/verify-gate --ledger`, then `make check`.
 
 Never delete or loosen an obligation to get a pass. Replace it with a stronger one and record
@@ -165,11 +188,12 @@ Requirements: Python 3, Java for TLC (`tla2tools.jar` is fetched once into
 
 ```
 Verification/
-  ledger.json           bugs, obligations, unresolved failures, assumptions
+  ledger/               bugs, obligations, unresolved failures, assumptions: one file each
+  checks/               what the gate runs or requires for each obligation without code: one file each
   client-results.jsonl  finished client suite runs, one line each, keyed by the sources they ran on
   specs/                executable forms of the TLA+ specs, and the trace checker
   reference/            independent reference implementations and the phrase corpus generator
   fixtures/             generated, sanitized replay fixtures and the limit-phrase corpus
-  gate/                 fingerprint, stamp store, suites, obligations, ledger rules, CLI
+  gate/                 fingerprint, stamp store, suites, obligations (checks/: one module each), ledger rules, CLI
 Tests/VerifyGateTests/  the gate's own tests (make test-verify-gate)
 ```

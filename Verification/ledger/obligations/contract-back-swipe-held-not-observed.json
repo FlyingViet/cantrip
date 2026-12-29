@@ -1,0 +1,6 @@
+{
+ "id": "contract-back-swipe-held-not-observed",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "ChatView holds the tab back-swipe transition in @State, so a finger move redraws the swipe modifier and not the chat view"
+}

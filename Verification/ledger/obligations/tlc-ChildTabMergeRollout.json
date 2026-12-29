@@ -1,0 +1,7 @@
+{
+ "id": "tlc-ChildTabMergeRollout",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "folded": true,
+ "summary": "TLC over the existing child-tab merge rollout spec (make check-formal)"
+}

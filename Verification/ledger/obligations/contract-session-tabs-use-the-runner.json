@@ -1,0 +1,6 @@
+{
+ "id": "contract-session-tabs-use-the-runner",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "make test-session-tabs runs its tests through SuiteRunner and exits with an error when one failed"
+}

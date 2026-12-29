@@ -1,0 +1,19 @@
+{
+ "id": "log-opened-per-line",
+ "title": "The host opened, seeked and closed its log file for every line it wrote",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-20: 20,000 lines took 21.1 microseconds a line through FileAppend (open, seek, write, close) and 3.7 through the kept descriptor (stat, write), byte-identical output. The audit's other two points were already on main since 727462d3: writes use the throwing calls and a log that can't be opened is never replaced; LogWriteFailureXCTests, including the real full-volume run, passes through the kept descriptor. Negative control seen: with the reopen check reduced to an unopened descriptor, testALineNeverLandsInAFileThatIsNoLongerTheLog and testWriterKeepsEveryLineAcrossRotations fail. Committed on a perf branch; in no installed build yet."
+ },
+ "obligations": [
+  "suite-log-kept-file",
+  "suite-log-write-failure",
+  "contract-log-keeps-one-descriptor"
+ ]
+}

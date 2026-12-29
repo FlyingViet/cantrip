@@ -1,0 +1,6 @@
+{
+ "id": "fixture-ci-rerun-unassigned",
+ "tier": "REPLAY FIXTURE",
+ "exercises": "real-code",
+ "summary": "Scripts/ci-rerun-unassigned.py on six recorded CI attempts selects only the jobs that never got a GitHub-hosted runner, and re-runs a run at most 4 times however long the shortage lasts; negative control: re-running every job that isn't green, which repeats a macOS job that ran and failed"
+}

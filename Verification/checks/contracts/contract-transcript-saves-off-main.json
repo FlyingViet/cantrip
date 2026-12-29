@@ -1,0 +1,37 @@
+{
+ "id": "contract-transcript-saves-off-main",
+ "summary": "persistTranscript hands its database work to the ordered background queue, message reads and the exit drain wait for it, and no thread queries the database while holding seqLock",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionPersistence.swift",
+   "snippets": [
+    "StateStore.shared.saveTranscriptInBackground(id) { [weak self] store in"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/State/StateStore+TranscriptSaves.swift",
+   "snippets": [
+    "guard !isCurrent else { return }",
+    "guard !database.ownsOpenTransaction() else { return }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/State/StateStore.swift",
+   "snippets": [
+    "loadSeqCounter(for: sessionID) return seqLock.withLock { seqCounters[sessionID] ?? 0 }",
+    "func flushAllStreamedText() { waitForTranscriptSaves()"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/HostServices.swift",
+   "snippets": [
+    "StateStore.shared.waitForTranscriptSaves() CrashRecovery.markCleanExit()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/HostServices.swift",
+  "old": "        StateStore.shared.waitForTranscriptSaves()\n",
+  "new": ""
+ }
+}

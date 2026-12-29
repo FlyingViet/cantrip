@@ -1,0 +1,6 @@
+{
+ "id": "contract-wait-hold-has-a-limit",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Upcoming's 15 s check offers every tab the work its waits held past the limit, and work that depends on a running wait has no limit"
+}

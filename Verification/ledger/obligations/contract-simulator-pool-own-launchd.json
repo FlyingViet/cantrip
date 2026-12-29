@@ -1,0 +1,6 @@
+{
+ "id": "contract-simulator-pool-own-launchd",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "The pool's one test for a simulator in use leaves out the simulator's own launchd, matched whole, and acquire and the cleanup both ask it"
+}

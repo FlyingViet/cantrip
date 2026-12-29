@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-adoption",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterAdoptionXCTests: the adoption protocol without a network: limits on wrong codes, one guess at a time, an edited offer, invitation or key refused, only the same subnet local, bounded frames, no code in the hello; each refusal beside an accepted run"
+}

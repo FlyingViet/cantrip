@@ -1,0 +1,6 @@
+{
+ "id": "fixture-relay-failover-home",
+ "tier": "REPLAY FIXTURE",
+ "exercises": "fixture",
+ "summary": "rejecting the backend the host launched for Home after a failover is forbidden; accepting it is allowed"
+}

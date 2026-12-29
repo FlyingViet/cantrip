@@ -1,0 +1,8 @@
+{
+ "id": "main-thread-stall-0334-cause-unproven",
+ "entry": "main-thread-stall-after-home-run-unnamed",
+ "kind": "missing proof",
+ "summary": "What blocked the main thread for 2.16 s at 3:34 AM on 2026-12-21 is likely, not proven, to be the blob scan that no longer runs there.",
+ "evidence": "2026-12-21: the stall's timing matches the blob-scan stalls; its stack sample does not show the scan.",
+ "closes_when": "Over 24 h on a host with this logging, no stall follows a finished Home run, or a main-work line names the step that caused one and it is fixed."
+}

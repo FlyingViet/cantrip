@@ -1,0 +1,7 @@
+{
+ "id": "single-device-settings-parity",
+ "classes": [
+  "SingleDeviceSettingsParityXCTests"
+ ],
+ "what": "a Mac with one device answers with exactly the Settings manifest recorded from the release before the Devices page (fresh and upgraded, this Mac and remote) plus one pinned section, Add a device; an added Cluster name field, another field in that section and the real Devices page all fail the same comparison"
+}

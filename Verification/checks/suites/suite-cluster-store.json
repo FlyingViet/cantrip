@@ -1,0 +1,8 @@
+{
+ "id": "suite-cluster-store",
+ "classes": [
+  "ClusterStoreXCTests",
+  "ClusterStoreSimulationXCTests"
+ ],
+ "what": "the replicated store's rules, one at a time and together in 1,000 random fault schedules: never two coordinators in one epoch, no write of an old one, nothing dispatched twice; each of four rules, taken away, breaks one of them"
+}

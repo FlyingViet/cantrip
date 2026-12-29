@@ -1,0 +1,8 @@
+{
+ "id": "context-checkpoints-saving-unmeasured",
+ "entry": "long-turn-context-checkpoints",
+ "kind": "external wait",
+ "summary": "The saving is a replay of one recorded day, not a measurement: about 20% fewer input tokens, with the five largest turns near 35% of the day (41% before). The handoff's target of under 25% is not expected from checkpoints alone, because a new session still starts from the system prompt and tools and the turns stay long.",
+ "evidence": "2026-12-20: cantrip telemetry turns --days 1 --json, 147 turns; the replay matched the recorded input within 5% before any ceiling was applied.",
+ "closes_when": "48 hours after an installed host has run with checkpoints on, cantrip telemetry turns --days 1 --json shows the five largest turns' share of input tokens and the failed-turn count against the 2026-12-20 baseline."
+}

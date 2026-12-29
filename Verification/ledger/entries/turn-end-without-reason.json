@@ -1,0 +1,19 @@
+{
+ "id": "turn-end-without-reason",
+ "title": "Backends said only that a turn finished or failed, so failover, limits, the queue and the clients had to read the error's wording to tell a usage limit, a refusal, a stop, a timeout, a denial and a crash apart",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-24, the new cases on the old adapters: BACKEND CONTRACT FAIL Codex reason.usageLimit: 0 reasons for the end (turnEnd), not one; every backend failed the same way. Broken implementation, caught: a usage limit mapped to a plain failure gives BACKEND CONTRACT FAIL Claude Code reason.usageLimit: the reason is unknown (You've hit your limit), not usageLimit. On the new code all 18 cases pass or are declared unsupported."
+ },
+ "obligations": [
+  "fixture-backend-contract",
+  "suite-backend-contract",
+  "suite-make-check"
+ ]
+}

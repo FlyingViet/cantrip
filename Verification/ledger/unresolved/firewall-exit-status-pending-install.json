@@ -1,0 +1,8 @@
+{
+ "id": "firewall-exit-status-pending-install",
+ "entry": "firewall-refused-exit-status",
+ "kind": "external wait",
+ "summary": "No installed host has the fix yet.",
+ "evidence": "2026-12-25: not in an installed build yet.",
+ "closes_when": "After an install, an unattended run of a personal agent runs a command with an unquoted echo exit=$?, and one inside another project's worktree is still refused."
+}

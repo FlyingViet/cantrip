@@ -1,0 +1,6 @@
+{
+ "id": "suite-approved-deletion",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ApprovedDeletionXCTests: through the real gate, a cleanup outside the tab's folder is refused without the card, asks once with every path and size, and after a yes the real command removes exactly those; a list changed after the card, one with a path that can't be shown as it is, and the command hidden in a script or a longer line ask nothing and remove nothing; the Watch has no Approve for a list it cuts"
+}

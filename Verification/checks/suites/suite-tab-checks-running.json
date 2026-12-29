@@ -1,0 +1,7 @@
+{
+ "id": "suite-tab-checks-running",
+ "classes": [
+  "TabChecksXCTests"
+ ],
+ "what": "a child's merge gate on a real repository marks the child and the parent it holds as Checks running while it runs, clears on failure and on a pass, and a retry's card shows the running state instead of the failure it replaces; one stopped at its time limit reads timed out, never failed, and waits for Try Again; a relaunch drops a stale running line"
+}

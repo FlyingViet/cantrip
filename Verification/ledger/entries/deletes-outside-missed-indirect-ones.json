@@ -1,0 +1,18 @@
+{
+ "id": "deletes-outside-missed-indirect-ones",
+ "title": "The rule against deleting outside a tab's folder looked only at paths standing in the command: a delete through xargs, a loop, a variable, find or a script file ran, and nothing let a cleanup the user had approved through",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-28: the new test failed on the code before with 1 of 32 denied. Replaying a week of agents' shell commands (44,248) through both: 48 denied before, 119 more now, 51 of those because the target can't be known. A second look on the same day found 28 lines that still ran (arrays, braces, find -s, xargs -0n 1, a script it couldn't read) and a Watch that offered Approve on a list it had cut; 24 of the 28 failed the test before the fix. The user chose the card that lists every path. Broken cards, caught by all 4 tests: a yes that repeats, a changed list accepted, a path that can't be shown accepted, and a second command on the same line."
+ },
+ "obligations": [
+  "suite-indirect-deletes",
+  "suite-approved-deletion"
+ ]
+}

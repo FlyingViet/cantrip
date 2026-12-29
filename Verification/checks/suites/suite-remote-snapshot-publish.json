@@ -1,0 +1,7 @@
+{
+ "id": "suite-remote-snapshot-publish",
+ "classes": [
+  "RemoteSnapshotPublishXCTests"
+ ],
+ "what": "a running server's snapshot publishes: 50 with an unchanged Home list encode nothing, both list variants are byte for byte what the main-actor route sends (and its tasks what the old code built), encoding is never on the main thread, no homeRevisions tick leaves before the list it names, a second of schedule calls stays within the cap and ends with the last state"
+}

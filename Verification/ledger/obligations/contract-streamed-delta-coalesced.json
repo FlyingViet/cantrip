@@ -1,0 +1,6 @@
+{
+ "id": "contract-streamed-delta-coalesced",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "text and thinking deltas append through the kept offset and mark the session for the turn's one publish; statusText notifies only when it changes; a private tab still leaves the hub at once"
+}

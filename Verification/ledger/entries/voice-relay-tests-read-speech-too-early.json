@@ -1,0 +1,17 @@
+{
+ "id": "voice-relay-tests-read-speech-too-early",
+ "title": "Two voice relay tests read what was spoken as soon as the client had the same words as text; the speech goes over its own connection and could arrive later (test only)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-23: testNearMeByVoiceWithoutALocationAsksAndNeverUsesTheMacsCity failed once in Cantrip CI (run 51214644744). Negative control seen: with the mock worker's speech held 0.3 s, the old tests fail on that line and in the food test, and the new ones pass."
+ },
+ "obligations": [
+  "suite-voice-displays"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-gate-busy-limit",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a light gate's limit is stretched by the Mac's load before it starts, and only a timeout, only in the light lane and only on a busy Mac puts it off"
+}

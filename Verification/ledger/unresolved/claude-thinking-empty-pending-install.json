@@ -1,0 +1,8 @@
+{
+ "id": "claude-thinking-empty-pending-install",
+ "entry": "claude-thinking-empty",
+ "kind": "external wait",
+ "summary": "The installed host still shows no thinking text from Claude Code.",
+ "evidence": "2026-12-23: not in an installed build yet.",
+ "closes_when": "After an install, a Claude Code turn with thinking shows its summary."
+}

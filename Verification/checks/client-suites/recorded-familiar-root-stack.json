@@ -1,0 +1,10 @@
+{
+ "id": "recorded-familiar-root-stack",
+ "what": "no Familiar view body in a Release archive has an oversized stack frame",
+ "needs": {
+  "familiar-stack-audit": [
+   "release-stack-audit",
+   "release-stack-audit-control"
+  ]
+ }
+}

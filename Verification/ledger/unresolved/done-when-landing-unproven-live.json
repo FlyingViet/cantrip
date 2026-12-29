@@ -1,0 +1,8 @@
+{
+ "id": "done-when-landing-unproven-live",
+ "entry": "done-when-before-landing",
+ "kind": "external wait",
+ "summary": "Not yet seen on real handoffs: the next child-tab handoffs on an installed host should end met once they land instead of staying not met. A child with no repository is matched only by commit hashes its replies name, in repositories under ~/Coding and ~/Projects; one that names none is not re-checked.",
+ "evidence": "2026-12-20: synthetic repositories only. Pending install.",
+ "closes_when": "A week after install, cantrip handoffs --days 7 shows no child-tab handoff graded not met only because its commits weren't on origin/main yet."
+}

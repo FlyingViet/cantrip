@@ -1,0 +1,6 @@
+{
+ "id": "contract-done-when-cards-survive-restart",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a restart restores Home's messages back to its cards still to be re-checked, not only the last few"
+}

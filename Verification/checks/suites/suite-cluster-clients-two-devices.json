@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-clients-two-devices",
+ "classes": [
+  "ClusterClientsTwoDevicesXCTests"
+ ],
+ "what": "over HTTP on two hosts: a client signs in on both with its key, and its removal ends its open stream and its passes on both while another client's stream goes on; a request forwarded to the other host needs its name"
+}

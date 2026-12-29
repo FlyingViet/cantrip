@@ -1,0 +1,19 @@
+{
+ "id": "contract-steering-test-adopts-its-tab",
+ "summary": "the remote steering test adds its tab the way the app does, and checks that a status changed on its own is served",
+ "clauses": [
+  {
+   "file": "Tests/SessionTabTests/CopilotSteeringTests.swift",
+   "snippets": [
+    "manager.adopt(chat)",
+    "chat.deliveryStatus = \"Status changed alone\"",
+    "try await waitUntilServed(\"Status changed alone\")"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Tests/SessionTabTests/CopilotSteeringTests.swift",
+  "old": "manager.adopt(chat)",
+  "new": "manager.sessions = [chat]"
+ }
+}

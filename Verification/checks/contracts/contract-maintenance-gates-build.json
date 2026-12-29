@@ -1,0 +1,18 @@
+{
+ "id": "contract-maintenance-gates-build",
+ "summary": "a rebuild or update asked for from a paired device runs the verification gate before it builds",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/RemoteMaintenance.swift",
+   "snippets": [
+    "try await command(\"/usr/bin/make\", [\"verify-gate\"], showOutput: true)",
+    "try await command(\"/usr/bin/make\", [\"app\"], showOutput: true)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/RemoteMaintenance.swift",
+  "old": "try await command(\"/usr/bin/make\", [\"verify-gate\"], showOutput: true)",
+  "new": ""
+ }
+}

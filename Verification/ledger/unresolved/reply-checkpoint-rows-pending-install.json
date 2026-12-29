@@ -1,0 +1,8 @@
+{
+ "id": "reply-checkpoint-rows-pending-install",
+ "entry": "raw-context-checkpoint-in-reply",
+ "kind": "external wait",
+ "summary": "No installed client shows the rows yet.",
+ "evidence": "2026-12-21: proven in tests and on the iPhone simulator only.",
+ "closes_when": "On an installed iPhone build, a long turn that passed a checkpoint shows one collapsed Checkpoint row."
+}

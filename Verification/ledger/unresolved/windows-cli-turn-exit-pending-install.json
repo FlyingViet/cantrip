@@ -1,0 +1,8 @@
+{
+ "id": "windows-cli-turn-exit-pending-install",
+ "entry": "windows-cli-turn-ends-before-exit",
+ "kind": "external wait",
+ "summary": "No installed Windows host build has the change yet.",
+ "evidence": "2026-12-21: on main only; no windows-v release cut.",
+ "closes_when": "A Windows host build with the change runs a long Claude Code turn on the Windows PC and its tab can be removed right after it finishes."
+}

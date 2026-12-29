@@ -1,0 +1,33 @@
+{
+ "id": "contract-home-search-off-write-connection",
+ "summary": "Home retrieval reads through the read connection, leaves blob cleanup to the background, and tab lists read the cached activity time",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/State/HomeFTS5Retrieval.swift",
+   "snippets": [
+    "store.syncHandoffsFTSIfNeeded(requireMaskingReady: true, pruneBlobs: .inBackground)",
+    "try? store.database.readQuery(",
+    "FROM memory_fts",
+    "try? store.database.readQuery(",
+    "FROM workspace_records_fts f",
+    "try? store.database.readQuery(",
+    "FROM handoffs_fts",
+    "try? store.database.readQuery(",
+    "FROM messages_fts m",
+    "store.database.cachedRowCount(of: table)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionPersistence.swift",
+   "snippets": [
+    "var lastActivityDate: Date? {",
+    "StateStore.shared.cachedSessionUpdatedAt(id)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/State/HomeFTS5Retrieval.swift",
+  "old": "pruneBlobs: .inBackground",
+  "new": "pruneBlobs: .inline"
+ }
+}

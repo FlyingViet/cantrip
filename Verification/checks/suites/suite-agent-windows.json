@@ -1,0 +1,7 @@
+{
+ "id": "suite-agent-windows",
+ "classes": [
+  "AgentWindowsXCTests"
+ ],
+ "what": "background windows with a scripted Mac: off until turned on at the Mac, refused while it is locked, opening and every action that does more than move around ask and name the exact target, a changed control, a password field and a blocked app are refused, Stop wins over a later yes, Act on my behalf never answers, and a paired client can see, show and stop windows but not open, act in or turn them on"
+}

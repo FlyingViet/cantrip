@@ -1,0 +1,7 @@
+{
+ "id": "suite-familiar-team-message-total",
+ "classes": [
+  "FamiliarTeamMessageTotalXCTests"
+ ],
+ "what": "Team room message totals outlive the 120-message trim and a reload"
+}

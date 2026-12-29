@@ -1,0 +1,6 @@
+{
+ "id": "diff-host-command-caller",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real CLIServer.resolveVerifiedCaller, given 666 process trees up to four deep, never takes a tab ID from below a command the host runs for itself, and otherwise takes the ID closest to the host, as the reference does"
+}

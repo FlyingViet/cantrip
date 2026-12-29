@@ -1,0 +1,8 @@
+{
+ "id": "unfinished-handoff-release-pending-install",
+ "entry": "unfinished-handoff-released-what-depends-on-it",
+ "kind": "external wait",
+ "summary": "No installed host holds the dependents of an unfinished handoff yet.",
+ "evidence": "2026-12-23: not in an installed build.",
+ "closes_when": "A host with this change is installed."
+}

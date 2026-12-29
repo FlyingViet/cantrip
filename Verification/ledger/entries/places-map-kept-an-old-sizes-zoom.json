@@ -1,0 +1,18 @@
+{
+ "id": "places-map-kept-an-old-sizes-zoom",
+ "title": "A places map that grew after its first layout (a chat row, a Duo opening) kept the zoom of its old size, so a city's places sat in one heap on a map of the region",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-22: FamiliarVoiceDisplayTests.testAPlacesMapFramesItsPinsAfterItsSizeChanges reads the region the real MKMapView shows. Before the fix a map that went from 60 to 370 pt showed 6.17 times the width of one opened at 370 pt, 200 to 370 pt 1.85 times and 370 to 900 pt 2.43 times; after it all are within 10%."
+ },
+ "obligations": [
+  "contract-places-map-fits-its-new-size",
+  "recorded-familiar-places-map"
+ ]
+}

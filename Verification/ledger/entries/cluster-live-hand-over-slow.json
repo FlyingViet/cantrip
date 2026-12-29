@@ -1,0 +1,18 @@
+{
+ "id": "cluster-live-hand-over-slow",
+ "title": "After a live hand-over the old main device went on coordinating for up to half a minute, because it counted the standby's closed connection as still waiting",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "Windows pending install",
+  "evidence": "2026-12-25: the Windows host took about 26 s to step down. tests/cluster-standby-hosts.test.ts now allows 15 s and fails without the change. The Mac host had the same rule; ClusterStandbyTwoDevicesXCTests hands over live and allows 15 s."
+ },
+ "obligations": [
+  "contract-standby-hang-up-is-noticed",
+  "suite-cluster-standby-two-devices"
+ ]
+}

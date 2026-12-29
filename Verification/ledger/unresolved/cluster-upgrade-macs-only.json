@@ -1,0 +1,8 @@
+{
+ "id": "cluster-upgrade-macs-only",
+ "entry": "cluster-upgrade",
+ "kind": "open gap",
+ "summary": "A Windows host and a Linux member are listed with how to update them, not upgraded.",
+ "evidence": "docs/cluster.md, Upgrade every device.",
+ "closes_when": "A Windows device installs an approved Windows build through the same rollout, or the owner decides it stays with its installer."
+}

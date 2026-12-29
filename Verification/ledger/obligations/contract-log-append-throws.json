@@ -1,0 +1,6 @@
+{
+ "id": "contract-log-append-throws",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Log.swift and the crash watcher append with seekToEnd / write(contentsOf:), and a failed write is dropped and reported instead of raised"
+}

@@ -1,0 +1,7 @@
+{
+ "id": "suite-stream-append",
+ "classes": [
+  "StreamAppendXCTests"
+ ],
+ "what": "a reply being revealed edits only the end of the text storage, and the kept measuring stacks give the sizes of a fresh layout at every frame"
+}

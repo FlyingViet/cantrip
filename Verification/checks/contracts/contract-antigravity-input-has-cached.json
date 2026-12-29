@@ -1,0 +1,18 @@
+{
+ "id": "contract-antigravity-input-has-cached",
+ "summary": "Antigravity's usage event adds the cached part to the input it reports",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Backends/AntigravityBackend.swift",
+   "snippets": [
+    "inputTokens: deltaInput + deltaCached,",
+    "cachedInputTokens: deltaCached,"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Backends/AntigravityBackend.swift",
+  "old": "inputTokens: deltaInput + deltaCached,",
+  "new": "inputTokens: deltaInput,"
+ }
+}

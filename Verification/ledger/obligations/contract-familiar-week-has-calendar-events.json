@@ -1,0 +1,6 @@
+{
+ "id": "contract-familiar-week-has-calendar-events",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Familiar fetches the Mac's calendar and hands its events to This week, with a note when they can't be read; the Mac never asks for access for it"
+}

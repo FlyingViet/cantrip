@@ -1,0 +1,8 @@
+{
+ "id": "away-tabs-missing-from-surfaces-pending-install",
+ "entry": "away-tabs-missing-from-surfaces",
+ "kind": "external wait",
+ "summary": "No installed build has the change, and the broken variants were run against the tests by hand, not in the gate.",
+ "evidence": "2026-12-23: with the four breaks ready had no device, the card was never listed, another tab could pause it, and a pinned tab answered read, ask and reply; the finished code passes.",
+ "closes_when": "The Mac that runs the cluster has a build with the change and its cantrip tab list names the device of a tab that runs elsewhere, and the gate runs a control in which away tabs aren't merged."
+}

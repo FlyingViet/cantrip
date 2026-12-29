@@ -1,0 +1,17 @@
+{
+ "id": "placed-tab-restored-as-offline",
+ "title": "After Cantrip restarted, a tab that runs on another device was listed as offline even when that device was already connected, until the device sent something new",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: ClusterTwoDevicesXCTests.testAPlacedTabSurvivesTheCoordinatorsRestart timed out once in Cantrip CI (run 51312063256) with the device connected. It now compares the restored entry with the connection in the same main-thread turn."
+ },
+ "obligations": [
+  "suite-cluster-two-devices"
+ ]
+}

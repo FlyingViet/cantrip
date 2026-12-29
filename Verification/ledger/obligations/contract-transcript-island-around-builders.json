@@ -1,0 +1,6 @@
+{
+ "id": "contract-transcript-island-around-builders",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "ChatView and MacHomeChatView build the transcript inside ChatTranscriptIsland with .equatable(), keyed on the values the transcript shows"
+}

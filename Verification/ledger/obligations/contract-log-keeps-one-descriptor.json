@@ -1,0 +1,6 @@
+{
+ "id": "contract-log-keeps-one-descriptor",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "LogWriter's default append is a KeptLogFile: O_APPEND, O_CREAT without O_TRUNC, reopened when the path's device or inode differs"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "done-when-local-grader-has-no-server",
+ "entry": "done-when-unchecked-when-routers-out-of-quota",
+ "kind": "open gap",
+ "summary": "The fallback grades only when a local model server is reachable; none was on 2026-12-21, so a check still ends unchecked, saying why, when every cloud router fails. A small model also misses finished work often.",
+ "evidence": "2026-12-21: Replayed on 28 real handoffs of 2026-12-21 against Claude Sonnet's verdicts: gemma-4-e4b (Q4) agreed on 13, called 3 finished ones not met, called no unfinished one met, and gave no usable verdict on 12 (its quotes weren't verbatim).",
+ "closes_when": "doneWhenLocalURL and doneWhenLocalModel name a running server on the host, and a check graded by it appears in a handoff's history."
+}

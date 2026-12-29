@@ -1,0 +1,6 @@
+{
+ "id": "suite-fuzz-child-tab-merge",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ChildTabMergeFuzzXCTests (seeded state-machine fuzz with shrinking)"
+}

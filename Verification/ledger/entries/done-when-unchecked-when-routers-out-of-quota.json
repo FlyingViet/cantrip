@@ -1,0 +1,18 @@
+{
+ "id": "done-when-unchecked-when-routers-out-of-quota",
+ "title": "With every cloud router at its quota, finished handoffs were left unchecked. A model on the user's own server now grades last, under the same evidence and approval rules, and the card says so (fix)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: in no installed host build yet. DoneWhenGradingXCTests pass. Negative controls seen: with the fallback off, testTheLocalModelGradesWhenEveryCloudRouterFails ends with every router failed; with the host check off, testTheLocalGraderIsNeverACloudService accepts a public server; with the answer's schema dropped and mixed answers read as before, testTheLocalModelIsHeldToTheAnswersShape and testTheLocalModelsMissingProofOutweighsAReasonToWait fail. Replayed on 28 real handoffs of 2026-12-21 against Claude Sonnet's verdicts: gemma-4-e4b (Q4) agreed on 13, called 3 finished ones not met, called no unfinished one met, and gave no usable verdict on 12 (its quotes weren't verbatim)."
+ },
+ "obligations": [
+  "suite-done-when-grading",
+  "contract-done-when-local-grader-is-local"
+ ]
+}

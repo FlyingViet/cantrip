@@ -1,0 +1,6 @@
+{
+ "id": "contract-individual-quota-rule",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "isLimitError keeps the quota-wording rule"
+}

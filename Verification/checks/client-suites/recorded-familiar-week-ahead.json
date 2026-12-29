@@ -1,0 +1,9 @@
+{
+ "id": "recorded-familiar-week-ahead",
+ "what": "Coming up keeps only one-off tasks, and the week places its reminders and calendar events on each day they cover",
+ "needs": {
+  "familiar-tests": [
+   "FamiliarWeekAheadTests"
+  ]
+ }
+}

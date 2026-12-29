@@ -1,0 +1,6 @@
+{
+ "id": "suite-mcp-shared-process",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "MCPSharedProcessXCTests: six sessions of one local tool server use one process on a cluster's device and six without a cluster; each answer goes to the session that asked, a server that stops is reported and started again, a one-caller server takes calls in turn, and private or per-device servers are never shared"
+}

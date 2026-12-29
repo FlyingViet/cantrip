@@ -1,0 +1,18 @@
+{
+ "id": "smart-tier-routing-bypassed-on-almost-every-turn",
+ "title": "Smart tier routing was on but routed 0 of 593 turns in 7 days: automated turns (handoffs, child tabs, scheduled steps) were skipped outright, every child tab copied its parent's concrete model as if the owner had pinned it, an unpinned tab on a concrete default model had no tier to route, and a model at its own usage limit went to another backend before routing could pick a sibling on the same one",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: SmartTierRoutingXCTests pass (4 tests). Negative control seen: with isOwnerPinnedModel ignoring the inherited flag, 6 assertions fail in 2 tests (the child-tab turn stays on its inherited model, unrouted). The installed host still has the old router (parent tab's deploy hold)."
+ },
+ "obligations": [
+  "suite-smart-tier-routes-unpinned",
+  "contract-smart-tier-inherited-pin-not-owner-pin"
+ ]
+}

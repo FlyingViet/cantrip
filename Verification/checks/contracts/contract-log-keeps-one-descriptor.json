@@ -1,0 +1,20 @@
+{
+ "id": "contract-log-keeps-one-descriptor",
+ "summary": "the log writer appends through a kept O_APPEND descriptor that is reopened when the path names another file, and never truncates",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Log.swift",
+   "snippets": [
+    "final class KeptLogFile {",
+    "if descriptor < 0 || !found || onDisk.st_dev != device || onDisk.st_ino != inode { onDisk = try open(url) }",
+    "Darwin.open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)",
+    "let kept = append == nil ? KeptLogFile() : nil"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Log.swift",
+  "old": "O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC",
+  "new": "O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC"
+ }
+}

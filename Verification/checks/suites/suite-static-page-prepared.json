@@ -1,0 +1,7 @@
+{
+ "id": "suite-static-page-prepared",
+ "classes": [
+  "RemoteStaticPageXCTests"
+ ],
+ "what": "GET / and /familiar on a running server answer with the page made once, its entity tag, and 304 for a client that holds it"
+}

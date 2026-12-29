@@ -1,0 +1,20 @@
+{
+ "id": "steering-notes-lost-at-checkpoint",
+ "title": "A steering note sent while a tab was writing a checkpoint went away with the old session: three were lost in one day, and nothing showed it",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-23: three real notes went out while a checkpoint was being written and existed only in the session it replaced (host log). The new tests on the old code: 2 of 2 fail (the note is missing from the fresh context; tab read doesn't show it); on the new code all 8 pass, also six runs at once. Broken implementations, each caught: notes not carried into the new context, unread notes not queued at the turn's end, a receipt taken from the call already running (missed at first; the test now covers more text from that call). The model finds the loss in 4 states. The Windows host's test fails with its old session manager. Claude Code 2.1.356 reports when it starts on a message sent to its input, which is where 'read' comes from; other backends are inferred from the next model call."
+ },
+ "obligations": [
+  "tlc-SteeringNoteDelivery",
+  "exec-spec-SteeringNoteDelivery",
+  "suite-steering-notes",
+  "contract-steering-notes-carried"
+ ]
+}

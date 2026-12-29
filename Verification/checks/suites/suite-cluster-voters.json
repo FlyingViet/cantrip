@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-voters",
+ "classes": [
+  "ClusterVotersXCTests"
+ ],
+ "what": "who votes and how that changes, one step at a time, as the Windows host and the witness answer from the same file; a list its coordinator didn't sign, or changed on the way, is refused"
+}

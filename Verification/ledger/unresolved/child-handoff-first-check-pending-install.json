@@ -1,0 +1,8 @@
+{
+ "id": "child-handoff-first-check-pending-install",
+ "entry": "child-handoff-checked-before-its-commits-landed",
+ "kind": "external wait",
+ "summary": "No installed host waits for a child's commits to land before the first check yet; the first-pass rate over 72 hours after the install is not measured.",
+ "evidence": "2026-12-23: not in an installed build.",
+ "closes_when": "A host with this change is installed and `cantrip telemetry` shows a first-pass rate above 21% over the next 72 hours."
+}

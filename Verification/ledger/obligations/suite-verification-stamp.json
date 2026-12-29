@@ -1,0 +1,6 @@
+{
+ "id": "suite-verification-stamp",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "VerificationStampXCTests: the restart gate's embedded-stamp check and logged override"
+}

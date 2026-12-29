@@ -1,0 +1,6 @@
+{
+ "id": "suite-storage-upkeep-xcrun-off-main",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "StorageUpkeepMainThreadXCTests: the real free-space check (StorageUpkeepStatus.checkFreeSpace) looks for simctl zero times on the main thread, and each real cleanup looks once off it, so Xcode being installed or removed is still noticed"
+}

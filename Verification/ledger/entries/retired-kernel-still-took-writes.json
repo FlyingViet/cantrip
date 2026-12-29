@@ -1,0 +1,20 @@
+{
+ "id": "retired-kernel-still-took-writes",
+ "title": "A write that reached a main device in the instant it stepped down was acknowledged on the kernel it had just deleted, and was lost",
+ "refs": {
+  "handoffs": [],
+  "commits": [
+   "5a7b9463"
+  ]
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-29: the kernel was looked up under one lock and written to under the next, and it could be retired in between; SQLite takes writes to a deleted file. Found by CI (4 of 60 rounds). Here, 4 runs at a time at background priority: without the fix 429 of 12,000 rounds lost a write and 2 of 3,000 a join, with it 0 of 6,000 and 0 of 3,000. Without the check in authenticate, a request on a kernel found before the step-down is not refused as no-cluster."
+ },
+ "obligations": [
+  "suite-cluster-host",
+  "contract-kernel-looked-up-under-its-lock"
+ ]
+}

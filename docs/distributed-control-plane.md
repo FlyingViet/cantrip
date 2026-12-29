@@ -124,7 +124,7 @@ spike confirms them on real devices. Everything else is a proposal.
   device already on hand. Shared usage limits are tracked once for the cluster
   so two devices do not burn the same quota blindly.
 - **Failures become gates.** Each phase adds model-checked or replayed
-  obligations to `Verification/ledger.json`, as `AGENTS.md` requires.
+  obligations to `Verification/ledger/`, as `AGENTS.md` requires.
 - **Parity.** Wire contracts are defined once with fixtures that both the Swift
   host and the TypeScript host replay.
 
@@ -1650,7 +1650,7 @@ What exists today, and where it differs, is under [phase 5](#phase-5-rolling-upg
 
 Each phase ships and is useful alone. No phase requires a later one. Every phase
 ends with the single-device gate still passing, both hosts passing the same
-fixtures, and its new obligations recorded in `Verification/ledger.json` with a
+fixtures, and its new obligations recorded in `Verification/ledger/` with a
 negative control.
 
 Sizes are relative to each other, not estimates of time.
@@ -2439,7 +2439,7 @@ store. This is checked by the gate in [section 19.7](#197-which-phase-delivers-w
 | **4** | The Apple Watch internet route, the OpenAI-compatible API and other services become services with requirements; their settings move from a device page to a service page ("Runs on: any device with …"). |
 | **5** | Upgrade, Pause, Resume and Abort on the Devices page; a version column; skipped devices under a hold. |
 
-**Gate: `single-device-settings-parity`** (added to `Verification/ledger.json` in
+**Gate: `single-device-settings-parity`** (added to `Verification/ledger/` in
 phase 1 and kept in every later phase, on both hosts). On a fresh single-device
 install and on a sanitized fixture of today's configuration upgraded in place,
 it fails if:

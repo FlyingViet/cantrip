@@ -1,0 +1,18 @@
+{
+ "id": "recorded-client-redraws",
+ "what": "typing, back swipes and unchanged values don't rebuild transcript or rows",
+ "needs": {
+  "ios-tests": [
+   "CantripPublishedValueTests",
+   "ChatTranscriptCachesTests",
+   "CantripTabRowContentTests"
+  ],
+  "mac-home-tests": [
+   "CantripPublishedValueTests",
+   "ChatTranscriptCachesTests",
+   "CantripTabRowContentTests",
+   "MacTranscriptIslandTests",
+   "MacBackSwipeHolderTests"
+  ]
+ }
+}

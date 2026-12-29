@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-kernel",
+ "classes": [
+  "ClusterKernelXCTests"
+ ],
+ "what": "join refusals (each with its accepted control), 10,000 seeded placements with no rule broken, a Linux member that never gets private, signing, simulator or AI-session work, the project's device preferred unless another has much more room, drain, remove, lease generations, deploy-hold scopes, secret scope and rollback, signed settings and the kernel file holding no plaintext"
+}

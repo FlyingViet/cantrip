@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-voters-two-devices",
+ "classes": [
+  "ClusterVotersTwoDevicesXCTests"
+ ],
+ "what": "two hosts and a real witness with the real store: the others go on by themselves when the main device or the witness is lost, and nothing acknowledged is"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "trace-failover-kernel",
+ "tier": "TRACE CONFORMANCE",
+ "exercises": "real-code",
+ "summary": "seeded runs of the real classifier, limit tracker, fallback picker and empty-turn check stay inside BackendFailoverLifecycle"
+}

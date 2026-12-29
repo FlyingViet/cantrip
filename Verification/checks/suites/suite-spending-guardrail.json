@@ -1,0 +1,7 @@
+{
+ "id": "suite-spending-guardrail",
+ "classes": [
+  "SpendingGuardrailXCTests"
+ ],
+ "what": "approval before spending, through the compiled policy: text, searches, paths and git commands with a payment word don't ask, though the word alone finds each of them; payment programs, scripts and requests ask, also in bash -c, env, pipes, substitutions, variables and files that are run; look-up tools don't ask"
+}

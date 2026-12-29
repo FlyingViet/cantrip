@@ -1,0 +1,6 @@
+{
+ "id": "contract-windows-hook-test-no-clock",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the Windows client's agy hook test gets its six answers from the installed helper inside the test process, and its one real process start has no time limit; the hook engine test and the checkpointed turns, which start several real processes in a row, end by each step's own limit"
+}

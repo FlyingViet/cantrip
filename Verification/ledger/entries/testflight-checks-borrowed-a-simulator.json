@@ -1,0 +1,17 @@
+{
+ "id": "testflight-checks-borrowed-a-simulator",
+ "title": "The TestFlight job's launch and streaming checks never leased a simulator: they used whichever one was already open, and two uploads were refused over a black launch seen only on that one",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-23: runs 51349340195 and 51356298708 logged 'using simulator', not 'leased'. The second recording is black for 4.9 s from the launch, before the app's first frame, with the app sideways. The same commit passed three times on leased simulators with no black launch."
+ },
+ "obligations": [
+  "suite-make-check"
+ ]
+}

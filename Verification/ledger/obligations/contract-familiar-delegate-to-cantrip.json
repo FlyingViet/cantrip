@@ -1,0 +1,6 @@
+{
+ "id": "contract-familiar-delegate-to-cantrip",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Familiar's handoff to Cantrip's ID goes to dispatchToCantrip as an agent-style handoff; other non-agent targets from Familiar stay refused"
+}

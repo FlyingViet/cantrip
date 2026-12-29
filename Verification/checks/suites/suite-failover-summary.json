@@ -1,0 +1,7 @@
+{
+ "id": "suite-failover-summary",
+ "classes": [
+  "FailoverSummaryXCTests"
+ ],
+ "what": "a resumed run that fails again on its only backend shows that backend's error"
+}

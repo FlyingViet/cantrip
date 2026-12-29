@@ -1,0 +1,18 @@
+{
+ "id": "familiar-redesign-client",
+ "title": "Familiar is Suggestions, Dashboard and Companion with no island: approved cards show their outcome, the dashboard shows only real Home records with honest empty and unavailable states and no account numbers or booking codes, and Edit needs the Mac's support (behaviour change: Familiar redesign)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-20: client code on feature/familiar-companion. CantripFamiliarTests 33/33 pass on the pool iPhone simulator (FamiliarCompanionTests: outcome resolver, redaction incl. hyphenated and labelled numbers, dashboard tiles, Home status line). Negative control seen: with redaction needing 40+ digits and run matching taking any past run, 5 assertions in 3 FamiliarCompanionTests fail. FamiliarSectionsUITests drove Home, Suggestions, Dashboard and Companion against the paired Mac on loopback. In no installed Familiar build yet."
+ },
+ "obligations": [
+  "contract-familiar-edit-needs-host-support",
+  "recorded-familiar-companion"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "id": "diff-space-publishing-tab-is-not-home",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the same recording: an allowed tab is refused a delete, a pin change and an owner change, alone or with a page, as the reference decides"
+}

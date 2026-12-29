@@ -1,0 +1,21 @@
+{
+ "id": "familiar-approve-edit-dismiss",
+ "title": "Familiar's suggestion cards: Approve starts the work (with the user's edited prompt when they changed it, only for ask/createSpace), Dismiss keeps the topic out for a week, and the Scout may suggest anything but works only after approval (behaviour change: Familiar redesign)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-20: HomeSuggestions.accept takes an edited prompt and the list reports supportsEditedApproval; the Scout prompt's default scope is anything from any source Home reads. Negative controls seen: with the edit dropped in accept, FamiliarApprovalXCTests.testEditedPromptIsWhatTheApprovedSuggestionCarries fails and 4 recorded decisions disagree with the reference; the pre-Edit reference disagrees with 15 of 20 recorded decisions. A card already approved or dismissed is refused (409) on a second approval; with that status check removed, testAnApprovedOrDismissedCardCannotBeApprovedAgain fails and both repeat approvals disagree with the reference. Finance and message cards, and cards without the flag, are private (push redacted); with the old `private ?? false` restored, 3 of 5 recorded privacy decisions disagree with the reference. Not in an installed host or Familiar build yet."
+ },
+ "obligations": [
+  "diff-familiar-approval-decisions",
+  "diff-familiar-reapproval-refused",
+  "diff-familiar-suggestion-private-by-default",
+  "suite-familiar-approvals",
+  "contract-familiar-approve-route-passes-edit"
+ ]
+}

@@ -1,0 +1,8 @@
+{
+ "id": "waiting-prompts-pending-install",
+ "entry": "waiting-prompts-only-in-the-transcript",
+ "kind": "external wait",
+ "summary": "Not installed: no Mac runs this host and no device has the matching client. Never tried with a real prompt. A Windows host doesn't list its prompts: Live there still has only a row that opens the tab.",
+ "evidence": "2026-12-26: host, web, Windows and shared client tests, and a simulator UI test against fixture prompts.",
+ "closes_when": "With the host and clients installed, the owner answers a tab's question and a child tab's button from Live on the iPhone."
+}

@@ -1,0 +1,6 @@
+{
+ "id": "tlc-MCPRelayIdentity",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "TLC: every legitimate backend hello is accepted; terminals, other tabs and impersonated siblings are rejected"
+}

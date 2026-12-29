@@ -1,0 +1,18 @@
+{
+ "id": "hosted-swift-rejects-self-shadow",
+ "title": "The host didn't compile on GitHub's Macs: TabPlacements.merge read `notes` in the closure whose result it named `notes`, which Swift 6.3.3 there can't compile and Swift 6.4 on the build Macs can",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-22: both macOS jobs of Cantrip CI stopped on that line (run 51197737724). Negative control seen: with the line put back, make check reports swift-self-shadow on it and nothing else in the repository."
+ },
+ "obligations": [
+  "suite-make-check",
+  "suite-cluster-two-devices"
+ ]
+}

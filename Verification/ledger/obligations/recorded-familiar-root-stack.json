@@ -1,0 +1,6 @@
+{
+ "id": "recorded-familiar-root-stack",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "no Familiar view body in a Release archive has an oversized stack frame: a finished pass of familiar-stack-audit for these very client sources"
+}

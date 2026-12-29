@@ -1,0 +1,18 @@
+{
+ "id": "done-when-contradictory-verdict-filed-as-undecided",
+ "title": "A Done when verdict that said at once that proof is missing and that it waits for something was filed as undecided instead of being asked for again: 70 of 223 not-met results in a week",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: 70 of the 223 not-met results of 7 days were verdicts that named missing proof and something to wait for at once; 20 of the 29 first checks of the top cause were such verdicts. Negative control: on the code before the fix both new tests in DoneWhenEvidenceXCTests fail (one checker call instead of two, result unchecked)."
+ },
+ "obligations": [
+  "suite-done-when-evidence",
+  "contract-contradictory-verdict-asked-again"
+ ]
+}

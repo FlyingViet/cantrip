@@ -1,0 +1,8 @@
+{
+ "id": "familiar-chat-opened-blank-outside-stamp",
+ "entry": "familiar-chat-opened-blank",
+ "kind": "external wait",
+ "summary": "Not seen yet on the owner's phone.",
+ "evidence": "2026-12-23: recorded-familiar-chat-opens is in the stamp. FamiliarLiveVoiceUITests, which swipes with real touches, isn't recorded.",
+ "closes_when": "The owner's installed build no longer opens Chat blank."
+}

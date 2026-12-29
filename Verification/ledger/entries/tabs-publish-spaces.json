@@ -1,0 +1,21 @@
+{
+ "id": "tabs-publish-spaces",
+ "title": "A project tab the owner allows publishes Spaces itself (behaviour change: only Home's block could, and finished Spaces waited for a relay that kept being dropped)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-22: `cantrip space publish` run by the built binary as an allowed tab changes the stored page revision; the same call from another tab, a delete, a pin change and a page outside the folder are refused. Negative control seen: with the permission check, the tab's own limits and the link check removed, 4 of 7 HomeSpacePublishingXCTests fail and 16 of 90 recorded decisions disagree with the reference. Second negative control: with the permission route allowing a tab on the pairing token alone, testAllowingATabTakesAYesOnTheMacsScreenAndRemovingDoesNot fails. In no installed build yet."
+ },
+ "obligations": [
+  "diff-space-publishing-needs-permission",
+  "diff-space-publishing-tab-is-not-home",
+  "diff-space-publishing-confined",
+  "suite-space-publishing",
+  "suite-host-fast"
+ ]
+}

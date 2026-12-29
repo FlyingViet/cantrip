@@ -1,0 +1,8 @@
+{
+ "id": "familiar-redesign-client-outside-stamp",
+ "entry": "familiar-redesign-client",
+ "kind": "external wait",
+ "summary": "No approved suggestion's outcome has been seen on a device.",
+ "evidence": "2026-12-23: recorded-familiar-companion is in the stamp. The outcome resolver, redaction, dashboard tiles and status line are proven; layouts are checked only by FamiliarSectionsUITests, which isn't recorded.",
+ "closes_when": "An installed build shows an approved suggestion's outcome on a device."
+}

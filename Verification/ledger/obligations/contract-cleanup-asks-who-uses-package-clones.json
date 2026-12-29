@@ -1,0 +1,6 @@
+{
+ "id": "contract-cleanup-asks-who-uses-package-clones",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the cleanup asks who uses a checkout's SwiftPM folder before removing it, clones are repaired to use their own files, and gate runs restore packages first"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-upgrade",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterUpgradeXCTests: the rollout's steps equal the Windows host's fixture, a Linux member that has the build says so and is no proof for a Mac, no voter restarts without a majority left, the approval has to be signed, and a device hears how an earlier or stopped rollout ended; negative control: without the majority check two tests fail"
+}

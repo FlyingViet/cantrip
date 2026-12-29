@@ -1,0 +1,6 @@
+{
+ "id": "suite-familiar-hands-off-to-cantrip",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "SpecialistAgentsXCTests: a Familiar cantrip-delegate to Cantrip runs as a Cantrip Home turn and its answer comes back only to Familiar as a card; Familiar to a project tab or coding agent stays 403"
+}

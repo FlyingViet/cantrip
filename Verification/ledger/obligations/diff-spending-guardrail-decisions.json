@@ -1,0 +1,6 @@
+{
+ "id": "diff-spending-guardrail-decisions",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real compiled policy asks for each of 54 commands labelled as able to spend and for none of 24 labelled harmless; the rule before, a payment word anywhere, asks for the harmless ones too"
+}

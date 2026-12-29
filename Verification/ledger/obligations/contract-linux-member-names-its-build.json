@@ -1,0 +1,6 @@
+{
+ "id": "contract-linux-member-names-its-build",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the Linux member's build is written into the program when it is made, which stops without a name for it, and its probe carries it; the packaged program's test reads it back"
+}

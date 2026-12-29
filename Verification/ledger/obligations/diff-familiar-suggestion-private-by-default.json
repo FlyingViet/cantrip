@@ -1,0 +1,6 @@
+{
+ "id": "diff-familiar-suggestion-private-by-default",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real HomeSuggestions makes finance and message cards private whatever the Scout flags, and a card without the flag private, as the reference does, so the widened Scout can't leak those details through a push"
+}

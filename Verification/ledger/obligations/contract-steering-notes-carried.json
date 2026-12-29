@@ -1,0 +1,6 @@
+{
+ "id": "contract-steering-notes-carried",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the context switch takes the turn's notes along before the old session goes, and the end of a turn queues the unread ones"
+}

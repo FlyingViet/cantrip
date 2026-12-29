@@ -1,0 +1,6 @@
+{
+ "id": "trace-cluster-lease",
+ "tier": "TRACE CONFORMANCE",
+ "exercises": "real-code",
+ "summary": "seeded runs of the real lease, takeover and kernel commit, with lost and late answers, crashes and cut-off devices, stay inside CoordinatorLease"
+}

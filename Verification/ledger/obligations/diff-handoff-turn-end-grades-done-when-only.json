@@ -1,0 +1,6 @@
+{
+ "id": "diff-handoff-turn-end-grades-done-when-only",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "for 4 composed briefs the real turn-end check's criteria are doneWhen alone, with the later proofs named to the checker as not part of it and listed for the tab, as the reference says"
+}

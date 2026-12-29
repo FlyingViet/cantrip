@@ -1,0 +1,6 @@
+{
+ "id": "contract-no-ui-smoothness-gate",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the gates file, its scheduling, the Makefile and the TestFlight workflow name no UI smoothness gate, and no UI test file is one; each removed piece put back is found"
+}

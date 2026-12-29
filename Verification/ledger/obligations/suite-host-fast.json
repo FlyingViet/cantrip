@@ -1,0 +1,6 @@
+{
+ "id": "suite-host-fast",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "make test-host-fast: the small host suites Cantrip CI runs, each compiled from its own list of sources, the web client's checks, and the command routing test: every command the app handles reaches it through the cantrip script"
+}

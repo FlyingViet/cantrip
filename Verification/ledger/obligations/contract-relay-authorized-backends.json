@@ -1,0 +1,6 @@
+{
+ "id": "contract-relay-authorized-backends",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "authenticatePeer reads the tab's authorized set and treats a stamp as the caller's only identity"
+}

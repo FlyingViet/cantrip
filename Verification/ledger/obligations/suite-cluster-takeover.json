@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-takeover",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterTakeoverXCTests: a phone that may approve, or the owner at the standby, lets it take over, only after two missed answers of the main device; a device without a copy offers nothing; an approval that is unsigned, changed, late, older, for another device, by another phone or by the standby itself is refused; a removal only the phone knew of comes along; an app that knew only the old main device believes the new one by the grant it shows; a phone removed that way gets no more alerts; a standby that hangs up no longer counts as heard; a voter reports for itself only. Seen failing with the takeover allowed while the main device answers, for any phone, or from another device's page, with the hang-up ignored, with alerts kept for a removed phone, and with a voter believed about another"
+}

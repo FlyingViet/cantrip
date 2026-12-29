@@ -1,0 +1,6 @@
+{
+ "id": "tlc-SSERemoteOwner",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "TLC: whichever device runs a tab when a client reconnects, after a move or from the copy of a lost one, a live client has exactly the tab's events, each once"
+}

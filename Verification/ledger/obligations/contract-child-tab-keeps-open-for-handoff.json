@@ -1,0 +1,6 @@
+{
+ "id": "contract-child-tab-keeps-open-for-handoff",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a child tab with nothing to merge closes only without a reason to stay open, an unconfirmed handoff is one, and handoff changes are looked at so that a met one lets it close"
+}

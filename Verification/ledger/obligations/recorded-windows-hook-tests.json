@@ -1,0 +1,6 @@
+{
+ "id": "recorded-windows-hook-tests",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "the Windows hook engine and helper tests: a finished pass of windows-tests for these very client sources"
+}

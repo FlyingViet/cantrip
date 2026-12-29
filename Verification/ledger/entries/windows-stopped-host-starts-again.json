@@ -1,0 +1,18 @@
+{
+ "id": "windows-stopped-host-starts-again",
+ "title": "A Windows host that was stopped while a check-in was on its way started its member again when the answer came, so two copies of one device could run",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "Windows pending install",
+  "evidence": "2026-12-25: found while two copies of one test host ended each other's store. tests/cluster-standby-hosts.test.ts ('a heartbeat that is answered after Cantrip stopped starts nothing again') answers a held check-in after the host closed; without the change the member runs again and the test fails."
+ },
+ "obligations": [
+  "contract-windows-stopped-host-stays-stopped",
+  "suite-make-check"
+ ]
+}

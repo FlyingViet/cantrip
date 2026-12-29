@@ -1,0 +1,17 @@
+{
+ "id": "duo-compiled-out-by-newer-xcode",
+ "title": "A build with Xcode 27.3 compiled every iPhone Duo feature out without a warning, because the flag was switched on per SDK version (27.1 and 27.2 by name)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-20: with Xcode 27.3 (27C47), xcodebuild -showBuildSettings -sdk iphoneos and -sdk iphonesimulator on the generated Hermes and CantripFamiliar projects list AGENTGATEWAY_DUO_SDK in SWIFT_ACTIVE_COMPILATION_CONDITIONS, and the Watch target does not. No TestFlight build has been made from the fixed sources."
+ },
+ "obligations": [
+  "diff-duo-sdk-build-settings"
+ ]
+}

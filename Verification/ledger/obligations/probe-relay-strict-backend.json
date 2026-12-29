@@ -1,0 +1,7 @@
+{
+ "id": "probe-relay-strict-backend",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "probe": true,
+ "summary": "probe of an open question: would the relay also pass the stricter rule (a stamped backend must be one the registry holds for that tab)?"
+}

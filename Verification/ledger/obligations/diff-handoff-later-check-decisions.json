@@ -1,0 +1,6 @@
+{
+ "id": "diff-handoff-later-check-decisions",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real later check, over 73 verdicts, turns a proof to met only when confirmed with a quote, to failed only on an observed failure with its quote, and otherwise leaves it waiting, as the reference does"
+}

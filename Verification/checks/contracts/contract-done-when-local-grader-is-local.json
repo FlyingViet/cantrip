@@ -1,0 +1,20 @@
+{
+ "id": "contract-done-when-local-grader-is-local",
+ "summary": "the local Done when grader refuses a server that isn't the user's own, and cloud models, before any request",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CantripHomeDoneWhenLocal.swift",
+   "snippets": [
+    "guard PrivacyHostCheck.problem(with: baseURL) == nil else {",
+    "guard !PrivateLocalConfiguration.isCloudModel(model) else {",
+    "return (baseURL, model)",
+    "let local = try localGrader()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CantripHomeDoneWhenLocal.swift",
+  "old": "guard PrivacyHostCheck.problem(with: baseURL) == nil else {",
+  "new": "guard !baseURL.isEmpty else {"
+ }
+}

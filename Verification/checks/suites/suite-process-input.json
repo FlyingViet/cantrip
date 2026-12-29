@@ -1,0 +1,7 @@
+{
+ "id": "suite-process-input",
+ "classes": [
+  "ProcessRunnerInputXCTests"
+ ],
+ "what": "twice as many commands as cores, all started from the shared worker threads, each get their input at once; one larger than a pipe arrives whole, and one that is never read harms nothing"
+}

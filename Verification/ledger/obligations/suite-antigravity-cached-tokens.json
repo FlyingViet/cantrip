@@ -1,0 +1,6 @@
+{
+ "id": "suite-antigravity-cached-tokens",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "AntigravityCachedTokensXCTests: a turn on the real Antigravity backend and turn profile, and a one-shot answer, record the cached tokens agy reports beside its input as part of that input; negative control: the input as agy gives it is below the cached count"
+}

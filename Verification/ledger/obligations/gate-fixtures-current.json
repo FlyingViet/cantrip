@@ -1,0 +1,6 @@
+{
+ "id": "gate-fixtures-current",
+ "tier": "GOVERNANCE",
+ "exercises": "fixture",
+ "summary": "the committed fixtures and phrase corpus are exactly what their generators write"
+}

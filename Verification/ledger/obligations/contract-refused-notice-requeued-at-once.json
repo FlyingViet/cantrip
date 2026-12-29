@@ -1,0 +1,6 @@
+{
+ "id": "contract-refused-notice-requeued-at-once",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a message the turn refused stops counting as being delivered when it goes back in the queue, not after the save that follows"
+}

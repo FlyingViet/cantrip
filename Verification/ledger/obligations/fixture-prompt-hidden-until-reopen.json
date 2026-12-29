@@ -1,0 +1,6 @@
+{
+ "id": "fixture-prompt-hidden-until-reopen",
+ "tier": "REPLAY FIXTURE",
+ "exercises": "fixture",
+ "summary": "a count change that arms no refresh is forbidden; the refreshing sequence is allowed"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-a-pin-removes-the-copy-at-once",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a tab that is pinned to its device tells the copier at once, also while a copy is on its way; the two-device test puts the next copy a minute away and waits ten seconds"
+}

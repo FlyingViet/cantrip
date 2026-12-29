@@ -1,0 +1,7 @@
+{
+ "id": "suite-pairing-token-replacement",
+ "classes": [
+  "PairingTokenReplacementXCTests"
+ ],
+ "what": "replacing the pairing token over a connection that used the old one is answered before it closes"
+}

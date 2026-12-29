@@ -1,0 +1,17 @@
+{
+ "id": "devices-look-refuses-taps",
+ "title": "While the client's Devices page looked for devices, every 20 seconds, a tap on any of its buttons was refused",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-23: CantripMutationTests.testAQuietLookLeavesTheButtonsWorking fails with the code before ('Wait for the current request to finish.') and passes now."
+ },
+ "obligations": [
+  "suite-make-check"
+ ]
+}

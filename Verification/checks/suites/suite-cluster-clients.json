@@ -1,0 +1,9 @@
+{
+ "id": "suite-cluster-clients",
+ "classes": [
+  "ClusterClientsXCTests",
+  "ClusterClientKeysXCTests",
+  "RemoteLANClientKeysXCTests"
+ ],
+ "what": "a paired client's own key: enrolled only with its signature and the token of the device it paired with, good for one device and one use; removed only by an owner, for good, with the token it knew; in the standby's copy; a member that is cut off serves its own only; a forwarded request that names no paired client, or was changed after it was signed, is refused; each client's LAN key opens the port and no other does; its alerts end with it, and Apple's key is sealed only to who can take over"
+}

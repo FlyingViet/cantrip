@@ -1,0 +1,6 @@
+{
+ "id": "contract-gates-approval-is-the-owners",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a merge asks for approval only of the version committed on its target branch, only the host raises the card, and the CLI refuses tabs, agents and hooks before it approves"
+}

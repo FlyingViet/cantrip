@@ -1,0 +1,45 @@
+{
+ "id": "contract-streamed-delta-coalesced",
+ "summary": "a streamed delta appends through the kept offset, reaches the snapshot hub once per main-queue turn and sets the status only when it changes",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ChatSession.swift",
+   "snippets": [
+    "didSet { remoteMessageRevision = UUID() noteRemoteMutation() }",
+    "didSet { if statusText != oldValue { noteRemoteMutation() } }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionCouncil.swift",
+   "snippets": [
+    "case .textDelta(var delta):",
+    "deltaStream.coalescing = true",
+    "defer { deltaStream.coalescing = false }",
+    "let priorOffset = appendStreamedText(delta, toMessageAt: idx)",
+    "if statusText != currentActivity?.title { statusText = currentActivity?.title }",
+    "case .thinkingDelta(let delta):",
+    "deltaStream.coalescing = true"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionStreamedDeltas.swift",
+   "snippets": [
+    "count += (String(last) + delta).count - 1",
+    "if deltaStream.coalescing { RemoteControlServer.noteSessionStreamed(self) } else { RemoteControlServer.notifySessionMutated(self) }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteMVCCSnapshots.swift",
+   "snippets": [
+    "static func noteSessionStreamed(_ session: ChatSession) {",
+    "guard !session.isPrivate else { notifySessionMutated(session) return }",
+    "server.scheduleMVCCPublish() }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Session/ChatSessionStreamedDeltas.swift",
+  "old": "if deltaStream.coalescing {",
+  "new": "if deltaStream.coalescing, false {"
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "id": "diff-limit-classification",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "failover class, limit verdict and reset time of every corpus phrase match an independent reference"
+}

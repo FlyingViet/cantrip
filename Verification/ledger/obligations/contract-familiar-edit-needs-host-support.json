@@ -1,0 +1,6 @@
+{
+ "id": "contract-familiar-edit-needs-host-support",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Familiar approves an edit in place only when the Mac reports supportsEditedApproval; otherwise Edit hands the text to the companion"
+}

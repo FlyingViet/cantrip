@@ -1,0 +1,18 @@
+{
+ "id": "cli-reports-read-database-on-main-thread",
+ "title": "cantrip handoffs, tab and queue looked saved tabs up in the database, and loaded a closed tab's messages, on the main thread: one handoffs report held it for 4.97 s on 2026-12-21",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21, both database connections held for 1,000 ms: the handoffs report held the main thread 15 ms after, 1,013 ms with saved tabs read on it as before. Report and tab text byte for byte those of the direct path. SavedTabCommandsXCTests pass (4 tests); the old path fails them."
+ },
+ "obligations": [
+  "suite-cli-saved-tabs-off-main",
+  "contract-cli-saved-tabs-off-main"
+ ]
+}

@@ -1,0 +1,24 @@
+{
+ "id": "contract-closed-tab-rehomes-upcoming",
+ "summary": "closing a tab hands its scheduled steps and waits on before the tab leaves the list, and a wait that moved doesn't hold its new owner's queue",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/SessionManager.swift",
+   "snippets": [
+    "session.upcomingSource.rehome(tab: session.id,",
+    "sessions.remove(at: index)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/HomeUpcoming.swift",
+   "snippets": [
+    "$0.tabID == tabID && $0.movedFrom == nil"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/HomeUpcoming.swift",
+  "old": "$0.tabID == tabID && $0.movedFrom == nil",
+  "new": "$0.tabID == tabID"
+ }
+}

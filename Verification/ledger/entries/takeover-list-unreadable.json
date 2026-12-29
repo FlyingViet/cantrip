@@ -1,0 +1,17 @@
+{
+ "id": "takeover-list-unreadable",
+ "title": "After a takeover the iPhone, iPad and Mac apps could show no tab at all while the lost device was away: its tabs were listed with a title only, and those apps couldn't read a list with such a row",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-25: found by killing a coordinator with real apps beside it. The iPad, and in another run the Mac app, got no usable answer for 90 s after the second takeover, while the new coordinator answered each of their requests with 200. Its list held a tab of the lost device that it had never had a description of. A tab switched to Private while it ran on another device was listed the same way. Browsers and the Windows app read the list without these values."
+ },
+ "obligations": [
+  "suite-cluster-tab-rules"
+ ]
+}

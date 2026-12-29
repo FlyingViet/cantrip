@@ -1,0 +1,6 @@
+{
+ "id": "contract-windows-stopped-host-stays-stopped",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a Windows host that has stopped starts neither its member nor its kernel again when a check-in's answer arrives after that"
+}

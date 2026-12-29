@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-services",
+ "classes": [
+  "ClusterServicesXCTests"
+ ],
+ "what": "where a service may run, on the macOS kernel: the same 200 choices, reasons and 11 registries as the Windows host's fixture, and 20,000 random clusters in which simulator, signing and private work never lands where it can't be, while a chooser that forgets the requirements is caught thousands of times"
+}

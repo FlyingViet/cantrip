@@ -1,0 +1,48 @@
+{
+ "id": "contract-standby-hang-up-is-noticed",
+ "summary": "both hosts drop a standby's waiting request when its connection closes, so the main device asks at once whether the standby took over; both live hand-over tests allow 15 seconds",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Cluster/StandbyFeed.swift",
+   "snippets": [
+    "onGone? { [weak self] in self?.forget(mine.id) }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteClusterRoutes.swift",
+   "snippets": [
+    "onGone: connection.whenPeerHangsUp) { reply in"
+   ]
+  },
+  {
+   "file": "Tests/ClusterHostTests/ClusterStandbyTwoDevicesXCTests.swift",
+   "snippets": [
+    "wait(\"desk-a to step down for it\", seconds: 15)"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/standbyFeed.ts",
+   "snippets": [
+    "onGone?.(() => {\n          if (this.waiter !== mine) return;"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/src/main/host/server.ts",
+   "snippets": [
+    "(gone) => void res.once(\"close\", gone)"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/tests/cluster-standby-hosts.test.ts",
+   "snippets": [
+    "a.cluster.feed.waitMs = 40_000;",
+    "expect(quiet).toBeLessThan(15_000);"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/RemoteControl/RemoteClusterRoutes.swift",
+  "old": "onGone: connection.whenPeerHangsUp) { reply in",
+  "new": "onGone: nil) { reply in"
+ }
+}

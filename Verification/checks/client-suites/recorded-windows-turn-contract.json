@@ -1,0 +1,10 @@
+{
+ "id": "recorded-windows-turn-contract",
+ "what": "the Windows host replays the shared turn fixtures and checkpoints scripted turns",
+ "needs": {
+  "windows-tests": [
+   "tests/checkpoint-contract.test.ts",
+   "tests/checkpoint-host.test.ts"
+  ]
+ }
+}

@@ -1,0 +1,24 @@
+{
+ "id": "cluster-upgrade",
+ "title": "An approved build goes to every Mac of a cluster one at a time, loses no turn, stops at a bad build and skips held devices",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-23, one computer, three processes with their own homes and app bundles: three devices upgraded under a long turn each, 3 turns kept, a client of the coordinator cut off for 0.18 s in total; builds that end, hang or lose a capability went back on the first device and no other restarted; a held device was skipped, named and done after the hold lifted. Contract replay passed both ways against v1.1.46 and windows-v0.5.11. Pause, Resume and Stop worked on iPhone, iPad and iPhone Duo simulators (CantripClusterDevicesUITests.testAnUpgradeIsPausedGoesOnAndIsStopped). Negative controls seen: CANTRIP_UPGRADE_BREAK=turns, guard and holds each fail their test; no majority check fails two; settingsRevision renamed fails the replay in both directions on both hosts; without the version rules the kernel tests of both hosts fail; forgetting an earlier or stopped rollout leaves a device's restart standing (testADeviceStillHearsHowARolloutBeforeEndedForIt, testFStoppingItCallsOffARestartThatWaits). Stopping used to delete the update staged on the coordinator, or never finished clearing up when the coordinator itself was waiting: the code before fails testFStoppingItCallsOffARestartThatWaits and testGStoppingItAtTheCoordinatorLeavesItsUpdateAsItWas, and the UI test now checks that the upgrade can be started again. 2026-12-26: a rollout that was paused for two days ended on a coordinator that had got a newer build meanwhile, and put its own older build back in the staging folder (a launch would have discarded it, but it was shown as staged). Only a build newer than the running one goes back now; the code before fails testHARolloutThatEndsLeavesNoOlderBuildStagedOnADeviceThatMovedOn, and testF and testG still see an update that is newer staged again"
+ },
+ "obligations": [
+  "suite-cluster-upgrade",
+  "suite-cluster-upgrade-rollout",
+  "suite-cluster-contract",
+  "suite-cluster-kernel",
+  "suite-cluster-devices-page",
+  "suite-cluster-settings",
+  "suite-cluster-web-settings",
+  "single-device-settings-parity"
+ ]
+}

@@ -1,0 +1,8 @@
+{
+ "id": "lease-checkpoint-slow-lookup-control-by-hand",
+ "entry": "lease-checkpoint-test-outrun-by-its-agent",
+ "kind": "missing proof",
+ "summary": "The slow-lookup control was run by hand; the gate runs the suite only at normal speed.",
+ "evidence": "2026-12-23: old test 2 failures, new test 0, with the same 0.3 s delay.",
+ "closes_when": "The suite runs once in the gate with the lease lookup held back."
+}

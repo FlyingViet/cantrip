@@ -1,0 +1,8 @@
+{
+ "id": "near-me-place-pending-install",
+ "entry": "near-me-used-the-macs-city",
+ "kind": "external wait",
+ "summary": "Not installed: the Mac needs this host and a restarted Uber server. For typed messages the place is chosen by the model from its instructions, so the test proves what it is told, not what every model answers. Ride estimates still take Uber's first pickup suggestion and report which one.",
+ "evidence": "2026-12-22: host tests and saved pages; live look-ups only, with the previous delivery address put back.",
+ "closes_when": "With both installed, the owner asks for Uber Eats near them away from the Mac, by text and by voice, and gets local restaurants or is asked where they are."
+}

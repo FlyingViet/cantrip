@@ -1,0 +1,6 @@
+{
+ "id": "suite-agent-windows",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "AgentWindowsXCTests: the real rules, tools, settings, policy gate and paired-client routes over a scripted Mac: off by default and turned on only at the Mac, refused while locked, opening and every action that does more than move around ask with the exact target, changed controls, password fields and blocked apps are refused, Stop wins over a later yes, Act on my behalf never answers; negative control: ignoring the answer, dropping the re-checks after it, the password refusal or the at-the-Mac rule fails seven of its tests"
+}

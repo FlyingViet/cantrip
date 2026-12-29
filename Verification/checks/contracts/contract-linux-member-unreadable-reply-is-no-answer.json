@@ -1,0 +1,23 @@
+{
+ "id": "contract-linux-member-unreadable-reply-is-no-answer",
+ "summary": "the Linux member reads a check-in's reply inside the step whose failure means no answer, so an empty or cut-off one is asked again; the packaged program is run against such replies by its test",
+ "clauses": [
+  {
+   "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/member.ts",
+   "snippets": [
+    "json = ((await res.json()) ?? {}) as typeof json;\n    } catch {\n      return stays() ? \"unreachable\" : \"not-member\";"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/tests/cluster-member.test.ts",
+   "snippets": [
+    "keeps running and asks again after an empty check-in reply and dropped connections"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/member.ts",
+  "old": "json = ((await res.json()) ?? {}) as typeof json;\n    } catch {\n      return stays() ? \"unreachable\" : \"not-member\";\n    }",
+  "new": "} catch {\n      return stays() ? \"unreachable\" : \"not-member\";\n    }\n    json = ((await res.json()) ?? {}) as typeof json;"
+ }
+}

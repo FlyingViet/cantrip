@@ -1,0 +1,8 @@
+{
+ "id": "process-input-waits-pending-install",
+ "entry": "process-input-waits-for-a-shared-thread",
+ "kind": "external wait",
+ "summary": "No installed host has the fix yet.",
+ "evidence": "2026-12-24: not in an installed build yet.",
+ "closes_when": "A host with this change is installed."
+}

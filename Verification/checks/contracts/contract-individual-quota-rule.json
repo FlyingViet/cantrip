@@ -1,0 +1,19 @@
+{
+ "id": "contract-individual-quota-rule",
+ "summary": "isLimitError accepts plan-quota wording beyond the fixed phrase list",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/BackendLimits.swift",
+   "snippets": [
+    "phrases.contains { lowered.contains($0) } || saysQuotaReached(lowered)",
+    "lowered.contains(\"individual quota\")",
+    "duration(after: [\"resets in \", \"reset in \"], in: lowered)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/BackendLimits.swift",
+  "old": " || saysQuotaReached(lowered)",
+  "new": ""
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-familiar-call-work-stays-in-familiar",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Work from a Familiar call goes to Familiar's own chat unless the user names Cantrip Home"
+}

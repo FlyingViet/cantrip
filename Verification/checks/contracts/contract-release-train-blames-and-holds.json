@@ -1,0 +1,26 @@
+{
+ "id": "contract-release-train-blames-and-holds",
+ "summary": "the train installs only on a clear readiness, finds a failing child by halving and tests the target itself before blaming the first child, needs trust, and doesn't re-run a returned child's unchanged branch",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ReleaseTrain.swift",
+   "snippets": [
+    "while bad - good > 1 {",
+    "if bad == 1, fails(0) {",
+    "case .held(let holds): return .waitingForHold(holds)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/ChildTabTrain.swift",
+   "snippets": [
+    "guard departure.trust.isTrusted(repoRoot: repo, configSHA256: loaded.sha256) else {",
+    "if car.quiet, record.heldSignature == returnSignature(tip: tip) {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ReleaseTrain.swift",
+  "old": "            while bad - good > 1 {",
+  "new": "            while false {"
+ }
+}

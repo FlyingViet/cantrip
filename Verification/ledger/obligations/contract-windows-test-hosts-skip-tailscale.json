@@ -1,0 +1,6 @@
+{
+ "id": "contract-windows-test-hosts-skip-tailscale",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the Windows test hosts are given a Tailscale answer instead of asking this computer's, and the settings test checks that it was used"
+}

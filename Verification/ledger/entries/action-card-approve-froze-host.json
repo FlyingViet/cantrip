@@ -1,0 +1,19 @@
+{
+ "id": "action-card-approve-froze-host",
+ "title": "Approve on an action card from a paired iPhone said nothing for 90 seconds and then failed: the host put a dialog on the Mac's screen and waited for it on its main thread. The iPhone now approves with Face ID from any network, and every client is told at once how to approve",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "installed on the iPhone (TestFlight)",
+  "evidence": "2026-12-22: ActionCardFromAnywhereXCTests pass (8 tests). Negative controls seen failing in one build, each beside a passing run of the same build: the dialog on the main thread, the dialog opened without being asked for, and skipping the signature, the approver list, the challenge, Apple's statement or the wording the phone showed. Closed action-card-phone-approval-unproven-on-devices, 2026-12-23: the action broker's audit log has the merge-checks card approved and succeeded at 2026-12-22T14:27:07Z with actor phone, which the approve route records only after PhoneCardProof has checked the iPhone's signature and App Attest. The key needs Face ID or Touch ID. gates-trust.json gained the card's hash in the same second, and the owner, away from the Mac, wrote that they had just approved it. The same card had failed from the iPhone on an earlier build."
+ },
+ "obligations": [
+  "suite-action-card-approval",
+  "suite-cluster-phone-proof",
+  "contract-action-card-dialog-off-main"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "id": "diff-engine-recovery-decisions",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "EngineRecovery.nextAction against the reference over 2160 combinations of time, repairs tried and repairs available"
+}

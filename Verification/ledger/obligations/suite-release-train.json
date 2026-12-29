@@ -1,0 +1,6 @@
+{
+ "id": "suite-release-train",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ReleaseTrainXCTests: on a real repository with an origin and the real gate engine, three child branches board one train in finish order; the two good ones land on origin/main in one fast-forward push after one combined check and one build invocation, each gate whose inputs did not change in combination keeps its stamp, and the child whose test fails only on top of another is taken off at its gate with the failing test named and its branch untouched; a failure only the combined check sees is traced by halving to the child that brought it in and the rest ship after a re-check; a target that fails by itself blames no child and gets no push; a conflict with a child ahead returns the later child; the config is read from the target branch and used only once trusted, and a shell is not a train command; the install step runs only with no wait, lease, saved or fleet hold and not on a stale fleet answer"
+}

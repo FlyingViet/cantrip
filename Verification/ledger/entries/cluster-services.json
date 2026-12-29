@@ -1,0 +1,22 @@
+{
+ "id": "cluster-services",
+ "title": "A service keeps its address and moves to another device when its host drains or fails; one that no device can run says so and starts nowhere",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-23, one computer, two processes with their own homes: a drain moved a builds page, a board and the model API in 1.9 to 2.1 s, the longest wait of a caller was 1.9 s, and the lists, rows and answers were the same at the same address. A device stopped with SIGSTOP lost its services and they ran on the other one 30 to 32 s later. Signing, simulator and private-data services answered 503 and never started on the second device. On iPhone, iPad and iPhone Duo simulators a service moved there and back from its own page (CantripClusterDevicesUITests.testAServiceMovesFromItsOwnPage). Negative controls seen: a chooser without requirements misplaced 5,129 of 20,000; before the relay fix (cluster-relay-silent-device) the hang test timed out. Until the coordinator checked itself for a newly listed service before placing it, a service added after the first went to another device; the two-device class run in one process caught it."
+ },
+ "obligations": [
+  "suite-cluster-services",
+  "suite-cluster-services-two-devices",
+  "suite-cluster-web-settings",
+  "suite-cluster-devices-page",
+  "suite-cluster-settings",
+  "single-device-settings-parity"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-temporary-folder-sweep",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "TemporaryFolderSweepXCTests: the real cleanup over a stand-in temporary folder removes tmp.* and cantrip-verify-home-* folders idle for a day, and keeps other names, files, links, one with a change anywhere inside, one a real process has open or works in, an open tab's and an unreadable one; a dry run only lists them"
+}

@@ -1,0 +1,23 @@
+{
+ "id": "contract-done-when-check-failure-is-not-unproven-work",
+ "summary": "a Done when check that failed is saved as checkFailed and gives the work no acceptance of its own",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CantripHomeDelegation.swift",
+   "snippets": [
+    "checkFailed ? CantripHomeDoneWhen.checkFailedState"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/HarnessHandoff.swift",
+   "snippets": [
+    "if checkFailed { return evidence.isEmpty ? nil : .partiallyVerified }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/HarnessHandoff.swift",
+  "old": "evidence.isEmpty ? nil : .partiallyVerified }",
+  "new": "evidence.isEmpty ? .unverified : .partiallyVerified }"
+ }
+}

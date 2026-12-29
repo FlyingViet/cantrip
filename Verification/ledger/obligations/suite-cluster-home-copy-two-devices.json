@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-home-copy-two-devices",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterHomeCopyTwoDevicesXCTests: Home's copy between two hosts and the real Linux member with the storage role: a message is on the second host when the app hears that it was taken, a memory note follows, and after each takeover, the second one after a kill, the new main device shows them, is the only one that takes messages for Home and writes the memory; the storage member's files hold no word of it and open with a host's key only; a peer outside the cluster, a client's token and a public address are refused; with the copy off the same takeover shows neither. Seen failing with a key for the storage member (its copy opened), and with the signature or the public-address check off (200 instead of 401 and 403)"
+}

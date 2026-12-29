@@ -1,0 +1,18 @@
+{
+ "id": "halted-voter-starts-again",
+ "title": "A Mac that votes could start the cluster's store again right after Cantrip stopped it to quit: a step under way, or any later change, didn't know about the stop",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-25: GitHub run 51905884398: the main device's store ended at 06:16:44.300 and ran again at 06:16:44.422, its vote went on, so it kept its lease and the other device rightly didn't take over within 40 s. The Windows host already remembered that it was halted. ClusterVotersTwoDevicesXCTests now has something change right after the halt and looks for the store's process: with the fix it passes (2 of 2), and with only the mark taken away it finds the store running again."
+ },
+ "obligations": [
+  "suite-cluster-voters-two-devices",
+  "contract-a-halted-voter-stays-halted"
+ ]
+}

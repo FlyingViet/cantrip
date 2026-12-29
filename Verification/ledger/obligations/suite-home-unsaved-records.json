@@ -1,0 +1,6 @@
+{
+ "id": "suite-home-unsaved-records",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "HomeUnsavedRecordsXCTests: on the real Home store, runner and session, a background task run whose record changes were refused twice, whose correction failed, or whose correction left changes out says so with the reason in both of its saved results; a corrected block is saved; a refused block changes nothing; every missing record ID is named"
+}

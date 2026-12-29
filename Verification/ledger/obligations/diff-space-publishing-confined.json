@@ -1,0 +1,6 @@
+{
+ "id": "diff-space-publishing-confined",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the same recording: an allowed tab's bundlePath is refused for an outside absolute path, a traversal, a linked file and a linked folder, as the reference decides"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "diff-familiar-suggestion-request-whole",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real HomeSuggestions, given requests of 1,200 to 6,001 characters, approves each whole with its ending or refuses it unsaved over 6,000, as the reference does; it never cuts one"
+}

@@ -1,0 +1,17 @@
+{
+ "id": "temporary-folder-never-swept",
+ "title": "Folders that killed test runs and agents' own mktemp -d commands leave in the user's temporary folder stayed until the Mac restarted; the daily cleanup never looked there",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-28: 479 such folders, 4.65 GB, had been removed by hand two days before. Broken implementations, caught: any name in the folder, no age limit, no check for open files, going ahead when open files can't be listed, forgetting open tabs, skipping build folders when looking for changes, trusting a copied file's old date, ignoring what can't be read, and a dry run that removes."
+ },
+ "obligations": [
+  "suite-temporary-folder-sweep"
+ ]
+}

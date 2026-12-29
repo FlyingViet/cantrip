@@ -1,0 +1,40 @@
+{
+ "id": "contract-transcript-rows-hold-model",
+ "summary": "views inside transcript rows hold the model without observing it; thread reply counts and the image gallery's Mac identity reach them as values",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/CantripCards.swift",
+   "snippets": [
+    "struct CantripCardStack: View { let cards: [CantripCard] let remote: CantripRemoteModel",
+    "struct CantripCardPanel: View { let card: CantripCard let remote: CantripRemoteModel",
+    "struct CantripCardBlockView: View { let block: CantripCard.Block let isFirst: Bool let remote: CantripRemoteModel"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/ChatImages.swift",
+   "snippets": [
+    "struct ChatImageGallery: View { let images: [ChatMessageImage] let remote: CantripRemoteModel",
+    "CantripPublishedValue(remote.$usageIdentity, initial: remote.usageIdentity)"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/Chat/ChatTurnViews.swift",
+   "snippets": [
+    "TurnThreadReplies(remote: remote, message: message, sessionID: sessionID, count: threadReplyCount)",
+    "ChatImageGallery(images: images, remote: remote)",
+    "struct TurnThreadReplies: View { let remote: CantripRemoteModel"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/CantripPublishedValue.swift",
+   "snippets": [
+    "guard let self, self.value != next else { return }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripIOS/Sources/CantripCards.swift",
+  "old": "struct CantripCardStack: View {\n    let cards: [CantripCard]\n    let remote: CantripRemoteModel",
+  "new": "struct CantripCardStack: View {\n    let cards: [CantripCard]\n    @ObservedObject var remote: CantripRemoteModel"
+ }
+}

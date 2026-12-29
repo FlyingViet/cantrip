@@ -1,0 +1,18 @@
+{
+ "id": "claude-running-total-as-turn-cost",
+ "title": "Claude Code's running session total was recorded as each turn's cost, so three turns in a row were logged at 238.93, 239.80 and 240.61 USD and a day at about 21,590",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "n/a",
+  "evidence": "2026-12-22: checked against CLI 2.1.354: total_cost_usd grows over a session, continues after --resume from the total saved at the last clean exit, and starts at 0 after /clear. With the total taken as the cost, the tests record 239.80 and 240.61 instead of 0.87 and 0.81 and add 1,679.27 instead of 2.43 to the day. The first turn of a session from before the ledger has an unknown cost. Old records keep their figure, which totals no longer read. Closed claude-turn-cost-pending-install, 2026-12-23: cantrip telemetry turns --json has 93 Claude turns recorded since the install: 88 with costBasis turn, the dearest 13.97 USD, where the running total gave 239.80. The other five carry no cost at all: three began before the restart, and two came later in tabs with earlier turns, cause not checked."
+ },
+ "obligations": [
+  "suite-claude-turn-cost",
+  "contract-claude-cost-is-the-turns"
+ ]
+}

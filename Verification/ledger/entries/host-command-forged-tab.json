@@ -1,0 +1,18 @@
+{
+ "id": "host-command-forged-tab",
+ "title": "A command Cantrip runs for itself (a goal check, gate or hook) could name any tab in its own environment and pass for it",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-22: a makefile run by a real goal check and by ProcessRunner starts the built binary with the allowed tab's ID; the host refuses both and the Space is unchanged. Negative control seen: without the HostCommands check in CLIServer.resolveVerifiedCaller, the goal check's publish went through and the page revision changed."
+ },
+ "obligations": [
+  "diff-host-command-caller",
+  "suite-space-publishing"
+ ]
+}

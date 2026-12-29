@@ -1,0 +1,40 @@
+{
+ "id": "contract-familiar-mascot-on-home-and-chat",
+ "summary": "Familiar's home screen, top bar, chat header, empty chat and pairing screen show the mascot set in Cantrip, and it draws one still frame while its page is covered",
+ "clauses": [
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarMascot.swift",
+   "snippets": [
+    "mood: mood, outfit: outfit",
+    "frameTime: isLive ? nil : 1",
+    "isLocalPrivate: isLocalPrivate"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarShell.swift",
+   "snippets": [
+    "FamiliarMascot(remote: remote, size: 32, isLive: false)",
+    "FamiliarMascot(remote: remote, size: 64, isLive: !store.showingVoiceMode)",
+    "FamiliarMascot(remote: remote, size: 38, isLive: store.isCompanionVisible && !store.showingVoiceMode)"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarChatView.swift",
+   "snippets": [
+    "FamiliarCompanionBand(store: store, remote: remote)",
+    "FamiliarMascot(remote: remote, size: size, isLive: store.isCompanionVisible && !store.showingVoiceMode)"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
+   "snippets": [
+    "FamiliarMascot(mood: .idle, size: 112)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripFamiliar/Sources/FamiliarMascot.swift",
+  "old": "frameTime: isLive ? nil : 1",
+  "new": "frameTime: nil"
+ }
+}

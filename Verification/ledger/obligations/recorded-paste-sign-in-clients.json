@@ -1,0 +1,6 @@
+{
+ "id": "recorded-paste-sign-in-clients",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "the iPhone, Mac Home and Windows clients ask for a pasted-code sign-in, send the code once and offer Terminal after a failed attempt; an older Mac is asked as before"
+}

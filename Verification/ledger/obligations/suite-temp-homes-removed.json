@@ -1,0 +1,6 @@
+{
+ "id": "suite-temp-homes-removed",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "make test-temp-home: a real make recipe whose test writes into its home from a process of its own leaves no folder after success, failure, Ctrl-C, a hang-up, a termination (also of make alone) and a kill; negative control: the recipe before, mktemp -d and an EXIT trap, leaves folders"
+}

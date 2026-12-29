@@ -1,0 +1,21 @@
+{
+ "id": "contract-home-run-blob-prune-deferred",
+ "summary": "deleting a session (as retiring a Home run does) queues the unreferenced-blob cleanup instead of running it on the caller's thread, and a session event's blob is stored inside the transaction that references it",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/State/StateStore.swift",
+   "snippets": [
+    "noteSessionRowDeleted(sessionID)",
+    "pruneBlobsInBackground()",
+    "try database.inTransaction {",
+    "let encoded = try database.encodePayload(redactedPayload, mimeType: \"application/json\")",
+    "INSERT OR REPLACE INTO session_events("
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/State/StateStore.swift",
+  "old": "        pruneBlobsInBackground()\n    }\n",
+  "new": "        _ = try? database.pruneUnreferencedBlobs()\n    }\n"
+ }
+}

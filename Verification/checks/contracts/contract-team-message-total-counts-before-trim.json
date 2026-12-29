@@ -1,0 +1,20 @@
+{
+ "id": "contract-team-message-total-counts-before-trim",
+ "summary": "every Team room message bumps the running total before the history is trimmed to 120",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/FamiliarTeam.swift",
+   "snippets": [
+    "private func appendMessage(_ msg: FamiliarTeamMessage, toIndex idx: Int)",
+    "rooms[idx].messageTotal = (rooms[idx].messageTotal ?? rooms[idx].messages.count) + 1",
+    "rooms[idx].messages.append(msg)",
+    "rooms[idx].messages.removeFirst("
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/FamiliarTeam.swift",
+  "old": "rooms[idx].messageTotal = (rooms[idx].messageTotal ?? rooms[idx].messages.count) + 1",
+  "new": "rooms[idx].messageTotal = rooms[idx].messages.count"
+ }
+}

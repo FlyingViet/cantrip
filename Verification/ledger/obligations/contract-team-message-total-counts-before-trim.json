@@ -1,0 +1,6 @@
+{
+ "id": "contract-team-message-total-counts-before-trim",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "FamiliarTeamStore.appendMessage bumps messageTotal before it appends and trims the history"
+}

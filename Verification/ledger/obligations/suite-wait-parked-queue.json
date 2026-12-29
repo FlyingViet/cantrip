@@ -1,0 +1,6 @@
+{
+ "id": "suite-wait-parked-queue",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ChildTabWaitQueueXCTests: on the real SessionManager, HomeUpcoming, ChildTabCoordinator and CantripHomeDelegations, a project tab parked on a running wait auto-forks independent Home handoffs into child tabs in their own git worktrees up to ChildTabCapacity (and starts a queued independent handoff when a child slot frees while the parent still waits, or when the queue planner rated it after-current-task), while a handoff marked dependsOn that wait stays queued with the wait named on its row, and explicit user Queue messages, exclusive deploy waits and dirty-file overlaps stay queued; on a tab whose waits follow each other, a handoff that depends on none of them, or only on one that ended, joins the running turn (or starts, between turns) once they held it 30 minutes, and one that depends on a running wait or on something unknown is still held after 6 hours"
+}

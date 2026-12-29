@@ -1,0 +1,8 @@
+{
+ "id": "telemetry-cost-window-pending-install",
+ "entry": "telemetry-cost-window-hid-its-coverage",
+ "kind": "external wait",
+ "summary": "No installed host prints what its cost covers or keeps a whole week of turns yet.",
+ "evidence": "2026-12-23: not in an installed build.",
+ "closes_when": "A host with this change is installed."
+}

@@ -1,0 +1,19 @@
+{
+ "id": "approval-only-in-the-transcript",
+ "title": "A card waiting for approval was drawn only in the chat that raised it, 65 messages up in one case, so its owner could not find it. Every open approval is now first in the Inspector's Live pane from Home and every tab, counted on the pane's button, and opened by its notification and by the child tab that waits for it (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-22: OpenApprovalsXCTests pass (7 tests). Negative controls seen failing in one build, each beside a passing run of the same build: open cards taken from the 50 most recent, answered cards kept, the one-time value included, a private tab's cards listed, or listed again once that tab is gone, open cards cut from the file by 200 newer ones, the Cancel note on every card, and a revision that never moves. The web, Windows and shared client tests cover the count, the order and the child tab's label."
+ },
+ "obligations": [
+  "suite-open-approvals",
+  "suite-action-card-approval",
+  "suite-gates-approval"
+ ]
+}

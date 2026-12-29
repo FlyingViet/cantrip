@@ -1,0 +1,7 @@
+{
+ "id": "suite-open-approvals",
+ "classes": [
+  "OpenApprovalsXCTests"
+ ],
+ "what": "the open approvals every client lists in Live, over HTTP: a pending card is listed newest first however many finished ones are newer, also after a restart; answered and overdue cards leave and the revision in the tab list moves, with Cantrip Home off too; no reply of the list carries the one-time value, not even for the Mac's own window; a private tab's cards stay on that Mac, also after it closes; only a merge-check card says Cancel means never asked again; a card raised notifies once, naming the card; a child tab says when it waits for one"
+}

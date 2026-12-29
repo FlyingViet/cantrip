@@ -1,0 +1,7 @@
+{
+ "id": "suite-streamed-deltas",
+ "classes": [
+  "StreamedDeltaXCTests"
+ ],
+ "what": "a streamed delta recounts nothing, rebuilds no tab state and is published once per turn"
+}

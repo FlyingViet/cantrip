@@ -1,0 +1,17 @@
+{
+ "id": "cluster-heartbeat-restores-membership",
+ "title": "A heartbeat on its way while a device left its cluster, or was removed, saved the erased membership again when the reply arrived, so the device was a member again; a late removal also erased a cluster joined since",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "Windows pending install",
+  "evidence": "2026-12-24: found by cluster-adoption.test.ts, which failed once with the membership back after an erase. ClusterSettingsXCTests.testADeviceThatLeftStaysOutWhenALateReplyArrives, testALateRemovalDoesntEraseTheNextMembership and testADeviceThatLeavesBeforeItsHeartbeatIsSentSendsNothing pass, each beside an accepted twin; windows/tests/cluster-member.test.ts has the same cases for a full and a Linux member. Negative control seen: on the code before, all three Mac tests and seven Windows cases fail."
+ },
+ "obligations": [
+  "suite-cluster-settings"
+ ]
+}

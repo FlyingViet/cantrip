@@ -1,0 +1,7 @@
+{
+ "id": "suite-home-unsaved-records",
+ "classes": [
+  "HomeUnsavedRecordsXCTests"
+ ],
+ "what": "a background task run whose record changes were refused, also after its one correction, says so with the reason in its saved result and applies none of them; a corrected block is saved; every missing record is named"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "tlc-SessionOwnership",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "TLC: a runner that lost a session can't write to it, and no outside action happens twice"
+}

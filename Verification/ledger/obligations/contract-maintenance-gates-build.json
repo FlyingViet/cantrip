@@ -1,0 +1,6 @@
+{
+ "id": "contract-maintenance-gates-build",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "paired-device rebuild and update run make verify-gate before make app (the order make test-maintenance runs for real)"
+}

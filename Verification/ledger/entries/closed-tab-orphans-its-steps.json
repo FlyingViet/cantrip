@@ -1,0 +1,18 @@
+{
+ "id": "closed-tab-orphans-its-steps",
+ "title": "A child tab was closed after its push while it still had a step scheduled: the step landed in Home without saying which tab it came from, and the work was orphaned",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: the first three tests on the old code: 3 of 3 fail (the step and the wait don't reach the parent tab; Home isn't told which tab it was); on the new code 4 of 4 pass. Broken implementation, caught: with a moved wait counted as the new owner's own, the parent's queue is held by it."
+ },
+ "obligations": [
+  "suite-closed-tab-upcoming",
+  "contract-closed-tab-rehomes-upcoming"
+ ]
+}

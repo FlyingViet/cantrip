@@ -1,0 +1,10 @@
+{
+ "id": "recorded-windows-hook-tests",
+ "what": "the Windows hook engine and helper tests",
+ "needs": {
+  "windows-tests": [
+   "tests/host-policy-hooks.test.ts",
+   "tests/hooks-bridge.test.ts"
+  ]
+ }
+}

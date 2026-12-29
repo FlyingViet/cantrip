@@ -1,0 +1,19 @@
+{
+ "id": "opening-tab-said-not-found",
+ "title": "A tab that had just arrived on another device could be answered not found for a moment, so a client would drop it: it counted as that device's before it was open there",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-29: activation saves the tab as this device's and opens it in a later main-thread turn; a request in between went to the server, which had no such tab. testALostAnswerLeavesTheTabOnExactlyOneDevice got the 404 once in the gate, and in 1 of 6 runs of the code before the lost-write fix, 4 at a time at background priority."
+ },
+ "obligations": [
+  "suite-cluster-tab-rules",
+  "suite-cluster-two-devices",
+  "contract-forwarded-request-asks-presence"
+ ]
+}

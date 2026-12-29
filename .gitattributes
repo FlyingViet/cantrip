@@ -1,3 +1,8 @@
 Scripts/cluster-contract-replay text eol=lf
 # Finished client suite results (Verification/README.md): a merge keeps both sides' lines.
 Verification/client-results.jsonl merge=union
+# One file per entry: branches that add different entries never meet in a file. A file both changed is a
+# conflict even where their lines don't touch (Verification/gate/lists.py).
+Verification/ledger/** -merge
+Verification/checks/** -merge
+Verification/gate/checks/*.py -merge

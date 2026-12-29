@@ -1,0 +1,6 @@
+{
+ "id": "trace-cluster-recovery",
+ "tier": "TRACE CONFORMANCE",
+ "exercises": "real-code",
+ "summary": "seeded runs of a tab whose devices are lost and come back late, over the main device's real relay routes, kept copies, action records and kernel, stay inside SessionOwnership; which device is lost, and that it acts once it was allowed to, is made up. Seen failing with a lost device still writing, an open action forgotten, and a copy that lands after the takeover"
+}

@@ -1,0 +1,18 @@
+{
+ "id": "swift-test-gate-stopped-while-compiling",
+ "title": "On a busy Mac the host test gate was stopped at its 240 s limit while it was still compiling, before one test had run, and the merge was refused",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-29: the gate's own command from an empty build folder on the Mac mini: 198 s with nothing beside it (build 131 s, tests 54 s), 293 s beside ten busy processes (build 204 s, tests 81 s). Broken on purpose, caught: without the step the 300 s compile fails at 240 s. After the step swift test doesn't build again (6 s)."
+ },
+ "obligations": [
+  "suite-gate-build-step",
+  "contract-gate-build-step"
+ ]
+}

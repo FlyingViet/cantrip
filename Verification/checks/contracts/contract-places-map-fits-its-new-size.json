@@ -1,0 +1,19 @@
+{
+ "id": "contract-places-map-fits-its-new-size",
+ "summary": "a places map frames its pins after it has taken a new size, not while it still has the old one",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/CantripCards.swift",
+   "snippets": [
+    ".onGeometryChange(for: CGSize.self) { $0.size } action: { mapSize = $0 }",
+    ".task(id: mapSize) {",
+    "Task.sleep(for: .milliseconds(50))) != nil else { return }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripIOS/Sources/CantripCards.swift",
+  "old": "action: { mapSize = $0 }",
+  "new": "action: { mapSize = $0; fit(pins) }"
+ }
+}

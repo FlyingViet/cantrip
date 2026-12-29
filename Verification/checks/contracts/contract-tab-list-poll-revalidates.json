@@ -1,0 +1,43 @@
+{
+ "id": "contract-tab-list-poll-revalidates",
+ "summary": "the tab list poll sends its entity tag on the local network too, reuses the decoded list on a 304, compares only after a write, and keeps sequence-only status changes unpublished",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/Remote/CantripRemoteAPI+Sessions.swift",
+   "snippets": [
+    "func sessionListing(holding heldTag: String?) async throws -> CantripSessionListingFetch {",
+    "if let heldTag, held.etag == heldTag { return .unchanged }",
+    "if let tag = held?.etag { headers[\"If-None-Match\"] = tag }",
+    "allowsNotModified: held?.etag != nil",
+    "if response.statusCode == 304, let held { return .notModified(held) }"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Sync.swift",
+   "snippets": [
+    "try await api.sessionListing(holding: inHand?.etag)",
+    "listIsCurrent = inHand.comparedAt == sessionsWrites",
+    "if !listIsCurrent {"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift",
+   "snippets": [
+    "case .bookkeeping: keepListBookkeeping { sessions = updated }",
+    "change = max(change, .bookkeeping)"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/CantripRemote.swift",
+   "snippets": [
+    "sessionsWrites &+= 1",
+    "if !keepsListBookkeeping { objectWillChange.send() }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripIOS/Sources/Remote/CantripRemoteAPI+Sessions.swift",
+  "old": "if let tag = held?.etag { headers[\"If-None-Match\"] = tag }",
+  "new": ""
+ }
+}

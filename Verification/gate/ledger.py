@@ -1,5 +1,6 @@
-"""Verification/ledger.json: which bug is covered by which obligation, and what is still open.
+"""Verification/ledger/: which bug is covered by which obligation, and what is still open.
 
+One file per obligation, entry, unresolved failure and retired ID (`lists.py`).
 The ledger fails closed. Every obligation it names must have run and passed in this very gate
 run, a fixed bug must keep at least one obligation that executes real code, a probe of an open
 gap must still fail, and nothing present at the last commit may vanish without a `retired`
@@ -9,30 +10,52 @@ record.
 from __future__ import annotations
 
 import copy
-import json
+import io
 import subprocess
+import tarfile
+import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
-from . import SCHEMA, SUPPORT_TIERS, TIERS
+from . import SCHEMA, SUPPORT_TIERS, TIERS, lists
 from .model import Control, Result
 
-LEDGER = "Verification/ledger.json"
+LEDGER = lists.LEDGER
 EXERCISES = ("real-code", "model", "fixture", "source-text", "suite", "ledger")
 STATUSES = ("fixed", "unresolved")
 KINDS = ("failed check", "missing proof", "external wait", "open gap")
 
 
 def load(root: Path) -> dict:
-    return json.loads((root / LEDGER).read_text())
+    """The whole ledger. Raises ValueError when any file of it is damaged."""
+    ledger = lists.parse((root / LEDGER / "about.json").read_text(encoding="utf-8"))
+    ledger["obligations"] = {o["id"]: {k: v for k, v in o.items() if k != "id"} for o in lists.read(root, f"{LEDGER}/obligations")}
+    ledger["entries"] = lists.read(root, f"{LEDGER}/entries")
+    ledger["unresolved_failures"] = lists.read(root, f"{LEDGER}/unresolved")
+    ledger["retired"] = lists.read(root, f"{LEDGER}/retired")
+    return ledger
 
 
 def committed(root: Path) -> Optional[dict]:
     """The ledger at HEAD, to notice coverage that an uncommitted edit removed."""
+    def git(*argv: str) -> Optional[bytes]:
+        out = subprocess.run(["git", *argv], cwd=str(root), capture_output=True, timeout=20)
+        return out.stdout if out.returncode == 0 else None
+
     try:
-        out = subprocess.run(["git", "show", f"HEAD:{LEDGER}"], cwd=str(root), capture_output=True, timeout=20)
-        return json.loads(out.stdout) if out.returncode == 0 else None
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+        archive = git("archive", "--format=tar", "HEAD", LEDGER)
+        if archive is None:
+            # Until 2026-12-29 it was one file.
+            old = git("show", f"HEAD:{lists.OLD_LEDGER}")
+            return lists.parse(old.decode()) if old else None
+        with tempfile.TemporaryDirectory() as folder, tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            for member in tar:
+                if member.isfile():
+                    path = Path(folder) / member.name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(tar.extractfile(member).read())
+            return load(Path(folder))
+    except (OSError, ValueError, tarfile.TarError, subprocess.TimeoutExpired):
         return None
 
 
@@ -136,13 +159,13 @@ def validate(ledger: dict, results: Dict[str, Result], previous: Optional[dict] 
     return problems
 
 
-def coverage_result(ledger: dict, results: Dict[str, Result], previous: Optional[dict]) -> Result:
+def coverage_result(ledger: dict, results: Dict[str, Result], previous: Optional[dict], damaged: Sequence[str] = ()) -> Result:
     """The ledger's own obligation. Its negative control is a copy of the ledger in which one
     fixed entry has lost every obligation that executes real code."""
     # This obligation is in the registry too; it stands in for itself while the rest is checked.
     results = dict(results)
     results["ledger-coverage"] = Result("ledger-coverage", "GOVERNANCE", True, "", Control("", True))
-    problems = validate(ledger, results, previous)
+    problems = list(damaged) + validate(ledger, results, previous)
     registry = ledger.get("obligations") or {}
     weakened = copy.deepcopy(ledger)
     control = Control("a fixed entry stripped of its real-code obligations", False, "the ledger has no fixed entry")

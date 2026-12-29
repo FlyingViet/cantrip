@@ -1,0 +1,8 @@
+{
+ "id": "retired-kernel-command-line-write",
+ "entry": "retired-kernel-still-took-writes",
+ "kind": "open gap",
+ "summary": "cantrip cluster runs in its own process with its own connection, which the app's lock does not cover: a change made with it in the instant the app steps down can still be lost.",
+ "evidence": "2026-12-29: read in ClusterCLI.swift, not reproduced.",
+ "closes_when": "The command line writes through the app, or holds a lock that the app's step-down takes too."
+}

@@ -1,0 +1,18 @@
+{
+ "id": "done-when-proof-before-the-reading-window",
+ "title": "Finished handoffs were graded 'Missing evidence' because the checker read only the last 3,000 or so characters of a long final reply, and an archived child tab's reply from a shortened record; proof given earlier was never seen. Handoffs now ask for a closing Outcome block, which the checker reads in full (fix)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: in no installed host build yet. DoneWhenGradingXCTests pass. Negative controls seen: on the sources before the fix, and with the block search turned off, testProofBeforeTheCutInTheOutcomeBlockGradesMet is rejected ('quoted evidence isn't in the replies'); with the archived child's saved chat not read, testAnArchivedChildsWholeReplyIsRead gets 'Fixed…'."
+ },
+ "obligations": [
+  "suite-done-when-grading",
+  "contract-done-when-reads-outcome-block"
+ ]
+}

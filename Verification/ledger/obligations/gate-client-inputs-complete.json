@@ -1,0 +1,6 @@
+{
+ "id": "gate-client-inputs-complete",
+ "tier": "GOVERNANCE",
+ "exercises": "ledger",
+ "summary": "a client result is keyed by everything its suite compiles and reads, and the stamp's fingerprint covers all of it"
+}

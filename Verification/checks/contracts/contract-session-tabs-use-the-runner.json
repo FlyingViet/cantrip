@@ -1,0 +1,20 @@
+{
+ "id": "contract-session-tabs-use-the-runner",
+ "summary": "make test-session-tabs runs its tests through SuiteRunner and exits with an error when one failed",
+ "clauses": [
+  {
+   "file": "Tests/SessionTabTests/main.swift",
+   "snippets": [
+    "let outcome = try SuiteRunner.runAll(start: start)",
+    "exit(outcome.failed.isEmpty ? 0 : 1)",
+    "var suite = SuiteRunner()",
+    "try suite.finish()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Tests/SessionTabTests/main.swift",
+  "old": "exit(outcome.failed.isEmpty ? 0 : 1)",
+  "new": "exit(0)"
+ }
+}

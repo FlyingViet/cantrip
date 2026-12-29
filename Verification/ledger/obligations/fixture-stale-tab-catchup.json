@@ -1,0 +1,6 @@
+{
+ "id": "fixture-stale-tab-catchup",
+ "tier": "REPLAY FIXTURE",
+ "exercises": "fixture",
+ "summary": "the gapped replay to a stale tab is forbidden; resync from one snapshot is allowed"
+}

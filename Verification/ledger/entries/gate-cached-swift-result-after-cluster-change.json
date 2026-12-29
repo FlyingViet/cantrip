@@ -1,0 +1,18 @@
+{
+ "id": "gate-cached-swift-result-after-cluster-change",
+ "title": "The gate answered with its cached Swift result after a change to only cluster sources or cluster tests, or to the list of suites it runs",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-21: after a commit that changed only Tests/ClusterHostTests, the gate printed swift-host ok, cached; its key listed neither the cluster sources nor their tests. 2026-12-22: after ActionCardFromAnywhereXCTests was added to the list, it printed swift-host ok, cached, and the suite had not run; the key now holds the list. Gate tooling only, not in any app."
+ },
+ "obligations": [
+  "gate-swift-inputs-complete",
+  "single-device-settings-parity"
+ ]
+}

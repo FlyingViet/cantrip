@@ -1,0 +1,6 @@
+{
+ "id": "contract-action-card-dialog-off-main",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac"
+}

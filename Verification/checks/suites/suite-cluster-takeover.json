@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-takeover",
+ "classes": [
+  "ClusterTakeoverXCTests"
+ ],
+ "what": "a paired phone's signature, or the owner at the device, lets the standby take over, only while the main device is gone; an unsigned, changed, late or older approval, one for another device or by the standby itself is refused; a removal only the phone knew of comes along"
+}

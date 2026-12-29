@@ -1,0 +1,19 @@
+{
+ "id": "familiar-suggestion-request-cut",
+ "title": "A request approved from a Familiar suggestion arrived cut: the Mac saved only its first 1,200 characters, losing the limits and \"Done when\" at its end",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "n/a",
+  "evidence": "2026-12-22: 22 of the last 100 saved cards held a request of exactly 1,200 characters, and Familiar replied that a message was cut off. Controls seen failing: with the request cut at 1,200 again and the 4 KB approve body back, testALongRequestReachesFamiliarsChatWholeOverHTTP finds the suggested request cut and the edited one refused, and recorded requests disagree with the reference. FamiliarSuggestionSimulatorHost runs the real app against the real server with only the model simulated. Closed familiar-suggestion-request-pending-install, 2026-12-23: the suggestions saved after the install hold requests of 3,331, 3,527 and 3,832 characters, each ending in a full sentence; those from before it stop at exactly 1,200."
+ },
+ "obligations": [
+  "diff-familiar-suggestion-request-whole",
+  "suite-familiar-approvals",
+  "contract-familiar-approve-route-takes-long-edits"
+ ]
+}

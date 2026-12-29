@@ -1,0 +1,18 @@
+{
+ "id": "familiar-home-and-chat-showed-a-gradient-circle",
+ "title": "Familiar's home screen and chat show the mascot set in Cantrip, not a gradient circle or a fox: it follows the conversation, and holds still while covered or with Reduce Motion (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-22: FamiliarVoiceMascotTests compares real frames of the home screen and the chat header on the pool iPhone simulator: the mascot moves while visible, and no pixel changes with Reduce Motion, under a call or under another page. FamiliarLiveVoiceUITests.testMascotOnHomeAndChat takes both screens, light and dark, on the iPhone and the folded and unfolded Duo."
+ },
+ "obligations": [
+  "contract-familiar-mascot-on-home-and-chat",
+  "recorded-familiar-mascot"
+ ]
+}

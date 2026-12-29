@@ -1,0 +1,6 @@
+{
+ "id": "contract-home-run-blob-prune-deferred",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "deleteSession queues the unreferenced-blob cleanup instead of running it inline, and a session event's blob is stored inside the transaction that references it"
+}

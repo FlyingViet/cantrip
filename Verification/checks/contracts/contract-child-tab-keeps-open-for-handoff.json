@@ -1,0 +1,25 @@
+{
+ "id": "contract-child-tab-keeps-open-for-handoff",
+ "summary": "a child tab with nothing to merge closes only without a reason to stay open, a handoff that isn't confirmed is one, and Home's handoff changes are looked at so that a met one lets it close",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ChildTabKeepOpen.swift",
+   "snippets": [
+    "if isActive { return true }",
+    "doneWhenState == .notMet || doneWhenState == .unchecked",
+    "record.state = record.keepOpen == nil ? .noChanges : .finished"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripHomeDelegation.swift",
+   "snippets": [
+    "manager.childTabs?.handoffsChanged()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ChildTabKeepOpen.swift",
+  "old": "record.state = record.keepOpen == nil ? .noChanges : .finished",
+  "new": "record.state = .noChanges"
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-devices-page",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterDevicesPageXCTests: the Devices page sections equal the fixture the Windows host writes; a paired phone's P-256 approval is accepted and each refusal (wrong code, forged, replayed, widened, revoked) is not"
+}

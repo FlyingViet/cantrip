@@ -1,0 +1,16 @@
+{
+ "id": "recorded-tab-checks-running",
+ "what": "every client groups a tab whose checks run under Active",
+ "needs": {
+  "ios-tests": [
+   "CantripTabChecksStateTests"
+  ],
+  "mac-home-tests": [
+   "CantripTabChecksStateTests"
+  ],
+  "windows-tests": [
+   "tests/sections.test.ts",
+   "tests/host-checks-running.test.ts"
+  ]
+ }
+}

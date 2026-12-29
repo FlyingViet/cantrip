@@ -1,0 +1,20 @@
+{
+ "id": "contract-premerge-test-pauses-retries",
+ "summary": "the pre-merge check test stops the retry ticks, and waits for a running one, before it commits in a held child's checkout",
+ "clauses": [
+  {
+   "file": "Tests/SessionTabTests/ChildTabBusyMergeTests.swift",
+   "snippets": [
+    "await coordinator.waitingRetry?.value",
+    "while coordinator.mergingChild != nil { await coordinator.mergeTask?.value }",
+    "await pauseRetries() try write(\"fixed\\n\"",
+    "await pauseRetries() try write(\"recovered\\n\""
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Tests/SessionTabTests/ChildTabBusyMergeTests.swift",
+  "old": "        await pauseRetries()\n",
+  "new": ""
+ }
+}

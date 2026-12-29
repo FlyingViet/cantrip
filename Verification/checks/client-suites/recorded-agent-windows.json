@@ -1,0 +1,15 @@
+{
+ "id": "recorded-agent-windows",
+ "what": "the clients list background windows, ask only for the pictures on screen, and never bring a stopped window back",
+ "needs": {
+  "ios-tests": [
+   "CantripAgentWindowsTests"
+  ],
+  "mac-home-tests": [
+   "CantripAgentWindowsTests"
+  ],
+  "windows-tests": [
+   "tests/agent-windows.test.ts"
+  ]
+ }
+}

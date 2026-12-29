@@ -1,0 +1,19 @@
+{
+ "id": "backend-paste-sign-in",
+ "title": "Claude Code and Antigravity could only be signed in at the Mac: a paired client now shows the CLI's link and passes on the code the person pastes",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-28: the 12 tests pass with stub CLIs. Broken implementations, caught: with the CLI's output repeated in the ask-again message the secrets test finds the pasted code and the token in the replies; with a refused attempt's message left to the next check the wrong-code test finds no message and no Terminal."
+ },
+ "obligations": [
+  "suite-backend-paste-sign-in",
+  "recorded-paste-sign-in-clients",
+  "contract-claude-sign-in-is-the-subscription"
+ ]
+}

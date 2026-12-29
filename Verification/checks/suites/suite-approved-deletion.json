@@ -1,0 +1,7 @@
+{
+ "id": "suite-approved-deletion",
+ "classes": [
+  "ApprovedDeletionXCTests"
+ ],
+ "what": "a cleanup outside the tab's folder is refused without the card, asks once with every path, and after a yes removes exactly the listed paths; a changed list or a hidden command asks nothing and removes nothing"
+}

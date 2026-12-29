@@ -1,0 +1,18 @@
+{
+ "id": "tab-list-polled-in-full",
+ "title": "Every poll on the local network fetched and decoded the whole tab list, and sequence-only status events republished it",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "installed on the iPhone (TestFlight) and as the Mac's Home window",
+  "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. The audit measured 84 to 100 KB tab lists sent in full on about 95% of polls; confirmed in the code that the local-network route sent no If-None-Match and that a 304 on the other routes handed the kept body back to the decoder. CantripListPollingTests (shared Mac suite): an unchanged poll answers 304, reuses the decoded list and compares nothing; 36 sequence-only status events announced the model 72 times before and 0 times after, with the rows still holding the new sequence numbers. Negative controls seen: with a 304 always decoded, the comparison never skipped, sequence changes counted as visible and the local-network tag dropped, all five tests fail. The local-network route itself was not exercised against a host: its request header and answer parsing are tested, the route's use of them is pinned by the contract only. Closed tab-list-poll-unproven-on-a-host, 2026-12-23: recorded-tab-list-poll is in the stamp. git merge-base --is-ancestor finds f4c1310c in ebb556cb, which the owner's iPhone runs (see prompt-hidden-until-reopen), and in the installed host 1b839918, which carries the Home window. No poll over the local network has been watched on a real host."
+ },
+ "obligations": [
+  "contract-tab-list-poll-revalidates",
+  "recorded-tab-list-poll"
+ ]
+}

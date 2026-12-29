@@ -1,0 +1,8 @@
+{
+ "id": "pinned-tab-copy-stays-pending-install",
+ "entry": "pinned-tab-copy-stays-until-next-copy",
+ "kind": "external wait",
+ "summary": "The installed host still waits for the next copy.",
+ "evidence": "2026-12-25: tested with two devices in two processes on one Mac.",
+ "closes_when": "A host with this change is installed."
+}

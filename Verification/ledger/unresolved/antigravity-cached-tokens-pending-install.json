@@ -1,0 +1,8 @@
+{
+ "id": "antigravity-cached-tokens-pending-install",
+ "entry": "antigravity-cached-above-input",
+ "kind": "external wait",
+ "summary": "No installed host counts Antigravity's cached tokens as input yet.",
+ "evidence": "2026-12-22: not in an installed build yet.",
+ "closes_when": "After an install, no new turn record has cached tokens above input."
+}

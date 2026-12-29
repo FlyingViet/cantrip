@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-services",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterServicesXCTests: the service choices, reasons and registries equal the Windows host's fixture, and 20,000 random clusters place no simulator, signing or private service on a device that can't have it; negative control: a chooser without the requirements misplaces thousands"
+}

@@ -1,0 +1,23 @@
+{
+ "id": "contract-tests-ignore-earlier-tests-tabs",
+ "summary": "tests that count what Home was told, or what holds a restart, start without the conversations and tabs that earlier tests of the same process saved",
+ "clauses": [
+  {
+   "file": "Tests/ClusterHostTests/ClusterTabRulesXCTests.swift",
+   "snippets": [
+    "made.workdir = folder.path\n            made.messages = []"
+   ]
+  },
+  {
+   "file": "Tests/DuplexVoiceTests/DeployHoldXCTests.swift",
+   "snippets": [
+    "let manager = SessionManager()\n        manager.sessions = []"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Tests/ClusterHostTests/ClusterTabRulesXCTests.swift",
+  "old": "made.messages = []",
+  "new": ""
+ }
+}

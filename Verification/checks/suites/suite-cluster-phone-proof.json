@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-phone-proof",
+ "classes": [
+  "AppAttestXCTests"
+ ],
+ "what": "what proves an owner's iPhone: Apple's own sample passes under Apple's root and fails as Cantrip; a wrong root, app, environment, system, build category, key, counter, statement or date is refused one at a time; a challenge counts once; the texts and the sealed code match the Windows host's"
+}

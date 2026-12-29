@@ -1,0 +1,19 @@
+{
+ "id": "contract-familiar-root-observers-off-body",
+ "summary": "FamiliarRootView.body hands its change observers to FamiliarRootObservers so its Release arm64 frame stays under the stack audit's 24-alloca limit",
+ "clauses": [
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
+   "snippets": [
+    ".modifier(FamiliarRootObservers(store: store, remote: remote, isTwoPane: isTwoPane))",
+    "private struct FamiliarRootObservers: ViewModifier {",
+    ".onChange(of: store.section) { _, _ in"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
+  "old": "private struct FamiliarRootObservers: ViewModifier {",
+  "new": "private struct FamiliarRootObserversUnused {"
+ }
+}

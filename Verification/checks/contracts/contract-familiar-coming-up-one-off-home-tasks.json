@@ -1,0 +1,26 @@
+{
+ "id": "contract-familiar-coming-up-one-off-home-tasks",
+ "summary": "Familiar's Coming up lists only one-off Home tasks (not Mac jobs, steps or repeating tasks) and changes them through Home's own cancel and resume, which confirm first",
+ "clauses": [
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarStore.swift",
+   "snippets": [
+    "let once = Set(tasks.filter { $0.schedule.kind == .once }.map { \"task:\\($0.id.uuidString)\" })",
+    "return upcoming.filter { $0.kind == \"task\" && $0.group != .paused && once.contains($0.id) }",
+    "await remote.cancelHomeUpcoming(id: item.id)",
+    "await remote.resumeHomeUpcoming(id: item.id)"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarWeekAhead.swift",
+   "snippets": [
+    "CantripHomeUpcomingRow(item: item"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripFamiliar/Sources/FamiliarStore.swift",
+  "old": "return upcoming.filter { $0.kind == \"task\" && $0.group != .paused && once.contains($0.id) }",
+  "new": "return upcoming.filter { $0.kind == \"task\" && $0.group != .paused }"
+ }
+}

@@ -1,0 +1,17 @@
+{
+ "id": "engine-main-thread-waits-over-a-second",
+ "title": "Engine requests waited over a second for the main thread (131 of 17,863 in 16 hours, worst 70 s), and nothing recorded what the main thread was doing",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: first ran on a host from a private build on 2026-12-20; on the main branch since, pending install. Every ProcessRunner.run made on the main thread now logs main-block with its caller's file and line, the command's name and the time waited. A detector pings the main queue every second and, for a ping unanswered after 2 s, logs main-stall start with one /usr/bin/sample of the process (at most 6 an hour, newest 20 files kept) and main-stall end with the duration. No caller has been ranked and this change moves nothing off the main thread. Negative controls seen: with runs off the main thread reported too, testACommandRunOffTheMainThreadIsNotReported fails; with the two-second limit never reached, 5 tests fail, the really blocked main thread among them; with the hourly sample limit ignored, 2 tests fail."
+ },
+ "obligations": [
+  "suite-main-thread-watch"
+ ]
+}

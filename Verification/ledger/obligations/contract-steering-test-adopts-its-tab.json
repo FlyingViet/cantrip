@@ -1,0 +1,6 @@
+{
+ "id": "contract-steering-test-adopts-its-tab",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the remote steering test adds its tab the way the app does, and checks that a status changed on its own is served"
+}

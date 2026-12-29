@@ -1,0 +1,7 @@
+{
+ "id": "suite-space-publishing",
+ "classes": [
+  "HomeSpacePublishingXCTests"
+ ],
+ "what": "`cantrip space publish` from the built binary, run as a tab's own process: refused until the paired owner allows the tab, then the stored page revision changes and the history names the tab; delete, unpin and pages outside the folder are refused; a claimed caller is ignored"
+}

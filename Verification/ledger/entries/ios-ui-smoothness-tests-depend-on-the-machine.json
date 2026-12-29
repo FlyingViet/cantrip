@@ -1,0 +1,18 @@
+{
+ "id": "ios-ui-smoothness-tests-depend-on-the-machine",
+ "title": "The iOS UI smoothness tests failed on a busy or different Mac and blocked merges and TestFlight uploads. Removed by the owner's decision on 2026-12-29, with their gate, Makefile target, TestFlight step and in-app probe; what they checked that isn't timing is covered by unit tests. Don't add them back",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-29: broken implementations, caught: a reconnect without its last event ID fails the dropped-stream test (no IDs where 40 and 41 were expected), a status line that never updates fails the status test, and a reasoning section that opens after its first step fails the reasoning test at each of five steps (295 to 512 pt against 118 pt closed). The removed gate's name, Makefile target, TestFlight step and a UI test put back are each found. No longer checked, because it needs recorded frames: flicker, blank spans and jumps in a screen recording, and hitch, stall and frame numbers."
+ },
+ "obligations": [
+  "contract-no-ui-smoothness-gate",
+  "recorded-streaming-reply-behaviour"
+ ]
+}

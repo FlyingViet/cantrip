@@ -1,0 +1,8 @@
+{
+ "id": "voice-relay-slow-speech-control-by-hand",
+ "entry": "voice-relay-tests-read-speech-too-early",
+ "kind": "missing proof",
+ "summary": "The delayed-speech control was run by hand; the gate runs the suite only at normal speed.",
+ "evidence": "2026-12-23: old tests 2 failures of 9, new tests 0 of 9, with the same 0.3 s delay.",
+ "closes_when": "The mock worker can hold speech back and the suite runs once that way in the gate."
+}

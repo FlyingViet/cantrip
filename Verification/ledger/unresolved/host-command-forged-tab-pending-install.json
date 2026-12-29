@@ -1,0 +1,8 @@
+{
+ "id": "host-command-forged-tab-pending-install",
+ "entry": "host-command-forged-tab",
+ "kind": "external wait",
+ "summary": "No installed host refuses a tab ID forged below a command Cantrip runs for itself yet.",
+ "evidence": "2026-12-22: not in an installed build yet.",
+ "closes_when": "A host with this change is installed."
+}

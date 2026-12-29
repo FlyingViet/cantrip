@@ -1,0 +1,8 @@
+{
+ "id": "long-turn-token-saving-pending-install",
+ "entry": "long-turn-context-cut-late-and-refilled-by-its-checkpoint",
+ "kind": "external wait",
+ "summary": "No installed host cuts long turns earlier yet, and the saving on live project turns is not measured.",
+ "evidence": "2026-12-23: replayed on three recorded turns only; the replay counts the extra checkpoints but not files the agent reads again after one.",
+ "closes_when": "48 hours after a host with this change is installed, `cantrip telemetry` shows cached tokens per project turn below 2,422,733 (median) and 48,039,749 (p95) with no fewer turns completed per day."
+}

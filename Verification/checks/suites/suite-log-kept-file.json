@@ -1,0 +1,7 @@
+{
+ "id": "suite-log-kept-file",
+ "classes": [
+  "LogKeptFileXCTests"
+ ],
+ "what": "the log's kept descriptor writes what open-per-line wrote and follows the file when it is replaced"
+}

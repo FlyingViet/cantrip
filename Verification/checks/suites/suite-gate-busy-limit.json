@@ -1,0 +1,7 @@
+{
+ "id": "suite-gate-busy-limit",
+ "classes": [
+  "GateBusyLimitXCTests"
+ ],
+ "what": "the real gate engine on a scratch repository: a light check that needs longer than its limit passes on a busy Mac, one stopped by its limit there after it printed that it passed is put off and runs again, at most four times, a check's own failing exit status stays a failure, and on a quiet Mac or in another lane the limit fails it at once"
+}

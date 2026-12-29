@@ -1,0 +1,6 @@
+{
+ "id": "contract-watcher-confirms-engine",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the crash watcher and the window app are wired to EngineRecovery, and the repair boots out, unregisters and registers the agent (never under a test home)"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "diff-relay-decisions",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "every hello in the model's input space gets the decision the spec's decision function gives"
+}

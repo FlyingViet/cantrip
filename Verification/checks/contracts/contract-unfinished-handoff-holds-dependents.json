@@ -1,0 +1,25 @@
+{
+ "id": "contract-unfinished-handoff-holds-dependents",
+ "summary": "a tab's queue starts the first message no unfinished handoff holds, and asks again when Home's handoffs change",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift",
+   "snippets": [
+    "let holds = applyHandoffHolds()",
+    "guard let next = queued.first(where: { holds[$0.id] == nil }) else {",
+    "deliveryStatus = Self.handoffHoldStatus"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripHomeDelegation.swift",
+   "snippets": [
+    "tab.handoffsChanged()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift",
+  "old": "guard let next = queued.first(where: { holds[$0.id] == nil }) else {",
+  "new": "guard let next = queued.first else {"
+ }
+}

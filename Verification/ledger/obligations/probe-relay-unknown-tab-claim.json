@@ -1,0 +1,7 @@
+{
+ "id": "probe-relay-unknown-tab-claim",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "probe": true,
+ "summary": "probe of an open gap: does the relay reject an unstamped backend claim for a tab the registry does not know?"
+}

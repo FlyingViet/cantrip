@@ -1,0 +1,8 @@
+{
+ "id": "voice-displays-unproven-on-devices",
+ "entry": "voice-displays",
+ "kind": "external wait",
+ "summary": "Not seen on real devices: a display in a live call, the unfolded Duo's real hinge (the simulator reports none, so its test sets it by launch argument), and a timer's sound while a call holds the audio session or the phone is locked. No dish has been added to a real cart by voice.",
+ "evidence": "2026-12-22: simulators only. The live Uber Eats search, menu and (empty) cart were read; nothing was added or ordered.",
+ "closes_when": "With the host installed, the owner asks for a recipe and the weather in a call on the iPhone and the unfolded Duo, and hears a timer finish with the phone locked."
+}

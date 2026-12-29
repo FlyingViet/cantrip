@@ -1,0 +1,8 @@
+{
+ "id": "answer-displays-pending-install",
+ "entry": "familiar-lost-the-answers-list-and-map",
+ "kind": "external wait",
+ "summary": "Not installed or seen on a real phone. The gate can't run iPhone code: how Familiar draws the list, links and map is proven by its simulator tests only. Whether the voice model writes a fitting display of its own is instructed, not proven for every ask.",
+ "evidence": "2026-12-22: FamiliarVoiceDisplayTests and FamiliarLiveVoiceUITests in the simulator, with the model and Cantrip's answer scripted.",
+ "closes_when": "With the host and Familiar 1.0 (53) installed, the owner asks in a call for things to do and sees the list and the map."
+}

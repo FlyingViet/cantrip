@@ -1,0 +1,6 @@
+{
+ "id": "contract-cli-saved-tabs-off-main",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the CLI server prepares a request before answering it, and the preparation reads saved tabs on its own queue"
+}

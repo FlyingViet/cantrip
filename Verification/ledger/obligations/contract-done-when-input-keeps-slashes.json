@@ -1,0 +1,6 @@
+{
+ "id": "contract-done-when-input-keeps-slashes",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the Done when input is written without escaped slashes, so a copied quote matches the reply"
+}

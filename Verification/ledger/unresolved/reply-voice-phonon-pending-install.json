@@ -1,0 +1,8 @@
+{
+ "id": "reply-voice-phonon-pending-install",
+ "entry": "reply-voice-phonon",
+ "kind": "external wait",
+ "summary": "No installed client offers Phonon yet.",
+ "evidence": "2026-12-29: not in an installed build.",
+ "closes_when": "A TestFlight build and a Mac Home window with this change are installed."
+}

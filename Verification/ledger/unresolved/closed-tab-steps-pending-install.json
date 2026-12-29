@@ -1,0 +1,8 @@
+{
+ "id": "closed-tab-steps-pending-install",
+ "entry": "closed-tab-orphans-its-steps",
+ "kind": "external wait",
+ "summary": "The installed host still sends a closed child tab's scheduled steps to Home without its name.",
+ "evidence": "2026-12-23: not in an installed build yet.",
+ "closes_when": "After an install, a step scheduled by a child tab that closed after its merge reaches the parent tab with the child's name and branch."
+}

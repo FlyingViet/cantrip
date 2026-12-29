@@ -1,0 +1,6 @@
+{
+ "id": "recorded-transcript-row-layout",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "real recycled transcript cells fit their new row on the first pass: a finished pass of ios-tests for these very client sources"
+}

@@ -1,0 +1,23 @@
+{
+ "id": "contract-call-answers-stay-out-of-private-chats",
+ "summary": "an answer handed back during a call goes on screen before it's announced and into Familiar's chat, never to or from a private one",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/DuplexVoiceGateway.swift",
+   "snippets": [
+    "announcementHasDisplay = showAnswerLocked(announcement.callID)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/VoiceDisplay/FamiliarCallAnswers.swift",
+   "snippets": [
+    "![source, familiar].contains(where: { $0.isPrivate || $0.isLocalPrivate }) else { return false }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/VoiceDisplay/FamiliarCallAnswers.swift",
+  "old": ", ![source, familiar].contains(where: { $0.isPrivate || $0.isLocalPrivate })",
+  "new": ""
+ }
+}

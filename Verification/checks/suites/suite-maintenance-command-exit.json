@@ -1,0 +1,7 @@
+{
+ "id": "suite-maintenance-command-exit",
+ "classes": [
+  "MaintenanceCommandExitXCTests"
+ ],
+ "what": "a git or make command of Update, Rebuild or Check ends when it exits, also after its output was handed on"
+}

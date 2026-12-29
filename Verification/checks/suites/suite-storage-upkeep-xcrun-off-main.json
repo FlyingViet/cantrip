@@ -1,0 +1,7 @@
+{
+ "id": "suite-storage-upkeep-xcrun-off-main",
+ "classes": [
+  "StorageUpkeepMainThreadXCTests"
+ ],
+ "what": "the host's real 5-minute free-space check looks for simctl zero times on the main thread, and each cleanup looks once, off it: Xcode missing skips the simulator step, installed since sweeps, removed since skips again"
+}

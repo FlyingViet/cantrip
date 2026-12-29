@@ -1,0 +1,6 @@
+{
+ "id": "suite-reply-checkpoints",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ReplyCheckpointsXCTests: a checkpoint is out of the reply's text at every character of being written, the web row is collapsed until opened and holds the whole text, and an unclosed one ends where the turn goes on"
+}

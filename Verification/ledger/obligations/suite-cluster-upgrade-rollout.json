@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-upgrade-rollout",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterUpgradeRolloutXCTests: three hosts with real app bundles: no turn lost, held device skipped until the hold lifts, bad builds stop at the first device, which goes back by itself, and stopping leaves the owner's staged update in place, unless the device runs a newer build by then; negative controls: ignoring turns, the guard or holds fails their tests"
+}

@@ -1,0 +1,25 @@
+{
+ "id": "contract-gate-build-step",
+ "summary": "every gate command compiles a `swift test` first, under the step's own limit, and the gate's own command and limit stay what gates.json says",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/TieredGates.swift",
+   "snippets": [
+    "if let step = GateBuildStep.step(for: gate) {",
+    "if built.timedOut {",
+    "resolved.workdir, gate.effectiveTimeout)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/TieredGates+BuildStep.swift",
+   "snippets": [
+    "step.timeoutSeconds = Int((gate.effectiveTimeout * limitFactor).rounded())"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/TieredGates.swift",
+  "old": "if let step = GateBuildStep.step(for: gate) {",
+  "new": "if let step = Optional<TieredCommandGate>.none {"
+ }
+}

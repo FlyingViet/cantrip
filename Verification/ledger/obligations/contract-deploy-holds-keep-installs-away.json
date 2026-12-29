@@ -1,0 +1,6 @@
+{
+ "id": "contract-deploy-holds-keep-installs-away",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Headless's idle count restarts under a deploy hold, GracefulRestart refuses --now and returns before relaunch while one is active, and PendingUpdate keeps a staged build staged at launch under one"
+}

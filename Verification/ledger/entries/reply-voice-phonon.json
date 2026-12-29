@@ -1,0 +1,18 @@
+{
+ "id": "reply-voice-phonon",
+ "title": "Turn-by-turn replies can be read by Phonon, a neural voice made on the device, next to System and Qwen3; Familiar keeps the voices it has (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-29: PhononVoiceTests 11/11 pass in the Mac Home window's suite, with the real model loaded from the shipped file list speaking in both voices. Found by them before release: the Qwen observer's first event, delivered a turn late, ended a Phonon reply that had just begun. Broken implementations, caught: Familiar offered Phonon, a failure that hands nothing over, a download accepted without its digest, and a stop's late event ending the next reply fail five tests between them."
+ },
+ "obligations": [
+  "recorded-reply-voice",
+  "recorded-familiar-reply-voice"
+ ]
+}

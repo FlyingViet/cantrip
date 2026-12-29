@@ -1,0 +1,6 @@
+{
+ "id": "exec-spec-SSERemoteOwner",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "the executable form explores exactly the state space TLC does"
+}

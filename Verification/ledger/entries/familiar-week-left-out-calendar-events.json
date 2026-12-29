@@ -1,0 +1,19 @@
+{
+ "id": "familiar-week-left-out-calendar-events",
+ "title": "Familiar's This week listed bills, trips and one-off reminders but none of the user's calendar events, so a week full of plans looked empty: the Mac now serves its calendar read-only and the week shows each event on every day it covers (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-27: HomeCalendarXCTests 3/3 pass on a running server with made-up events, and FamiliarWeekAheadTests pass on the pool iPhone simulator in Los Angeles, Toronto and Tokyo time. FamiliarWeekUITests drove the real app against the real server with a made-up calendar and bill on the pool iPhone and the folded and unfolded Duo, light and dark. Negative controls seen against deliberately broken code: declined events kept, no de-duplication, an all-day event's end taken as its next midnight, the read on the main thread, and missing access answered as granted each fail HomeCalendarXCTests; an all-day event kept to its first day, a night out carried into the next morning, an event a tracker already lists shown again, and no note without access each fail FamiliarWeekAheadTests."
+ },
+ "obligations": [
+  "suite-home-calendar",
+  "recorded-familiar-week-ahead",
+  "contract-familiar-week-has-calendar-events"
+ ]
+}

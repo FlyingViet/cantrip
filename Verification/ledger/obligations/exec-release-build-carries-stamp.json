@@ -1,0 +1,6 @@
+{
+ "id": "exec-release-build-carries-stamp",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real release-mac.sh, with compiling and signing stubbed, makes an app that --check-app verifies and refuses sources without a stamp; negative controls: the script without the gate's steps, without the build record, and without the cluster store"
+}

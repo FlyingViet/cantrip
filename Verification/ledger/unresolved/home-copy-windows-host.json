@@ -1,0 +1,8 @@
+{
+ "id": "home-copy-windows-host",
+ "entry": "home-lost-at-a-takeover",
+ "kind": "open gap",
+ "summary": "A Windows host keeps no copy of Home and makes none as the main device: if a PC takes over, Home stays shut until a Mac is the main device again.",
+ "evidence": "2026-12-29: its host has no such route; docs/cluster.md and docs/windows.md say so.",
+ "closes_when": "The Windows host has the same route and tests."
+}

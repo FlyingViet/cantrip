@@ -1,0 +1,18 @@
+{
+ "id": "local-model-paragraphs-run-together",
+ "title": "Local Model text before and after a tool call ran together in one sentence",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Local Model text.paragraphs: text is \"Running the check.The check ran.\". On the fixed code the case passes."
+ },
+ "obligations": [
+  "fixture-backend-contract",
+  "suite-backend-contract"
+ ]
+}

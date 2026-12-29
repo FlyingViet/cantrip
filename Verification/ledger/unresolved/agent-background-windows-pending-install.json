@@ -1,0 +1,8 @@
+{
+ "id": "agent-background-windows-pending-install",
+ "entry": "agent-background-windows",
+ "kind": "external wait",
+ "summary": "No installed host or client has it yet, no real agent turn has used it, and whether every backend passes a tool's picture on to its model is not known.",
+ "evidence": "2026-12-29: not in an installed build. In a probe Discord came to the front when opened and gave no window.",
+ "closes_when": "A host and client with this change are installed, and an agent on each backend reads and pictures an app while the user watches it from a paired device."
+}

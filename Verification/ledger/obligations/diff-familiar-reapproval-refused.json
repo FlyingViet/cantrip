@@ -1,0 +1,6 @@
+{
+ "id": "diff-familiar-reapproval-refused",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real HomeSuggestions refuses (409) to approve a card again after it was approved or dismissed, as the reference does, so a suggestion's work can't start twice"
+}

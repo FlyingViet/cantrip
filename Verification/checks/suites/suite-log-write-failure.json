@@ -1,0 +1,7 @@
+{
+ "id": "suite-log-write-failure",
+ "classes": [
+  "LogWriteFailureXCTests"
+ ],
+ "what": "log writes that fail (closed descriptor, read-only handle, full volume)"
+}

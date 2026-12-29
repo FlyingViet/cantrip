@@ -1,0 +1,17 @@
+{
+ "id": "premerge-test-races-retry-tick",
+ "title": "The child-tab merge test failed on a hosted Mac with \"index.lock: File exists\": a retry tick commits a held child's leftovers in the same checkout, and the test ran its own git commit there",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "not needed (test only)",
+  "clients": "not needed (test only)",
+  "evidence": "2026-12-22: run 51116675527 attempt 1 failed at the test's last commit in a held checkout. Repeating that add and commit 120 times with the ticks on gave the same error in one of two runs, and in the other the child stopped as unmerged; with the ticks paused, no collision in two runs of 120. The fixed test passed 3 of 3 runs. Closed premerge-test-race-pending-hosted-run, 2026-12-23: macOS Child-Tab Merge Verification passed on GitHub's hosted Macs in five main runs that contain the fix (f95e913f): 0312a9d0, ee0b46e6, 359ad6c4, a043e2f2 and 8ef05c8e. Each log has 'Child tab pre-merge verification gate passed' and no index.lock line."
+ },
+ "obligations": [
+  "contract-premerge-test-pauses-retries"
+ ]
+}

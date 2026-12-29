@@ -1,0 +1,18 @@
+{
+ "id": "main-stalls-without-a-sample",
+ "title": "10 of 18 main-thread stalls on 2026-12-21 logged sample=none, so their cause is unknown: 6 came while the sample of a stall seconds earlier was still being written, 4 after the limit of 6 samples an hour",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: MainThreadWatchXCTests pass; with a skipped sample logged as sample=none again, the suite fails."
+ },
+ "obligations": [
+  "suite-main-thread-watch",
+  "contract-main-stall-says-why-unsampled"
+ ]
+}

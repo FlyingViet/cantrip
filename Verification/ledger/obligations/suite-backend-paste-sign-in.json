@@ -1,0 +1,6 @@
+{
+ "id": "suite-backend-paste-sign-in",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "BackendSignInXCTests: over the running server, stub Claude Code and Antigravity CLIs sign in with a link and a pasted code; the code and the token are in no reply, log, status or saved file; a wrong code, a cancel, a timeout and a CLI without the option each end with a message and offer Terminal; an older client gets Terminal; negative controls: a refused attempt's message that repeats what the CLI printed fails the secrets test, and one the next check clears fails the wrong-code test"
+}

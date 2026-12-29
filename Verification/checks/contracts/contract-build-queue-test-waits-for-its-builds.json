@@ -1,0 +1,19 @@
+{
+ "id": "contract-build-queue-test-waits-for-its-builds",
+ "summary": "the build queue test waits until the other builds have queued, and holds the first one until then, instead of sleeping fixed times",
+ "clauses": [
+  {
+   "file": "Tests/SessionTabTests/BuildQueueTests.swift",
+   "snippets": [
+    "waitForTickets(1)",
+    "waitForTickets(2)",
+    "try Data().write(to: finish)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Tests/SessionTabTests/BuildQueueTests.swift",
+  "old": "waitForTickets(2)",
+  "new": "Thread.sleep(forTimeInterval: 0.3)"
+ }
+}

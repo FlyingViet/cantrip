@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-contract",
+ "classes": [
+  "ClusterContractXCTests"
+ ],
+ "what": "this build serves, follows and opens what each recorded release says, and the checked-in recording is what this build says; CI and the release script replay it against the previous release, both ways"
+}

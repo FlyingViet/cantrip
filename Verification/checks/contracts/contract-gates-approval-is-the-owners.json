@@ -1,0 +1,31 @@
+{
+ "id": "contract-gates-approval-is-the-owners",
+ "summary": "a merge asks for approval only of the version committed on its target branch, only the host raises the card, and the CLI refuses tabs, agents and hooks before it approves",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/GatesApproval.swift",
+   "snippets": [
+    "!trustStore.isTrusted(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)",
+    "committed(loaded.repoRoot, commit)?.sha256 == loaded.sha256 else { return nil }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/ActionBroker.swift",
+   "snippets": [
+    "guard proposal.kind != .gatesTrust || fromHost else {"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/TieredGatesCLI.swift",
+   "snippets": [
+    "if let refusal = GatesApproval.consoleRefusal() { throw Failure(message: refusal, code: 2) }",
+    "try engine.trustStore.trust("
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/GatesApproval.swift",
+  "old": "committed(loaded.repoRoot, commit)?.sha256 == loaded.sha256 else",
+  "new": "true else"
+ }
+}

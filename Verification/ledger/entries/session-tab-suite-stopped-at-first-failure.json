@@ -1,0 +1,28 @@
+{
+ "id": "session-tab-suite-stopped-at-first-failure",
+ "title": "make test-session-tabs stopped at its 11th test and hid the 128 after it, unnoticed by the gate and CI: sending a very long message held the main thread for half a second while the tier classifier searched it, right at the test's limit, and one process ran every test",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23, Mac mini. Reproduced at 6e4faba8: 'Submission must yield before memory retrieval', exit 5, load 4. Sending 1,000,000 characters took 0.489 to 0.500 s at load 6 and grew with the length; 92% of the samples were in SmartTierClassifier.classify, added 2026-12-13; before it the same send took 0.024 s at load 4.5. The classifier now takes 0.077 s of CPU time against 0.473 s, with the same decision for over 1,000 prompts. The hidden tests then showed defects in the app: the watch's internet route kept its connections after it was turned off, replacing the pairing token closed the Settings window's connection unanswered, a resumed run on one backend said every backend failed, Muse's demo couldn't send, and Browser Remote called a stopped step finished and kept its spinner while disconnected, and an Update, Rebuild or Check job could stay running for good after its git command had exited (3 of 6 testRemoteMaintenance runs at once; samples show waitUntilExit parked on another thread than the one that started git; 6 of 6 pass with the fix, and the new test times out on the old code). On the old app code every one of the new tests fails. Each suite test now gets a process and a home of its own, so a failure, hang or exit is named and the later ones still run, and nothing an earlier test left can fail a later one: in the shared home a saved tab with a queued message made testRemoteMaintenance count a second busy tab, and testCantripHomeShadow passed only because an earlier test had left the Privacy Gate off; the old way, kept as the control, never ran 7 of 9 stand-in tests. A second whole run on 2026-12-23 failed 1 of 141, testCopilotSteering, at load 40: the test put its tab in the manager without the wiring every real tab gets, so a status that changed on its own was never published, and the test passed only when something else was published after it. It now adds the tab as the app does; its new check fails 3 of 3 with the old wiring and passes 15 of 15 with the new, 12 of them at background priority, where the old test failed 8 of 8. On 2026-12-24 every test ran alone at background priority, to find others that pass only on a quick Mac: two did. testBuildQueue slept fixed times while other processes started (4 of 6 failed; 8 of 8 pass now that it waits for them to queue), and testChildTabs gave a step 0.14 s to be late (2 of 2 failed; 2 of 2 pass with 1 s). A fourth whole run failed on a defect in the app: refused-wait-notice-still-in-delivery. A fifth failed testRemoteNotifications: it looked for the private amount 412 in the whole push payload, whose random IDs hold those digits about once in 50 runs. It now looks outside the IDs, and one of them always holds the digits: the old check fails on that every time. 2026-12-27: on GitHub's Macs, which run the whole suite since d7230e01, 4 of 141 failed in every run: two expected Pacific time to be the Mac's own, one gave itself 2 s before an unkept change is undone, one looked for a running CSS animation. By the owner's decision no test asserts elapsed time or a running animation any more: those checks are gone from every suite except the cluster's promised limits, the time zone is pinned, and the undo is called directly. testHostProtection then got further and failed on a page request that leaves later since the cluster part picks its address, and testRemoteInput on the question card that moved to the Live pane's file: both tests now follow the code."
+ },
+ "obligations": [
+  "suite-smart-tier-classifier-cost",
+  "suite-session-tab-runner",
+  "contract-session-tabs-use-the-runner",
+  "contract-steering-test-adopts-its-tab",
+  "contract-push-privacy-test-ignores-ids",
+  "contract-build-queue-test-waits-for-its-builds",
+  "suite-watch-internet-route",
+  "suite-pairing-token-replacement",
+  "suite-failover-summary",
+  "suite-muse-demo-send",
+  "suite-maintenance-command-exit",
+  "suite-host-fast"
+ ]
+}

@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-home-copy-two-devices",
+ "classes": [
+  "ClusterHomeCopyTwoDevicesXCTests"
+ ],
+ "what": "two hosts as two processes and the real Linux member with the storage role: a message to Home and a memory note are on the second host, and on the new main device after a takeover and after a kill; one device takes messages for Home at a time; the storage member can read nothing of its copy; a peer outside the cluster and a public address are refused; with the copy off the new main device has neither"
+}

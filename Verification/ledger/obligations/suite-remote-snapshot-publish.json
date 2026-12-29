@@ -1,0 +1,6 @@
+{
+ "id": "suite-remote-snapshot-publish",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "RemoteSnapshotPublishXCTests: 50 publishes of an unchanged Home list encode it zero times; both variants are byte for byte the main-actor route's, reused or new; no homeRevisions tick leaves before the list it names is in the snapshot, with the encoding held back and overtaken; about 2,000 schedule calls in a second stay within the cap and the last state is published; streamed text is readable when its turn ends while a publish waits"
+}

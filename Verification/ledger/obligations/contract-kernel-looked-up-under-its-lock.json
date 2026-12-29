@@ -1,0 +1,6 @@
+{
+ "id": "contract-kernel-looked-up-under-its-lock",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "withKernel and retireKernel look the kernel up inside the lock their work runs under, a member route goes on only with the kernel that is still this device's, and a member is told no-cluster when its action was not written down"
+}

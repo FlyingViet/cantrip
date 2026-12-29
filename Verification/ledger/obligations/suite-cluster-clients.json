@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-clients",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterClientsXCTests, ClusterClientKeysXCTests and RemoteLANClientKeysXCTests: a paired client's own key is enrolled only with its signature and the token of the device it paired with; a challenge is good once, for a minute, on one device; only an owner removes a client, for good, and the token it knew is replaced; the standby's copy has the list; a cut-off member serves its own clients only; a forwarded request without a paired client's name, or changed after the coordinator signed it, is refused; each client's LAN key opens the port and no other does; where a client's alerts go is its own and ends with it, and Apple's key is sealed only to who can take over; a device signs its sign-in answer, and only a member's own page may read answers. Seen failing with each of 21 rules taken away (forged, reused and foreign proofs, removal, cut-off, claims, a stranger's page, push)"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "recorded-familiar-places-map",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "a real map frames its pins after its size changes: a finished pass of familiar-tests for these very client sources"
+}

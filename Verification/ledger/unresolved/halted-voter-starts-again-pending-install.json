@@ -1,0 +1,8 @@
+{
+ "id": "halted-voter-starts-again-pending-install",
+ "entry": "halted-voter-starts-again",
+ "kind": "external wait",
+ "summary": "No installed host votes in a cluster or has the change.",
+ "evidence": "2026-12-26: tested with two hosts, a witness and three real stores on one Mac.",
+ "closes_when": "A host with this change is installed."
+}

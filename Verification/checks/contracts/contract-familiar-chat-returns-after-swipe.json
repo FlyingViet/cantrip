@@ -1,0 +1,36 @@
+{
+ "id": "contract-familiar-chat-returns-after-swipe",
+ "summary": "a swipe back that finished puts its page back in place once the page is closed, since Familiar's chat stays mounted; the chat asks for its conversation when it opens without one, and an empty transcript always has a stand-in",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/CantripSpaceSwipeBack.swift",
+   "snippets": [
+    ".onChange(of: isEnabled) { _, enabled in",
+    "guard !enabled else { return }",
+    "isFinishing = false",
+    "dragOffset = 0"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarShell.swift",
+   "snippets": [
+    "FamiliarChatView(store: store, remote: remote)",
+    ".cantripSpaceSwipeBack(isEnabled: store.section == .companion && !store.showingVoiceMode) { store.section = nil }"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarChatView.swift",
+   "snippets": [
+    "if let standIn {",
+    "standInView(standIn)",
+    "private func chatOpened() {",
+    "store.selectAgent(store.activeAgentID)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripIOS/Sources/CantripSpaceSwipeBack.swift",
+  "old": "guard !enabled else { return }",
+  "new": "guard !enabled, !isFinishing else { return }"
+ }
+}

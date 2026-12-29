@@ -1,0 +1,6 @@
+{
+ "id": "suite-main-thread-watch",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "MainThreadWatchXCTests: a real command run on the main thread is reported once with the caller's file and line, the command's name without its arguments and the time waited, and one run off the main thread is not; a ping left unanswered for 2 s is one stall until it is answered, with at most 24 samples an hour and two being written at once; every stall logs its sample's path or the reason it has none; the sample names every thread"
+}

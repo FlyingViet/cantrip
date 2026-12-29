@@ -1,0 +1,8 @@
+{
+ "id": "cluster-upgrade-needs-replication",
+ "entry": "cluster-upgrade",
+ "kind": "open gap",
+ "summary": "The coordinator restarts last without handing over, and the majority rule has only the coordinator as a real voter: both need phase 3.",
+ "evidence": "docs/distributed-control-plane.md, section 16, phase 5.",
+ "closes_when": "Phase 3 names real voters in ClusterKernel.voters(), and a rollout test hands the coordinator over before restarting it."
+}

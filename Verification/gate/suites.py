@@ -19,41 +19,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
-from . import fingerprint, store
+from . import checks, fingerprint, lists, store
 
-SWIFT_FILTER = "|".join([
-    "VerificationTraceXCTests", "VerificationStampXCTests", "ChildTabMergeFuzzXCTests",
-    "RemoteSSECatchUpPlanXCTests", "RemoteSSEResyncXCTests", "MCPRelayBackendIdentityXCTests",
-    "LogWriteFailureXCTests", "EngineRecoveryXCTests", "FamiliarTeamMessageTotalXCTests",
-    "FamiliarRoundUpXCTests", "StateReadConnectionXCTests", "StreamedDeltaXCTests",
-    "LogKeptFileXCTests", "EngineStartXCTests", "UpcomingMachineReadsXCTests",
-    "RemoteStaticPageXCTests", "StreamAppendXCTests",
-    "FamiliarApprovalXCTests", "HomeSpacePublishingXCTests", "HostCommandCallerXCTests", "HandoffProvedLaterXCTests", "SpecialistAgentsXCTests",
-    "HomeFTS5RetrievalXCTests", "ContextCheckpointXCTests", "SteeringNoteDeliveryXCTests", "DeployHoldXCTests",
-    "ReleaseTrainXCTests", "ChildTabTrainXCTests", "DoneWhenGradingXCTests", "DoneWhenEvidenceXCTests", "DoneWhenLandingXCTests",
-    "HandoffDependencyXCTests", "HandoffReleaseXCTests", "ChildTabWaitQueueXCTests", "ClosedTabUpcomingXCTests", "ChildTabKeepOpenXCTests",
-    "SmartTierRoutingXCTests", "HomeRunBlobCleanupXCTests", "StorageUpkeepMainThreadXCTests", "TemporaryFolderSweepXCTests", "ApprovedDeletionXCTests", "SimulatorPoolIdleXCTests",
-    "MainThreadWorkXCTests", "GatesApprovalXCTests", "GateBusyLimitXCTests", "GateBuildStepXCTests", "GateTimedOutXCTests", "GatePackageClonesXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",
-    "TabModelCLIXCTests", "TabChecksXCTests",
-    "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests", "ReplyCheckpointsXCTests",
-    "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterKernelLogXCTests", "ClusterStandbyXCTests", "ClusterStandbyTwoDevicesXCTests", "ClusterStoreXCTests", "ClusterStoreSimulationXCTests", "ClusterTraceXCTests", "ClusterRecoveryTraceXCTests", "ClusterVotersXCTests", "ClusterVotersTwoDevicesXCTests", "ClusterClientsXCTests", "ClusterClientKeysXCTests", "ClusterClientsTwoDevicesXCTests", "ClusterTakeoverXCTests", "RemoteLANTokenXCTests", "RemoteLANClientKeysXCTests", "ClusterHostXCTests",
-    "MainThreadWatchXCTests", "ProcessRunnerInputXCTests",
-    "ClusterDevicesPageXCTests", "ClusterSettingsXCTests", "SingleDeviceSettingsParityXCTests",
-    "AgentWindowsXCTests", "VoiceDisplayXCTests", "VoiceDisplayRelayXCTests", "AnswerDisplayXCTests", "VoiceFoodXCTests", "NearMeTextXCTests", "UberEatsCardAddressXCTests",
-    "HomeCalendarXCTests",
-    "ClusterPAKEXCTests", "ClusterAdoptionXCTests", "ClusterAdoptionHostXCTests", "AppAttestXCTests", "ActionCardFromAnywhereXCTests",
-    "OpenApprovalsXCTests", "WaitingPromptsWebXCTests",
-    "ClusterTwoDevicesXCTests", "ClusterWorkspaceXCTests", "ClusterTabRulesXCTests", "ClusterMemoryXCTests",
-    "ClusterServicesXCTests", "ClusterServicesTwoDevicesXCTests", "ClusterToolsTwoDevicesXCTests", "ClusterHomeCopyXCTests", "ClusterHomeCopyTwoDevicesXCTests", "MCPSharedProcessXCTests", "ClusterWebSettingsXCTests",
-    "ClusterUpgradeXCTests", "ClusterUpgradeRolloutXCTests", "ClusterContractXCTests",
-    "AntigravityCachedTokensXCTests", "AnswerOnlyCommandsXCTests",
-    "ClaudeTurnCostXCTests",
-    "ClaudeHomeBackgroundXCTests",
-    "BackendContractXCTests",
-    "SpendingGuardrailXCTests", "MessageRuleXCTests", "PublicPushScanXCTests", "FirewallExitStatusXCTests",
-    "SmartTierClassifierCostXCTests", "WatchInternetRouteXCTests", "PairingTokenReplacementXCTests", "BackendSignInXCTests",
-    "FailoverSummaryXCTests", "HomeUnsavedRecordsXCTests", "RefusedWaitNoticeXCTests", "MuseDemoXCTests", "MaintenanceCommandExitXCTests",
-])
+# The classes that record for obligations with code of their own. Every other class is named by its
+# file in Verification/checks/suites/ or its module in gate/checks/.
+RECORDERS = ("VerificationTraceXCTests", "HostCommandCallerXCTests", "ClusterTraceXCTests", "ClusterRecoveryTraceXCTests")
+
+
+def swift_filter(root: Path) -> str:
+    """The XCTest classes the gate runs."""
+    named = [name for suite in lists.read(root, f"{lists.CHECKS}/suites") for name in suite["classes"]]
+    return "|".join(sorted({*RECORDERS, *named, *checks.swift_classes()}))
+
+
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",
                "prompt_traces.json", "relay_decisions.json", "relay_traces.json", "log_write_failures.json",
                "engine_recovery.json", "familiar_roundups.json",
@@ -131,7 +109,7 @@ def run_swift_host(root: Path, work: Path) -> dict:
     programs = store_programs(root, work)
     # A temporary home: the recorders and suites never touch the user's Cantrip state. It is removed
     # when they end, time out or are killed, and when this process is.
-    code = _run([str(root / "Scripts/with-temp-home"), "swift", "test", "-j", "4", "--filter", SWIFT_FILTER], root, log,
+    code = _run([str(root / "Scripts/with-temp-home"), "swift", "test", "-j", "4", "--filter", swift_filter(root)], root, log,
                 env={"CANTRIP_VERIFY_TRACE_DIR": str(traces), **programs})
     text = log.read_text(errors="replace") if log.exists() else ""
     classes: Dict[str, Dict[str, int]] = {}
@@ -250,6 +228,8 @@ def uncovered_targets(package: str, inputs) -> list:
 
 
 RUNNER = "Verification/gate/suites.py"
+# What says which XCTest classes run.
+LISTED = (RUNNER, f"{lists.CHECKS}/suites/any.json", f"{lists.MODULES}/any.py")
 APPLE_CLIENT_INPUTS = ("Clients/CantripIOS/",)
 FEATURE_MAP_INPUTS = ("docs/feature-map.json", "Scripts/cantrip-verify")
 
@@ -261,7 +241,7 @@ SUITES = [
            "Tests/ClusterKernelTests/", "Tests/Fixtures/cluster/", "Package.swift", "Package.resolved",
            "Verification/fixtures/", "Specs/turn-events/", "Scripts/cantrip", "Scripts/with-temp-home",
            "Witness/", "Scripts/cluster-store",  # the tests with voters start both
-           RUNNER),  # which suites run: a pass from before one was added doesn't cover it
+           RUNNER, f"{lists.CHECKS}/suites/", f"{lists.MODULES}/"),  # which suites run: a pass from before one was added doesn't cover it
           run_swift_host),
     Suite("make-check", "make check", None, run_make_check),
     Suite("host-fast", "Cantrip CI's small host suites (make test-host-fast)", None, run_host_fast),

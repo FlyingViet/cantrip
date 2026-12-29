@@ -1,0 +1,6 @@
+{
+ "id": "contract-stream-append",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the Mac text view appends what the new text adds and sets the whole text otherwise, and measures through CantripTextMeasurer; the iPhone text view sets the whole text; a code fence's attributed text is kept by its view; both copies of the appending code compare characters and attributes and refuse to split a composed character"
+}

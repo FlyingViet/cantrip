@@ -1,0 +1,6 @@
+{
+ "id": "suite-closed-tab-upcoming",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClosedTabUpcomingXCTests: closing a tab on the real SessionManager with a scheduled step or a running wait sends them to its open parent tab (a child tab, also after a restart) or to Home, naming the tab, its branch or that its work was discarded, and how to read it; a wait that moved wakes its new owner without holding that tab's queue"
+}

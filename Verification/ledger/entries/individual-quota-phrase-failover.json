@@ -1,0 +1,28 @@
+{
+ "id": "individual-quota-phrase-failover",
+ "title": "A quota-reached message with a reset time was not treated as a usage limit, so the turn did not fail over",
+ "refs": {
+  "handoffs": [
+   "C4F571A7"
+  ],
+  "commits": [
+   "326c9602",
+   "db1a0ecf",
+   "057f9cb6"
+  ]
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed",
+  "clients": "n/a",
+  "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains the three commits by subject."
+ },
+ "obligations": [
+  "tlc-BackendFailoverLifecycle",
+  "trace-failover-kernel",
+  "diff-limit-classification",
+  "fixture-individual-quota-phrase",
+  "contract-individual-quota-rule",
+  "contract-failover-fail-closed-last-resort"
+ ]
+}

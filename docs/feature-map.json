@@ -2272,7 +2272,7 @@
       "title": "Cumulative Verification Gate, Ledger & Stamped Installs",
       "ownerPaths": [
         "Scripts/verify-gate",
-        "Verification/ledger.json",
+        "Verification/ledger",
         "Verification/gate/cli.py",
         "Verification/gate/ledger.py",
         "Verification/gate/obligations.py",
@@ -2379,7 +2379,7 @@
         "Clients/CantripIOS/Tests/DuplexVoiceFuzzTests.swift",
         "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift",
         "Clients/CantripIOS/Sources/CantripTranscriptCollectionView.swift",
-        "Verification/ledger.json"
+        "Verification/ledger"
       ],
       "navigation": "Run `Scripts/verify-gate --full`: the client-side suites the ledger references for the prompt-on-open-tab and transcript-overlap bugs.",
       "driver": "xcuitest",

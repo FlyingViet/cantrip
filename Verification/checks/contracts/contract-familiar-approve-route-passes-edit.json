@@ -1,0 +1,19 @@
+{
+ "id": "contract-familiar-approve-route-passes-edit",
+ "summary": "the suggestions route hands Familiar's edited prompt to HomeSuggestions.accept and starts the work from the suggestion accept returns",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift",
+   "snippets": [
+    "case \"accept\":",
+    "let suggestion = try store.accept(id, editedPrompt: json?[\"prompt\"] as? String)",
+    "try performSuggestionAction(suggestion, manager: manager, on: connection)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift",
+  "old": "let suggestion = try store.accept(id, editedPrompt: json?[\"prompt\"] as? String)",
+  "new": "let suggestion = try store.accept(id)"
+ }
+}

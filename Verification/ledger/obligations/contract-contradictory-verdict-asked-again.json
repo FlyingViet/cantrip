@@ -1,0 +1,6 @@
+{
+ "id": "contract-contradictory-verdict-asked-again",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a Done when verdict that names missing proof and something to wait for at once is refused the first time and taken as it is the second"
+}

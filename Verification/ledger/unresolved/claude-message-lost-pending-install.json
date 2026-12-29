@@ -1,0 +1,8 @@
+{
+ "id": "claude-message-lost-pending-install",
+ "entry": "claude-message-lost-to-a-missing-session",
+ "kind": "external wait",
+ "summary": "No installed host has the fix yet.",
+ "evidence": "2026-12-24: not in an installed build yet.",
+ "closes_when": "A host with this change is installed."
+}

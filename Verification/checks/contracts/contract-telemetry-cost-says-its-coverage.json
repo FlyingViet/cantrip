@@ -1,0 +1,26 @@
+{
+ "id": "contract-telemetry-cost-says-its-coverage",
+ "summary": "the telemetry summary counts the turns its cost covers and prints that with each day's cost, and a trim drops only rows older than 9 days",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/HarnessTelemetry.swift",
+   "snippets": [
+    "static let keptDays = 9.0",
+    "stamp.timestamp >= cutoff",
+    "turnsWithCostData: turns.filter { $0.turnCostUSD != nil }.count,"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/HarnessTelemetryCLI.swift",
+   "snippets": [
+    "for \\(s.turnsWithCostData) of \\(s.turnCount) turns",
+    "Cost by day:"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/HarnessTelemetry.swift",
+  "old": "stamp.timestamp >= cutoff",
+  "new": "true"
+ }
+}

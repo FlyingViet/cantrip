@@ -1,0 +1,21 @@
+{
+ "id": "tab-checks-running-state",
+ "title": "A tab whose child merges, or a child whose pre-merge gates run (merge checks, iOS launch gate, build slots, Simulator), showed Idle, and a retry kept showing the failure it replaced: a host Checks running state (additive checksRunning/checksDetail in the session list) now lists those tabs under Active on every client, and a retry shows its running state at once",
+ "refs": {
+  "handoffs": [
+   "5BA0921E"
+  ],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-21: on branch feature/tab-checks-running-1221, in no installed macOS host or client build yet (a queued handoff installs main after the measurement deploy hold). Bug seen 2026-12-19: the parent tab showed Idle while a child's merge held its queue, and the child kept 'Waiting: pre-merge check failed' while its retry ran xcodebuild. TabChecksXCTests (3/3) drive the real ChildTabCoordinator on a real git repository with the gate held open: start (child and parent report Checks running, the parent names the child), fail (cleared, failure shown), retry (the card reads 'Merging · running checks (…)' with no note and only Open until it ends), pass (merged, cleared). Clients: CantripTabChecksStateTests (3/3, macOS Home window suite; shared with iOS/Duo/iPad), Tests/WebSlashCommandTests (web), Windows tests/sections.test.ts and tests/host-checks-running.test.ts. Negative controls seen: removing the statusLine override for a running retry fails TabChecksXCTests (5 failures); removing the Windows host's running card on retry fails host-checks-running.test.ts. Closed tab-checks-running-client-suites-outside-stamp, 2026-12-23: recorded-tab-checks-running is in the stamp."
+ },
+ "obligations": [
+  "suite-tab-checks-running",
+  "suite-make-check",
+  "recorded-tab-checks-running"
+ ]
+}

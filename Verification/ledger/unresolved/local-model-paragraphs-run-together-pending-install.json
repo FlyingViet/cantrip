@@ -1,0 +1,8 @@
+{
+ "id": "local-model-paragraphs-run-together-pending-install",
+ "entry": "local-model-paragraphs-run-together",
+ "kind": "external wait",
+ "summary": "The installed host still joins the two texts.",
+ "evidence": "2026-12-23: not in an installed build yet.",
+ "closes_when": "After an install, a Local Model reply with a tool call has two paragraphs."
+}

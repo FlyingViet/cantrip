@@ -1,0 +1,6 @@
+{
+ "id": "suite-cli-saved-tabs-off-main",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "SavedTabCommandsXCTests: the handoffs report and the tab and queue commands on a closed tab leave the main thread free while other threads hold both database connections, and the report and tab text are byte for byte those of the direct path"
+}

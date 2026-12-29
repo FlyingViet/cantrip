@@ -1,0 +1,9 @@
+{
+ "id": "relay-unknown-tab-keeps-claim",
+ "entry": "relay-spoofed-backend-home",
+ "kind": "open gap",
+ "probe": "probe-relay-unknown-tab-claim",
+ "summary": "For a tab the registry does not know, an unstamped caller's own backend claim is kept.",
+ "evidence": "probe-relay-unknown-tab-claim counts such hellos in the recorded decisions of the real MCPRelay.authenticatePeer. The caller has already passed the relay's process-ancestry check for that tab and cannot cross tabs; it can only label itself as another backend within its own tab. WorkspaceSandbox.swift documents the behaviour as intended. No exploit identified. Whether any per-backend policy or tool allowlist depends on that label has not been traced.",
+ "closes_when": "authenticatePeer rejects those claims (the probe passes; the gate then fails until this item is removed), or the label is shown not to gate anything and the maintainer accepts it."
+}

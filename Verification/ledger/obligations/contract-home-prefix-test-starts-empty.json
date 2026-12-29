@@ -1,0 +1,6 @@
+{
+ "id": "contract-home-prefix-test-starts-empty",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the Home prefix test saves a leftover Home transcript, creates the Home session and empties its messages before the first turn, in that order"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "diff-context-checkpoint-long-turn",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "a 45-step turn on the real ChatSession runs as several backend sessions in one run, each new one starting under half the context before it from a prompt holding the checkpoint, the registered wait and the request, for fewer input tokens than on one context; nothing is asked while a lease is held, and neither an incomplete checkpoint nor one the agent worked past replaces a context"
+}

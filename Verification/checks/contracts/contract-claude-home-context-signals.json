@@ -1,0 +1,26 @@
+{
+ "id": "contract-claude-home-context-signals",
+ "summary": "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for another session goes in full",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Backends/ClaudeCodeBackend.swift",
+   "snippets": [
+    "let outgoing = request.forLiveSession(self.sessionID)",
+    "if subtype == \"init\", let sessionID { onHomeSession?(sessionID) }",
+    "if subtype.contains(\"compact\") { onHomeContextLoss?() }",
+    "if suppressUntilResult {"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/HomeRepeatedData.swift",
+   "snippets": [
+    "static let backends: Set<BackendKind> = [.copilot, .claudeCode]"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Backends/ClaudeCodeBackend.swift",
+  "old": "if subtype.contains(\"compact\") { onHomeContextLoss?() }",
+  "new": ""
+ }
+}

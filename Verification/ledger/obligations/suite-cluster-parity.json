@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-parity",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterParityXCTests: the Swift cluster kernel reproduces the Windows host's committed parity fixture (keys, canonical texts, signatures, digests, placements, a sealed envelope, an audit chain with an edited copy rejected, and 62 steps of moves, recoveries, removals and action records, among them a removed device's tab that had acted on another device before)"
+}

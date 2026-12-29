@@ -1,0 +1,6 @@
+{
+ "id": "contract-small-redraw-and-launch-costs",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the indeterminate progress sweep runs on a 30 fps schedule that is paused off screen; the thumbnail cache has a byte limit and both inserts pass a cost; the Home window's root pass sets the window background only when title, appearance or canvas colour changed; GET / and /familiar send a page prepared at server start; opening the saved copy decodes only the tab list, Home and Familiar, and a tab that is opened first is decoded at once"
+}

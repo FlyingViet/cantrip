@@ -1,0 +1,8 @@
+{
+ "id": "model-scoped-limits-pending-install",
+ "entry": "model-limit-blocked-whole-backend",
+ "kind": "external wait",
+ "summary": "Per-model limits and the no-lift-at-full rule are proven on the branch (SessionTabTests per-model-limits, diff-model-scoped-limits) but not on an installed host.",
+ "evidence": "2026-12-21: on branch cantrip/child/per-model-usage-limits-a7b3ad; in no installed host build yet (deploy hold). The 2026-12-20/21 host log shows 'Claude Code limited until 2026-12-22T04:00:00Z (rate_limit/seven_day_overage_included) while on claude-fable-5-2' with no scope.",
+ "closes_when": "After install, the next model-named refusal logs '(fable models) limited' (or that model's scope) and turns on the backend's other models keep running."
+}

@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-upgrade-rollout",
+ "classes": [
+  "ClusterUpgradeRolloutXCTests"
+ ],
+ "what": "three hosts with real app bundles: every device is upgraded under a long turn and none is lost, a held device is skipped until the hold lifts, builds that end, hang or lose a capability stop at the first device, which goes back by itself, an unsigned start is refused, and stopping calls off a restart and stages the owner's update again unless it failed"
+}

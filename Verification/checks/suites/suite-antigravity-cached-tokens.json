@@ -1,0 +1,7 @@
+{
+ "id": "suite-antigravity-cached-tokens",
+ "classes": [
+  "AntigravityCachedTokensXCTests"
+ ],
+ "what": "Antigravity's cached tokens, which it reports beside its input, count as part of a turn's and a one-shot answer's input, on the real backend and turn profile"
+}

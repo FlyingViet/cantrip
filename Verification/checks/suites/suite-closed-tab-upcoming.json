@@ -1,0 +1,7 @@
+{
+ "id": "suite-closed-tab-upcoming",
+ "classes": [
+  "ClosedTabUpcomingXCTests"
+ ],
+ "what": "closing a tab on the real SessionManager with a scheduled step or a running wait: a child tab's go to its open parent, also after a restart, any other tab's to Home, each naming the tab, its branch and how to read it; a wait that moved wakes its new owner and doesn't hold that tab's queue"
+}

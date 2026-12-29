@@ -1,0 +1,33 @@
+{
+ "id": "contract-tab-model-revision-checked-and-guarded",
+ "summary": "cantrip tab model saves through the revision-checked updateModelSettings, refuses unverified callers, and a same-selection re-save keeps an inherited pin inherited",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/TabModelControl.swift",
+   "snippets": [
+    "let target = try resolveTab(reference: tabReference, from: callerID, manager: manager)",
+    "let current = revision ?? target.modelSettingsRevision",
+    "try target.updateModelSettings(selection, revision: current, backend: backendChange)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/TabInsight.swift",
+   "snippets": [
+    "guard request[\"_verifiedCaller\"] as? String != \"unverified\" else {"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/SessionModelSettings.swift",
+   "snippets": [
+    "private enum CodingKeys: String, CodingKey { case model, effort, contextTier }",
+    "guard revision == modelSettingsRevision else {",
+    "saved?.inherited = current?.inherited == true && unchanged ? true : nil"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/SessionModelSettings.swift",
+  "old": "saved?.inherited = current?.inherited == true && unchanged ? true : nil",
+  "new": "saved?.inherited = nil"
+ }
+}

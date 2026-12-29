@@ -1,0 +1,6 @@
+{
+ "id": "tlc-StandbyPromotion",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "TLC: promoting a standby by hand, also in a split, loses no acknowledged write without a review copy, leaves one coordinator and keeps every revocation the approver knew"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-transcript-rows-hold-model",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "views inside transcript rows hold CantripRemoteModel with let; thread reply counts come from the row builder and the image gallery reads usageIdentity alone"
+}

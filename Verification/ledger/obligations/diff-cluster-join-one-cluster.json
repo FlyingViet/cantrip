@@ -1,0 +1,6 @@
+{
+ "id": "diff-cluster-join-one-cluster",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "a join sent to the real Mac host in no cluster, as a member and as a coordinator: it founds a cluster only when it is in none, and a member names its coordinator; negative control: the host before the fix, where a member founded a second cluster"
+}

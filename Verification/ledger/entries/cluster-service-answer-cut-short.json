@@ -1,0 +1,17 @@
+{
+ "id": "cluster-service-answer-cut-short",
+ "title": "A service that moved to another device was stopped in the middle of its answers, so a caller lost the connection",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-28: seen once on GitHub's two-device job. ClusterServicesTwoDevicesXCTests.testADrainMovesTheServicesAndKeepsTheirAddressesAndData now also asks for answers that take 0.4 s to finish while the services move there and back. Negative controls seen: with the old order both moves cut one answer short (NSURLError -1005); waiting for the requests only after the service was marked as moving still cut one, because its device's next heartbeat stopped it. With new requests held, the running ones finished and only then the mark and the stop, three of three runs lost none."
+ },
+ "obligations": [
+  "suite-cluster-services-two-devices"
+ ]
+}

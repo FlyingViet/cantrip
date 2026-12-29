@@ -1,0 +1,9 @@
+{
+ "id": "recorded-familiar-chat-opens",
+ "what": "Familiar's chat opens on screen after a swipe away",
+ "needs": {
+  "familiar-tests": [
+   "FamiliarChatOpensTests"
+  ]
+ }
+}

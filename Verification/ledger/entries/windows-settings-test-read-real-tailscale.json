@@ -1,0 +1,18 @@
+{
+ "id": "windows-settings-test-read-real-tailscale",
+ "title": "The Windows client's settings test compared two answers of a test host that asked this computer's Tailscale, so it failed when the address arrived between them, and a merge was refused",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-23: the pre-merge run ended after 65.8 s with 1 failed, 832 passed; the only difference was the Tailscale address. 2026-12-24: the test passes, and fails (expected +0 to be 1) when the host asks the real one again."
+ },
+ "obligations": [
+  "contract-windows-test-hosts-skip-tailscale",
+  "suite-make-check"
+ ]
+}

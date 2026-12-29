@@ -1,0 +1,17 @@
+{
+ "id": "windows-settings-window-blank",
+ "title": "The Windows Settings window was blank in 0.5.2 to 0.5.5: a sidebar icon name (lock.shield) had no drawing, a type cast hid it, and the render threw",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-21: seen by rendering the real Settings bundle in Chrome (TypeError in Icon, empty page). settings-projection.test.ts 'draws every destination's icon' and tsc -p tsconfig.gateway.json both fail with the old name and pass with the fix; the window then drew and approved a join on a throwaway host."
+ },
+ "obligations": [
+  "suite-make-check"
+ ]
+}

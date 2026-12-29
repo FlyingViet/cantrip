@@ -1,0 +1,19 @@
+{
+ "id": "contract-ci-two-device-job",
+ "summary": "the tests with a second device in a process of its own have a CI job of their own: what the host job skips is exactly what that job runs, from one list",
+ "clauses": [
+  {
+   "file": ".github/workflows/ci.yml",
+   "snippets": [
+    "ClusterTwoDevices|ClusterServicesTwoDevices|ClusterToolsTwoDevices|ClusterHomeCopyTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices|ClusterVotersTwoDevices|ClusterClientsTwoDevices",
+    "swift test --skip \"$TWO_DEVICE_SUITES\"",
+    "swift test --filter \"$TWO_DEVICE_SUITES\""
+   ]
+  }
+ ],
+ "mutation": {
+  "file": ".github/workflows/ci.yml",
+  "old": "swift test --filter \"$TWO_DEVICE_SUITES\"",
+  "new": "swift --version"
+ }
+}

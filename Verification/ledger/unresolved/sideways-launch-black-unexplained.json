@@ -1,0 +1,8 @@
+{
+ "id": "sideways-launch-black-unexplained",
+ "entry": "testflight-checks-borrowed-a-simulator",
+ "kind": "missing proof",
+ "summary": "Why the launch was black is not known, so a phone held sideways could show it too. The job's lease test runs in make test-check, not in the gate.",
+ "evidence": "2026-12-23: that simulator had saved correct launch images, upright and sideways. A leased folded Duo turns back upright on a plain launch, so a sideways launch was not reproduced.",
+ "closes_when": "A Release build launched sideways, on a phone or a simulator, shows the launch picture at once, and the gate runs the lease test."
+}

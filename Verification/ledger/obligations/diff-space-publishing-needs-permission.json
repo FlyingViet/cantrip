@@ -1,0 +1,6 @@
+{
+ "id": "diff-space-publishing-needs-permission",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real host, given 15 kinds of publish from 6 callers (allowed tab, another tab, closed tab, terminal, unknown process, Home), publishes only for the tab the owner allowed and changes nothing on a refusal, as the reference does"
+}

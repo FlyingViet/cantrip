@@ -1,0 +1,19 @@
+{
+ "id": "log-write-aborts-host",
+ "title": "A log write that failed on a full disk aborted the host",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "n/a",
+  "evidence": "2026-12-19 15:45: the engine (build before v1.1.36-45) aborted in Log.write on an uncaught NSFileHandleOperationException; the unified log gives the reason as `-[NSConcreteFileHandle writeData:]: No space left on device`. The fix is committed on a child branch and is in no installed build yet. Closed log-write-fix-pending-install, 2026-12-23: Cantrip.log '[2026-12-23T05:37:44Z] launch: build v1.1.45-14-g1b839918'; git merge-base --is-ancestor finds the fix (727462d3) in 1b839918."
+ },
+ "obligations": [
+  "fixture-log-write-enospc",
+  "suite-log-write-failure",
+  "contract-log-append-throws"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-gate-timed-out-is-shown",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a gate stopped at its limit is logged and noted as timed out on every way a child merges, and its card still waits for the user"
+}

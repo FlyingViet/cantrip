@@ -1,0 +1,8 @@
+{
+ "id": "mail-refresh-relaunch-pending-install",
+ "entry": "mail-refresh-frozen-mail",
+ "kind": "external wait",
+ "summary": "The copy of Scripts/mail-refresh that scheduled jobs run doesn't relaunch a frozen Mail yet.",
+ "evidence": "2026-12-24: the script in the installed checkout is from before this change.",
+ "closes_when": "The installed checkout's Scripts/mail-refresh is this version."
+}

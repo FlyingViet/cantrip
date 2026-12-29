@@ -1,0 +1,8 @@
+{
+ "id": "cluster-coordinator-failover-not-built",
+ "entry": "cluster-coordinator-failover",
+ "kind": "open gap",
+ "summary": "Built and tested in both hosts, with every kind of client served again after a takeover. Not shown yet: the witness's container image, a takeover approved with Face ID on a real phone, and any of it on an installed cluster. The clients followed on simulators and on the Mac that ran the hosts.",
+ "evidence": "2026-12-25: see the entry.",
+ "closes_when": "The witness's image runs as a voter, and an installed cluster has moved its coordinator once, approved from a phone."
+}

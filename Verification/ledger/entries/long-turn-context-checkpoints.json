@@ -1,0 +1,20 @@
+{
+ "id": "long-turn-context-checkpoints",
+ "title": "Hours-long project and child tab turns carried one growing context that every model call sent again (five turns used 41% of a day's input tokens): a long turn on Claude Code now writes a checkpoint and continues in a fresh backend session as the same run, never under a lease or mid-tool, with its segments in turn telemetry (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "n/a",
+  "evidence": "2026-12-20: on branch feature/turn-checkpoints-1220, in no installed host build yet. The day's telemetry (147 turns, 872M input tokens) showed every large turn on Claude Code with a context between about 65K and 365K tokens that the CLI compacts by itself; replayed against that day, the suggested limits alone (150 tool calls, 40M tokens, 60 minutes) save about 4% of input tokens and a 180K ceiling after 40 tool calls about 20%, leaving the five largest turns near 35% of the day, not under 25%. ContextCheckpointXCTests 12/12 pass with a scripted backend whose context is computed from what its session was sent: a 45-step turn ran as 4 sessions (context 20K to 68K, then 20K again), 2.11M input tokens against 5.06M on one context, and cantrip telemetry turns --json printed checkpoints 3 and four segments for it, also from the built binary reading the test's telemetry file. Negative controls seen against deliberately broken code: without backend.reset() the long-turn test fails and the reference rejects the recording (1 session, input no lower than on one context); without the lease check before asking, testNoCheckpointWhileTheTabHoldsALease fails and the reference counts 2 requests under a lease; without the lease check before the switch, testACheckpointWrittenUnderALeaseKeepsTheSession fails; with an incomplete checkpoint accepted, testAnIncompleteCheckpointNeverCostsTheContext fails and the reference reports a context replaced without a complete checkpoint; without the context ceiling in due, 540 of 2,700 recorded decisions disagree with the reference and six tests fail; with nothing exempt, testHomeFamiliarAndAgentsAreExempt fails; without the segments handed to the profiler, the long-turn test's telemetry checks fail; without the background-work check, testATurnIsLeftAloneWhenOffUnsupportedOrBusyInTheBackground fails. A checkpoint the agent wrote and then worked past was used at first: testACheckpointTheAgentWorkedPastIsNotUsed failed on that code (a second session started from the stale checkpoint) and passes now that a step started after the request moves the part of the reply that is read. One real Claude Code turn was checkpointed in the opt-in ContextCheckpointLiveXCTests (see the open item). Closed context-checkpoints-live-cli-unproven, 2026-12-23: on v1.1.45-14-g1b839918 a Claude Code project tab's 28-minute turn recorded the step 'Checkpoint 1: continued in a fresh context' at 2026-12-23T06:06:16Z and finished with its report at 06:18:05Z. Its telemetry row: succeeded, checkpoints 1, first segment peak 366,513 tokens, second segment starting at 76,972. The saving itself is still to be measured."
+ },
+ "obligations": [
+  "diff-context-checkpoint-decisions",
+  "diff-context-checkpoint-long-turn",
+  "suite-context-checkpoints",
+  "contract-context-checkpoint-wired-into-turn"
+ ]
+}

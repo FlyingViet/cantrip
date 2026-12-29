@@ -1,0 +1,8 @@
+{
+ "id": "cluster-member-founds-second-cluster-pending-install",
+ "entry": "cluster-member-founds-second-cluster",
+ "kind": "external wait",
+ "summary": "No installed Mac host sends a join to its coordinator yet; a member still founds a second cluster.",
+ "evidence": "2026-12-24: not in an installed build yet.",
+ "closes_when": "A host with this change is installed."
+}

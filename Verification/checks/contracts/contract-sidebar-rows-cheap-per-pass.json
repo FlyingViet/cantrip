@@ -1,0 +1,47 @@
+{
+ "id": "contract-sidebar-rows-cheap-per-pass",
+ "summary": "tab lists reuse their date formatters, work out the shown order once per pass and redraw a row only when what it shows changes",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift",
+   "snippets": [
+    "static func formatWaitDeadline(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {",
+    "CantripSharedFormatters.shared.waitDeadline("
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/CantripHomeDrawer.swift",
+   "snippets": [
+    "return CantripSharedFormatters.shared.spokenRelative(date, to: now)"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/CantripDuoSidebar.swift",
+   "snippets": [
+    "let moves = CantripTabMoveTargets(tabOrder)",
+    "CantripDuoSidebarTabLabel(content: content, selected: selected) .equatable()",
+    "if canMove(session), let neighbours = moves[session.id] {"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/CantripTabDrawer.swift",
+   "snippets": [
+    "let moves = onMove == nil ? CantripTabMoveTargets.none : CantripTabMoveTargets(displayOrder)",
+    "if canMove(session), let neighbours = moves[session.id] {"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/Sources/Home/MacHomeSidebar.swift",
+   "snippets": [
+    "MacHomeTabRow(session: session, isSelected: session.id == selectedTabID) .equatable()",
+    "struct MacHomeTabRow: View, Equatable {",
+    "let content: CantripTabRowContent"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripGatewayMac/Sources/Home/MacHomeSidebar.swift",
+  "old": "isSelected: session.id == selectedTabID)\n                .equatable()",
+  "new": "isSelected: session.id == selectedTabID)"
+ }
+}

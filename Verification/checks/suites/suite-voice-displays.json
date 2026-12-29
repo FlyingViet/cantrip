@@ -1,0 +1,8 @@
+{
+ "id": "suite-voice-displays",
+ "classes": [
+  "VoiceDisplayXCTests",
+  "VoiceDisplayRelayXCTests"
+ ],
+ "what": "a recipe ask shows steps and next/go back move the current one, a weather ask shows and says only the weather tool's numbers, timers start, pause, take time and finish, and a client that didn't ask for displays gets none"
+}

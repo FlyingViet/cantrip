@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-witness",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "go vet and go test of cantrip-witness with three real stores: joins only as a witness, refuses work, roles, secrets, another signer's list and an older one, follows the next coordinator, erases itself when removed; a skipped test fails it"
+}

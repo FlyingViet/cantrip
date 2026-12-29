@@ -1,0 +1,19 @@
+{
+ "id": "small-redraw-and-launch-costs",
+ "title": "Five small costs: a 60 fps progress sweep that never paused, an unbounded thumbnail cache, the Home window background set on every root pass, the browser page compressed again per request, and every saved tab decoded on the main thread at cold launch",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "installed on the iPhone (TestFlight) and as the Mac's Home window",
+  "evidence": "2026-12-20: read in the code, on a perf branch, in no installed build. (1) Progress sweep: 60 fps with no pause, now 30 fps and paused between onDisappear and onAppear (CantripCardTests reads the schedule's frames: 1/30 s apart, none when off screen). A row in a stack that is not lazy never disappears, so there the sweep still runs while mounted. (2) Thumbnails: count limit 200 and no byte limit, now also 96 MB by decoded size (CantripArtifactThumbnailTests, iOS suite). (3) Home window: updateNSView set the window background on every root pass; with the same title, appearance and colour on the same window it now sets nothing and still corrects what something else changed (MacHomeWindowChromeTests: 40 unchanged passes set the background 40 times before, 0 after). (4) Browser page: the audit said it was built and sent uncompressed on the main thread each time. Wrong in two parts: the HTML string was already built once and was already gzipped off the main thread for clients that accept gzip, and the copy into bytes on the main thread measures 0.01 ms. True: 797 KB was compressed again for every request (16 ms each, measured) and had no entity tag. Now the bytes, gzip (207 KB) and tag are made once at server start, and If-None-Match gets 304 (RemoteStaticPageXCTests on a running server). Responses stay Cache-Control: no-store, so a browser does not keep the page and will not send If-None-Match; changing that is a caching decision left to the user. (5) Cold launch: opening the saved copy decoded up to 16 tabs with their transcripts on the main thread; now only the tab list, Home and Familiar, with the tabs decoded off the main thread and a tab opened first decoded at once (CantripSavedTabsTests: 16 tabs of 400 messages, 744 KB, cost 29.7 ms on the main thread before and are not decoded there now). The saved files are still read synchronously. Negative controls seen: sweep back at .animation, background always set, tabs decoded up front, page sent the old way; the tests named above fail. Closed small-costs-unproven-in-stamp, 2026-12-23: recorded-small-redraw-and-launch-costs is in the stamp. git merge-base --is-ancestor finds 8abdff2f in ebb556cb, which the owner's iPhone runs (see prompt-hidden-until-reopen), and in the installed host 1b839918, which carries the Home window."
+ },
+ "obligations": [
+  "suite-static-page-prepared",
+  "contract-small-redraw-and-launch-costs",
+  "recorded-small-redraw-and-launch-costs"
+ ]
+}

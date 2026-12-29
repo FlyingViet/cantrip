@@ -1,0 +1,36 @@
+{
+ "id": "contract-store-asks-again-only-what-wrote-nothing",
+ "summary": "while the store's lead changes hands, both hosts ask again after the same three refusals, which come before a write is in the store's log, and after no other; both tests also refuse to ask again after a write that may have counted",
+ "clauses": [
+  {
+   "file": "Sources/CantripCluster/RqliteDatabase.swift",
+   "snippets": [
+    "refusals: Set<String> = [\"leadership transfer in progress\", \"not leader\", \"store not ready\"]",
+    "Self.refusals.contains(e)"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/rqlite.ts",
+   "snippets": [
+    "REFUSED = new Set([\"leadership transfer in progress\", \"not leader\", \"store not ready\"])"
+   ]
+  },
+  {
+   "file": "Tests/ClusterKernelTests/ClusterStoreXCTests.swift",
+   "snippets": [
+    "XCTAssertEqual(unsure.asked, 1, \"it may have been written\")"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/tests/cluster-rqlite.test.ts",
+   "snippets": [
+    "expect(asked(unsure)).toBe(2);"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/rqlite.ts",
+  "old": "\"store not ready\"])",
+  "new": "\"store not ready\", \"leadership lost while committing log\"])"
+ }
+}

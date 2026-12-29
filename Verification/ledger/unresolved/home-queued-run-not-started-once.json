@@ -1,0 +1,8 @@
+{
+ "id": "home-queued-run-not-started-once",
+ "entry": "session-tab-suite-stopped-at-first-failure",
+ "kind": "missing proof",
+ "summary": "Once, testCantripHome waited 12 s for a queued background run that never started after the run ahead of it finished. The cause isn't known, so neither the app nor the test is cleared.",
+ "evidence": "2026-12-24, Mac mini at background priority: 1 failure in 97 runs of the test. By reading, finishing a run starts the next one in the same call, and the 30-second timer would start it otherwise. The test now checks that it starts at once (64 of 64 pass) and prints the queue, the tasks and any storage error when it doesn't.",
+ "closes_when": "A failure's printed state names the cause and it is fixed, or the test stays green in CI for 30 days."
+}

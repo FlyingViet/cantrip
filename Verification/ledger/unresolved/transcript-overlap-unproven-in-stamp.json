@@ -1,0 +1,8 @@
+{
+ "id": "transcript-overlap-unproven-in-stamp",
+ "entry": "ios-transcript-rows-overlap",
+ "kind": "external wait",
+ "summary": "No report since d675b3a6 says whether the overlap is gone on a device.",
+ "evidence": "2026-12-23: recorded-transcript-row-layout is in the stamp. The owner's iPhone runs a build that contains d675b3a6 (see prompt-hidden-until-reopen).",
+ "closes_when": "The owner reports no overlapping rows on a build that contains d675b3a6."
+}

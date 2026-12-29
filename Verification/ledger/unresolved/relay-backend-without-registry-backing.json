@@ -1,0 +1,9 @@
+{
+ "id": "relay-backend-without-registry-backing",
+ "entry": "relay-spoofed-backend-home",
+ "kind": "open gap",
+ "probe": "probe-relay-strict-backend",
+ "summary": "A host stamp is taken as the caller's backend even when the registry does not hold that backend for the tab. This looks intended, and is waiting for the maintainer to say so.",
+ "evidence": "probe-relay-strict-backend compares every recorded decision of the real MCPRelay.authenticatePeer with the stricter rule and reports how many differ. The stamp is read from the verified process tree, a caller cannot set it, and a hello that claims a different backend than its stamp is rejected. No exploit identified. Checking the stamp against the registry could bring back the bug in fixture-relay-failover-home whenever the registry lags a launch. A read-only consult with the security auditor tab on 2026-12-19 reached the same view; it was not a formal review. The spec states the looser rule as an assumption (Specs/tla/MCPRelayIdentity.tla).",
+ "closes_when": "The maintainer records the stamp-only rule as intended (this item and the probe are then retired and the spec's assumption becomes its rule), or the relay checks the stamp against a registry that cannot lag a launch."
+}

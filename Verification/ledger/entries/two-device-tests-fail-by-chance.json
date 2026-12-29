@@ -1,0 +1,20 @@
+{
+ "id": "two-device-tests-fail-by-chance",
+ "title": "Two two-device tests failed by chance: one read a device that had already stepped down as a late write by an old main device, the other lost its test sign-in to the real status record a second after a turn",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-29: both reproduced at will: waiting until the old main device had stepped down makes the late write raise nothing (its helper dropped the missing kernel), and two seconds after the last turn desk-a's sign-in had gone from verified to unknown and the tab went to desk-b. Fixed, the voters test passed 12 of 12 runs and the placement test 20 of 20; with either fix taken out its test fails. A write acknowledged on a retired kernel was looked for in 3,000 rounds on an idle Mac and not found, and taken for impossible: that was wrong (retired-kernel-still-took-writes)."
+ },
+ "obligations": [
+  "suite-cluster-two-devices",
+  "suite-cluster-voters-two-devices",
+  "suite-cluster-host",
+  "contract-two-device-tests-own-signins"
+ ]
+}

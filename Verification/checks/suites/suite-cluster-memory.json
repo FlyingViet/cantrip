@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-memory",
+ "classes": [
+  "ClusterMemoryXCTests"
+ ],
+ "what": "what the agents' programs take on the main device is measured by footprint, only for programs Cantrip started, and compared per working tab: fewer busy tabs, a gap, a part of a day or any swap is never a goal met; one device measures nothing"
+}

@@ -1,0 +1,26 @@
+{
+ "id": "contract-no-standalone-mac-client",
+ "summary": "the Mac client project builds only a test host that is never released, and make check refuses text that offers the retired standalone app",
+ "clauses": [
+  {
+   "file": "Clients/CantripGatewayMac/project.yml",
+   "snippets": [
+    "PRODUCT_NAME: \"Cantrip Home Test Host\"",
+    "SKIP_INSTALL: YES",
+    "PRODUCT_NAME: CantripHomeWindow"
+   ]
+  },
+  {
+   "file": "Scripts/check.py",
+   "snippets": [
+    "def check_retired_mac_app(",
+    "findings.extend(check_retired_mac_app(root))"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripGatewayMac/project.yml",
+  "old": "PRODUCT_NAME: \"Cantrip Home Test Host\"",
+  "new": "PRODUCT_NAME: \"Cantrip Client\""
+ }
+}

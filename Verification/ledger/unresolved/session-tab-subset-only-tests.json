@@ -1,0 +1,8 @@
+{
+ "id": "session-tab-subset-only-tests",
+ "entry": "session-tab-suite-stopped-at-first-failure",
+ "kind": "missing proof",
+ "summary": "About 27 tests that need no real account run only through a named CANTRIP_TAB_TEST_ONLY subset, so neither the whole suite nor CI runs them.",
+ "evidence": "2026-12-23: counted in Tests/SessionTabTests/main.swift.",
+ "closes_when": "Each is in the whole suite, or its subset says why it can't be."
+}

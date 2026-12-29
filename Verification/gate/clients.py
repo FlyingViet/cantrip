@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import SCHEMA, fingerprint, store
+from . import SCHEMA, fingerprint, lists, store
 from .model import Control, Result
 
 TIER = "RECORDED SUITE"
@@ -78,96 +78,10 @@ class Requirement:
     needs: Dict[str, Tuple[str, ...]]
 
 
-def _vitest(*names: str) -> Tuple[str, ...]:
-    return tuple(f"tests/{n}.test.ts" for n in names)
-
-
-REQUIREMENTS = [
-    Requirement("recorded-reply-checkpoint-rows", "the iPhone and Windows splitters give the shared recorded rows",
-                {"ios-tests": ("CantripReplyCheckpointsTests", "CantripWorkNotesTests"),
-                 "windows-tests": _vitest("reply-checkpoints", "work-notes")}),
-    Requirement("recorded-tab-checks-running", "every client groups a tab whose checks run under Active",
-                {"ios-tests": ("CantripTabChecksStateTests",), "mac-home-tests": ("CantripTabChecksStateTests",),
-                 "windows-tests": _vitest("sections", "host-checks-running")}),
-    Requirement("recorded-transcript-row-layout", "real recycled transcript cells fit their new row on the first pass",
-                {"ios-tests": (
-                    "CantripCollectionTranscriptTests/testRecycledCellFitsCompletedAnswerAndThreadQuoteOnFirstPass",
-                    "CantripCollectionTranscriptTests/testReturningToChangedReplyDoesNotReuseOldHeightAboveStatusCard")}),
-    Requirement("recorded-prompt-client-refresh", "the real client shows a question on the open tab from the event stream",
-                {"ios-tests": ("CantripSSETests/testPromptOnOpenTabShowsFromSSEWithoutSwitchingTabs",)}),
-    Requirement("recorded-streaming-reply-behaviour",
-                "a streamed reply keeps the reader's place, resumes after the last event, ends as its final text and card, and never opens the reasoning",
-                {"ios-tests": (
-                    "CantripSSETests/testDroppedStreamResumesAfterTheLastEventAndShowsTheFinishedAnswerAndCard",
-                    "CantripSSETests/testTheStatusLineShowsWhatTheStreamReportsUntilTheTurnEnds",
-                    "CantripSSETests/testStreamingProtocolAndCardFencesHiddenMidStreamAndReconciledAcrossQueuedTurn",
-                    "CantripSSETests/testLongLiveProgressReconcilesWithoutTextOrLosingTheActiveRow",
-                    "ChatTranscriptLayoutTests/testOpensAtActualEndOfVariableHeightTranscript",
-                    "CantripReasoningTests/testLiveProgressNeverOpensTheClosedReasoningSection",
-                    "CantripHomeTests/testHomeHandoffCardsDecodeAndOpenTheirTab",
-                    "CantripCollectionTranscriptTests/testStreamingMarkdownPast512BytesAppendsDownwardWithoutPushUpOrBounceWhileDraggingAndParked",
-                    "CantripCollectionTranscriptTests/testEarlyUpwardPrefetchTriggersWithinThreeViewportsAndChainsWithoutOverlap",
-                    "CantripCollectionTranscriptTests/testPrependDuringActiveDragKeepsReadingAnchorAndPanTrackingIntact",
-                    "CantripCollectionTranscriptTests/testZeroJumpSynchronousPrependPreservesVisualAnchorUnderHeaderInset",
-                    "CantripCollectionTranscriptTests/testScrollUpSlightlyThenBackDownWithRubberBandHidesLatestAndResumesFollow",
-                    "CantripCollectionTranscriptTests/testTabEntryImmediateUpwardScrollThroughColdVariableHeightCellsNeverSnapsBackToBottom",
-                    "CantripCollectionTranscriptTests/testTabEntryCachedToLiveGeneralReloadDuringActiveUpwardDragPreservesAnchorAndNeverSnapsToBottom",
-                    "CantripCollectionTranscriptTests/testTurnViewSuppressesInlineThinkingMascotByDefaultAndAllowsStandaloneDirectLocal")}),
-    Requirement("recorded-stream-append-views", "real text views fed a growing reply match one given it whole",
-                {"ios-tests": ("CantripStreamAppendTests",), "mac-home-tests": ("CantripStreamAppendTests",)}),
-    Requirement("recorded-small-redraw-and-launch-costs",
-                "the sweep pauses, thumbnails are bounded, the window sets nothing unchanged, saved tabs decode off the main thread",
-                {"ios-tests": ("CantripCardTests", "CantripArtifactThumbnailTests", "CantripSavedTabsTests"),
-                 "mac-home-tests": ("CantripCardTests", "MacHomeWindowChromeTests", "CantripSavedTabsTests")}),
-    Requirement("recorded-tab-list-poll", "an unchanged tab list poll answers 304 and announces nothing",
-                {"ios-tests": ("CantripListPollingTests",), "mac-home-tests": ("CantripListPollingTests",)}),
-    Requirement("recorded-client-redraws", "typing, back swipes and unchanged values don't rebuild transcript or rows",
-                {"ios-tests": ("CantripPublishedValueTests", "ChatTranscriptCachesTests", "CantripTabRowContentTests"),
-                 "mac-home-tests": ("CantripPublishedValueTests", "ChatTranscriptCachesTests", "CantripTabRowContentTests",
-                                    "MacTranscriptIslandTests", "MacBackSwipeHolderTests")}),
-    Requirement("recorded-windows-turn-contract", "the Windows host replays the shared turn fixtures and checkpoints scripted turns",
-                {"windows-tests": _vitest("checkpoint-contract", "checkpoint-host")}),
-    Requirement("recorded-windows-hook-tests", "the Windows hook engine and helper tests",
-                {"windows-tests": _vitest("host-policy-hooks", "hooks-bridge")}),
-    Requirement("recorded-cluster-clients", "the Windows host's cluster suites and the Apple clients' approvals",
-                {"ios-tests": ("ClusterApprovalTests",), "mac-home-tests": ("ClusterApprovalTests",),
-                 "windows-tests": _vitest("cluster-kernel", "cluster-secrets", "cluster-member", "cluster-fixtures",
-                                          "cluster-devices-page", "cluster-settings", "cluster-client", "cluster-pake",
-                                          "cluster-adoption", "cluster-phone-anywhere", "cluster-home-copy", "mdns",
-                                          "single-device-settings-parity")}),
-    Requirement("recorded-paste-sign-in-clients",
-                "the clients ask for a pasted-code sign-in, show its link and field, send the code once and offer Terminal",
-                {"ios-tests": ("CantripBackendsTests",), "mac-home-tests": ("CantripBackendsTests",),
-                 "windows-tests": _vitest("backends")}),
-    Requirement("recorded-agent-windows",
-                "the clients list background windows, ask only for the pictures on screen, and never bring a stopped window back",
-                {"ios-tests": ("CantripAgentWindowsTests",), "mac-home-tests": ("CantripAgentWindowsTests",),
-                 "windows-tests": _vitest("agent-windows")}),
-    Requirement("recorded-waiting-prompts-in-live",
-                "the real clients list a question, a permission ask and a child action in Live, drop each once answered, and answer as the chat does",
-                {suite: tuple(f"CantripApprovalsTests/{test}" for test in (
-                    "testAQuestionAPermissionAskAndAChildActionShowInLiveAndAreGoneAfterTheAnswer",
-                    "testAnAnswerInLiveIsTheOneTheChatSends",
-                    "testAListedPromptIsCountedOnceAndNeedsNoRowThatOnlyOpensItsTab"))
-                 for suite in ("ios-tests", "mac-home-tests")} | {"windows-tests": _vitest("waiting-prompts")}),
-    Requirement("recorded-reply-voice",
-                "Phonon speaks a reply in order and to its end, hands what it can't say to the system voice, and is used only when chosen and intact",
-                {"ios-tests": ("PhononVoiceTests",), "mac-home-tests": ("PhononVoiceTests",)}),
-    Requirement("recorded-familiar-reply-voice", "Familiar never offers, downloads or uses Phonon, even when it is saved as the engine",
-                {"familiar-tests": ("FamiliarReplyVoiceTests",)}),
-    Requirement("recorded-familiar-chat-opens", "Familiar's chat opens on screen after a swipe away",
-                {"familiar-tests": ("FamiliarChatOpensTests",)}),
-    Requirement("recorded-familiar-mascot", "Familiar's mascot moves with the voice and holds still with Reduce Motion",
-                {"familiar-tests": ("FamiliarVoiceMascotTests",)}),
-    Requirement("recorded-familiar-places-map", "a real map frames its pins after its size changes",
-                {"familiar-tests": ("FamiliarVoiceDisplayTests/testAPlacesMapFramesItsPinsAfterItsSizeChanges",)}),
-    Requirement("recorded-familiar-companion", "approval outcomes, redaction, dashboard tiles and the Home status line",
-                {"familiar-tests": ("FamiliarCompanionTests",)}),
-    Requirement("recorded-familiar-week-ahead", "Coming up keeps only one-off tasks, and the week places its reminders and calendar events on each day they cover",
-                {"familiar-tests": ("FamiliarWeekAheadTests",)}),
-    Requirement("recorded-familiar-root-stack", "no Familiar view body in a Release archive has an oversized stack frame",
-                {"familiar-stack-audit": ("release-stack-audit", "release-stack-audit-control")}),
-]
+def requirements(root: Path) -> List[Requirement]:
+    """Verification/checks/client-suites/, one file each."""
+    return [Requirement(r["id"], r["what"], {suite: tuple(names) for suite, names in r["needs"].items()})
+            for r in lists.read(root, f"{lists.CHECKS}/client-suites")]
 
 
 # --- what a result is keyed by ----------------------------------------------------------------
@@ -186,8 +100,8 @@ def inputs_sha(suite: ClientSuite, root: Path, manifest: Dict[str, str]) -> str:
     return hashlib.sha256(f"{files}\n{_command_of(suite, root)}".encode()).hexdigest()
 
 
-def required_tests(suite_name: str) -> List[str]:
-    return sorted({n for r in REQUIREMENTS for n in r.needs.get(suite_name, ()) if _is_test(n)})
+def required_tests(root: Path, suite_name: str) -> List[str]:
+    return sorted({n for r in requirements(root) for n in r.needs.get(suite_name, ()) if _is_test(n)})
 
 
 def _is_test(name: str) -> bool:
@@ -261,7 +175,7 @@ def not_passing(root: Path, manifest: Dict[str, str]) -> List[str]:
     out = []
     for suite in SUITES:
         sha = inputs_sha(suite, root, manifest)
-        names = tuple(sorted({n for r in REQUIREMENTS for n in r.needs.get(suite.name, ())}))
+        names = tuple(sorted({n for r in requirements(root) for n in r.needs.get(suite.name, ())}))
         if problem(suite.name, names, results_for(suite, root, sha), sha):
             out.append(suite.name)
     return out
@@ -305,7 +219,7 @@ def recorded_suites(root: Path, manifest: Dict[str, str]) -> List[Result]:
     results = []
     known = {s.name: (inputs_sha(s, root, manifest), None) for s in SUITES}
     known = {name: (sha, results_for(BY_NAME[name], root, sha)) for name, (sha, _) in known.items()}
-    for requirement in REQUIREMENTS:
+    for requirement in requirements(root):
         wrong, proof = [], []
         for name, names in requirement.needs.items():
             sha, rows = known[name]
@@ -403,12 +317,12 @@ def _keep(root: Path, row: dict) -> None:
     path.write_text("".join(json.dumps(r, sort_keys=True, separators=(",", ":")) + "\n" for r in kept))
 
 
-def _row(suite: ClientSuite, sha: str, passed: bool, detail: str, origin: str, counts: dict) -> dict:
+def _row(root: Path, suite: ClientSuite, sha: str, passed: bool, detail: str, origin: str, counts: dict) -> dict:
     classes = {name: {k: v for k, v in c.items() if v or k != "skipped"} for name, c in (counts.get("classes") or {}).items()}
     passed_tests = set(counts.get("passed") or [])
     return {"schema": SCHEMA, "suite": suite.name, "inputs": sha, "passed": passed, "detail": detail,
             "from": origin, "recorded_at": store.now_iso(), "classes": classes,
-            "tests": [t for t in required_tests(suite.name) if t in passed_tests]}
+            "tests": [t for t in required_tests(root, suite.name) if t in passed_tests]}
 
 
 def _summary(counts: dict) -> Tuple[int, int]:
@@ -444,7 +358,7 @@ def record_run(name: str, root: Path, say: Callable[[str], None], run: Callable 
     passed = report.get("ok") is True and good > 0 and bad == 0
     detail = f"{good} passed, {bad} failed" if passed or bad else (
         "the report shows no test that ran" if report.get("ok") else "the run failed before its tests")
-    row = _row(suite, sha, passed, detail, f"cantrip-verify {suite.feature}" + ("" if suite.workflow else _xcode()), counts)
+    row = _row(root, suite, sha, passed, detail, f"cantrip-verify {suite.feature}" + ("" if suite.workflow else _xcode()), counts)
     _keep(root, row)
     say(f"[verify-gate] {name}: {'recorded a pass' if passed else 'FAILED'} ({detail}, {report.get('elapsedSeconds', '?')}s)")
     if not passed:
@@ -510,7 +424,7 @@ def record_ci(name: str, run_id: str, root: Path, say: Callable[[str], None], gh
     good, bad = _summary(counts)
     if not good or bad:
         return refuse(f"its log shows {good} passed, {bad} failed")
-    _keep(root, _row(suite, inputs_sha(suite, root, manifest), True, f"{good} passed, {bad} failed",
+    _keep(root, _row(root, suite, inputs_sha(suite, root, manifest), True, f"{good} passed, {bad} failed",
                      f"GitHub Actions run {run_id} at {info['headSha'][:12]}", counts))
     say(f"[verify-gate] {name}: recorded run {run_id} ({good} passed)")
     return True

@@ -1,0 +1,8 @@
+{
+ "id": "engine-main-thread-callers-unranked",
+ "entry": "engine-main-thread-waits-over-a-second",
+ "kind": "external wait",
+ "summary": "The callers were ranked on 2026-12-21 from a day on a host and their fixes are pending install; a further day has not been measured.",
+ "evidence": "2026-12-21: 17 stalls (74 s) in a day; 16 were the unreferenced-blob scan after a Home run. Later that day, transcript saves, CLI reports and the snapshot publish. Each has its own entry.",
+ "closes_when": "An instrumented build runs for a day on a host, the callers are ranked by blocked time from main-block, main-stall and the samples, each ranked fix lands, and a further day shows no remote-request with main_wait_ms over 1000 and no main-stall."
+}

@@ -1,0 +1,8 @@
+{
+ "id": "devices-page-jumps-pending-install",
+ "entry": "devices-page-jumps",
+ "kind": "external wait",
+ "summary": "No installed client has the fix yet.",
+ "evidence": "2026-12-23: not in an installed build yet.",
+ "closes_when": "The owner's iPhone and iPad have a build with the fix."
+}

@@ -1,0 +1,19 @@
+{
+ "id": "contract-open-ended-prompt-no-timer",
+ "summary": "an open-ended question or approval never starts an expiry timer",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/RemoteInput.swift",
+   "snippets": [
+    "func receiveInput(_ request: BackendInputRequest)",
+    "guard request.expires else { return }",
+    "inputExpiryTasks[id] = Task"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/RemoteInput.swift",
+  "old": "guard request.expires else { return }",
+  "new": ""
+ }
+}

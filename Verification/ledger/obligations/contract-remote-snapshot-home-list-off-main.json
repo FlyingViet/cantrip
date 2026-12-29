@@ -1,0 +1,6 @@
+{
+ "id": "contract-remote-snapshot-home-list-off-main",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "publishMVCCSnapshot hands the Home lists to RemoteHomeTasksPublisher, which reuses or encodes them on its queue and sends homeRevisions only with a snapshot that has the list"
+}

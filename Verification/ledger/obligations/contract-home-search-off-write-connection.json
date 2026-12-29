@@ -1,0 +1,6 @@
+{
+ "id": "contract-home-search-off-write-connection",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "HomeFTS5Retrieval reads through readQuery and cachedRowCount and defers the blob cleanup; lastActivityDate reads the cached session time"
+}

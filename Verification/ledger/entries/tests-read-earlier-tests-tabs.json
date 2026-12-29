@@ -1,0 +1,18 @@
+{
+ "id": "tests-read-earlier-tests-tabs",
+ "title": "Two tests failed on GitHub, where all suites share one process, because they counted a message in Home and queued tabs that earlier tests had saved",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-24, reproduced in one process (swift build --build-system native): after ClosedTabUpcomingXCTests, testATabThatMayRunNothingHereLosesItsWaitsAndSteps finds that suite's step in Home ([0, 1]); after ClusterTwoDevicesXCTests, testRestartWaitsForADeployHold is held by two restored tabs with queued messages. With both starting empty they pass in the same order."
+ },
+ "obligations": [
+  "contract-tests-ignore-earlier-tests-tabs",
+  "suite-cluster-tab-rules"
+ ]
+}

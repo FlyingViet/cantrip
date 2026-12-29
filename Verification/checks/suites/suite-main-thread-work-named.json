@@ -1,0 +1,7 @@
+{
+ "id": "suite-main-thread-work-named",
+ "classes": [
+  "MainThreadWorkXCTests"
+ ],
+ "what": "a step of a quarter second or longer on the main thread is reported by name, a quick one or one off the main thread isn't, and a real Home run retired while the database is held names the step that waited"
+}

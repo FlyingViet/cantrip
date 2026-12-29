@@ -1,0 +1,6 @@
+{
+ "id": "contract-claude-home-context-signals",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for another session goes in full"
+}

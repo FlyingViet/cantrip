@@ -1,0 +1,7 @@
+{
+ "id": "suite-upcoming-machine-reads",
+ "classes": [
+  "UpcomingMachineReadsXCTests"
+ ],
+ "what": "the Upcoming list's ps and launchd reads have a timeout and are made off the main thread for the route, shared between polls and made again for a stop"
+}

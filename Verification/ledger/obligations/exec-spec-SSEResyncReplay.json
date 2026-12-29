@@ -1,0 +1,6 @@
+{
+ "id": "exec-spec-SSEResyncReplay",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "the executable form used for trace checks explores exactly the state space TLC does"
+}

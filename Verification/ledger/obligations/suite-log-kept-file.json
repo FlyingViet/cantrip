@@ -1,0 +1,6 @@
+{
+ "id": "suite-log-kept-file",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "LogKeptFileXCTests (differential and real writer): 500 lines through the kept descriptor equal FileAppend's bytes and sizes with one open; a line after a rotation, an atomic rewrite or a delete lands in the file now at the path; a path that can't be opened throws and is left as it is; two writers never overwrite each other; the writer keeps every line in order across rotations"
+}

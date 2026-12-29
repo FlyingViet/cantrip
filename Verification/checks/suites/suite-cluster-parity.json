@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-parity",
+ "classes": [
+  "ClusterParityXCTests"
+ ],
+ "what": "the macOS cluster kernel against the Windows host's committed fixture: the same keys, canonical texts and Ed25519 signatures byte for byte, the same BLAKE2b digests, protocol table, capability sanitising and PRNG, all 300 placements, a sealed envelope from the other host opened, an audit chain verified with an edited copy rejected, and 36 steps of moves, recoveries and actions outside a tab's device: a lost device gets no new action, and what it may have done is known as such"
+}

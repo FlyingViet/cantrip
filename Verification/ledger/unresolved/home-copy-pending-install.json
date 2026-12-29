@@ -1,0 +1,8 @@
+{
+ "id": "home-copy-pending-install",
+ "entry": "home-lost-at-a-takeover",
+ "kind": "external wait",
+ "summary": "No installed host or Linux member has it yet, and it is off until the owner turns it on.",
+ "evidence": "2026-12-29: not in an installed build.",
+ "closes_when": "After an install and the steps in docs/cluster.md, a memory note written on the main device is readable on the second Mac within about 5 seconds."
+}

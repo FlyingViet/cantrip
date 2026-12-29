@@ -1,0 +1,6 @@
+{
+ "id": "suite-smart-tier-routes-unpinned",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "SmartTierRoutingXCTests on the real ChatSession and router: an automated child-tab first turn with an inherited pin is routed (deep kept), an owner pin is not, a model at its own usage limit yields to the next on the same backend, and the inherited flag survives a reload"
+}

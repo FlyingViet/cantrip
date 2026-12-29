@@ -1,0 +1,8 @@
+{
+ "id": "familiar-approved-result-pending-install",
+ "entry": "familiar-approved-result-cut",
+ "kind": "external wait",
+ "summary": "Familiar builds before 52 still cut the result on an approved card.",
+ "evidence": "2026-12-22: not seen on a phone yet.",
+ "closes_when": "With build 52 on the phone, an approved card with a long result offers Show all and opens the whole of it."
+}

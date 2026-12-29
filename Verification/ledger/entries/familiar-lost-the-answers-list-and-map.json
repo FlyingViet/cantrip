@@ -1,0 +1,19 @@
+{
+ "id": "familiar-lost-the-answers-list-and-map",
+ "title": "Asked in a Familiar call for things to do, Cantrip wrote a grouped list with links and a map, and Familiar showed none of it: only the spoken summary came back, and the answer stayed in Cantrip Home's chat",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-22 negative control, six faults at once: a link kept without a tool source, a minus sign dropped, a table's blank corner dropped, a private chat posted to, the answer not shown and late cards not attached failed testARowsLinkMustComeFromATool, testAMinusSignIsNotASeparator, testATwoOptionComparisonIsComposedFromGeneralBlocks, testACallsAnswerIsPostedWholeAndNeverToOrFromAPrivateChat, testAnAnswerFromCantripIsDrawnWholeWithItsMap and testAHandedOverQuestionComesBackWithItsWordsThenItsMapAndReachesTheChat. With the faults out, all 37 tests of the three classes pass."
+ },
+ "obligations": [
+  "suite-answer-displays",
+  "suite-voice-displays",
+  "contract-call-answers-stay-out-of-private-chats"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-deploy-holds",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "DeployHoldXCTests: only a wait that declares it, a held lease the fleet names exclusive and a saved hold are deploy holds, each ending with its wait, lease or time (a saved hold with no end after a day); under a hold the engine's update watcher counts no idle check (nor while the fleet check has not answered), the real restart coordinator refuses --now with 409 and keeps --when-idle armed until the hold clears, a staged build stays staged at launch, and cantrip deploy-hold adds, lists and releases holds in a file store"
+}

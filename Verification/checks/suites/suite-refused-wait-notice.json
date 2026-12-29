@@ -1,0 +1,7 @@
+{
+ "id": "suite-refused-wait-notice",
+ "classes": [
+  "RefusedWaitNoticeXCTests"
+ ],
+ "what": "a waiter notice the turn refused is replaced by a later one and dropped once its result is read, also while the run history is being saved"
+}

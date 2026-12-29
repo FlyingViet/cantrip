@@ -1,0 +1,26 @@
+{
+ "id": "contract-empty-turn-fails-turn",
+ "summary": "a finished turn with no text, tool call or output tokens is handled as a failure before it can succeed",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionCouncil.swift",
+   "snippets": [
+    "if let emptyTurn = emptyTurnFailure() {",
+    "handle(.failure(emptyTurn))",
+    "finalizeRunningActivities(as: .succeeded)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift",
+   "snippets": [
+    "func emptyTurnFailure() -> String?",
+    "guard silent, currentRunOutputTokens == 0"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Session/ChatSessionCouncil.swift",
+  "old": "handle(.failure(emptyTurn))",
+  "new": "_ = emptyTurn"
+ }
+}

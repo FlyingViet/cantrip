@@ -1,0 +1,18 @@
+{
+ "id": "gates-trust-stalls-child-merges",
+ "title": "Trust in .cantrip/gates.json kept one hash per folder, so after the file changed every child tab on the other version stopped at Waiting: pre-merge check (.cantrip/gates.json) failed, with nobody asked",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: GatesApprovalXCTests pass (8 tests) on scratch repositories with the real gate engine. Negative controls seen in one build: keeping one hash only, trusting everything, never asking, asking about a child's own version, and asking repeatedly each fail the suite."
+ },
+ "obligations": [
+  "suite-gates-approval",
+  "contract-gates-approval-is-the-owners"
+ ]
+}

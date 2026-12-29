@@ -1,0 +1,8 @@
+{
+ "id": "home-copy-real-size",
+ "entry": "home-lost-at-a-takeover",
+ "kind": "missing proof",
+ "summary": "The first copy of a large database (hundreds of MB) has not been made on two real devices; the tests copy a few MB.",
+ "evidence": "2026-12-29: throwaway clusters only.",
+ "closes_when": "The first copy on the real cluster is whole, and its size and time are written down."
+}

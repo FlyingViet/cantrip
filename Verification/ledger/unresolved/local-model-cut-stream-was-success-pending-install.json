@@ -1,0 +1,8 @@
+{
+ "id": "local-model-cut-stream-was-success-pending-install",
+ "entry": "local-model-cut-stream-was-success",
+ "kind": "external wait",
+ "summary": "The installed host still shows a cut-off reply as finished.",
+ "evidence": "2026-12-23: not in an installed build yet.",
+ "closes_when": "After an install, stopping the local server mid-reply shows a failure."
+}

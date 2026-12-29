@@ -1,0 +1,19 @@
+{
+ "id": "linux-member-reports-no-build",
+ "title": "The Linux cluster member's probe had no build, so nothing in the cluster could say which version it ran, and an upgrade told an up-to-date one to update",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "Linux member and Windows pending install",
+  "evidence": "2026-12-24: windows/tests/cluster-member.test.ts makes the program with a named build, reads that name back from its probe and from a check-in, whatever the container's environment says, and finds it in the cluster's status; without git or a name the program isn't made. ClusterUpgradeXCTests.testALinuxMemberSaysWhetherItHasTheBuildAndIsNoProofForAMac and the same case in cluster-upgrade.test.ts. Negative controls seen: without the probe's field, with the name read when the program runs, with an unnamed build allowed, with the upgrade's text as it was and with an up-to-date Linux member counted as upgraded, each fails its test."
+ },
+ "obligations": [
+  "contract-linux-member-names-its-build",
+  "suite-cluster-upgrade",
+  "suite-make-check"
+ ]
+}

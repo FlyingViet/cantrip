@@ -1,0 +1,6 @@
+{
+ "id": "contract-closed-tab-rehomes-upcoming",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "closing a tab hands its scheduled steps and waits on before it leaves the list, and a wait that moved holds no queue"
+}

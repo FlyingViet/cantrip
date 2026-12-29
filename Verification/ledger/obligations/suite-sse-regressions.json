@@ -1,0 +1,6 @@
+{
+ "id": "suite-sse-regressions",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "RemoteSSECatchUpPlanXCTests and RemoteSSEResyncXCTests"
+}

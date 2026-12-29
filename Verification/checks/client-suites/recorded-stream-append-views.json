@@ -1,0 +1,12 @@
+{
+ "id": "recorded-stream-append-views",
+ "what": "real text views fed a growing reply match one given it whole",
+ "needs": {
+  "ios-tests": [
+   "CantripStreamAppendTests"
+  ],
+  "mac-home-tests": [
+   "CantripStreamAppendTests"
+  ]
+ }
+}

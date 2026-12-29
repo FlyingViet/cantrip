@@ -1,0 +1,18 @@
+{
+ "id": "transcript-save-on-main-thread",
+ "title": "Saving a tab's transcript read all its rows and rewrote the changed ones, search index included, on the main thread: 3 stalls of 3.4 to 5.3 s on 2026-12-21",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21, another thread holding the database for 1,000 ms: saving a tab held the main thread under 0.1 ms after, 1,011 ms with the save inline as before. TranscriptSaveXCTests pass (8 tests). A client fetch that lands while a save is pending gets the new messages and keeps its cursor. Negative controls seen in one build: saves inline, readers not waiting for saves, and the caught-up fetch skipping the lookup each fail the suite. With one DispatchWorkItem per save, the second thread to wait for it crashes the process."
+ },
+ "obligations": [
+  "suite-transcript-saves-off-main",
+  "contract-transcript-saves-off-main"
+ ]
+}

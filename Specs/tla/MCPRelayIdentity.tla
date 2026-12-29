@@ -161,7 +161,7 @@ AuthenticatePeer(cKind, vTab, stamp, cTab, cBack) ==
            \* The host named this process tree's backend when it started it, so the
            \* stamp is the identity: a claim may only repeat it. ASSUMPTION: only the
            \* host can stamp the outermost process of a tree. The stamp is not checked
-           \* against launched[vTab] (Verification/ledger.json, unresolved
+           \* against launched[vTab] (Verification/ledger/, unresolved
            \* `relay-backend-without-registry-backing`).
            IF cBack /= "none" /\ cBack /= stamp THEN
                /\ lastOutcome' = "reject"

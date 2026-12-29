@@ -1,0 +1,6 @@
+{
+ "id": "recorded-client-redraws",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "typing, back swipes and unchanged values don't rebuild transcript or rows: a finished pass of ios-tests and mac-home-tests for these very client sources"
+}

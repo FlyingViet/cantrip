@@ -1,0 +1,8 @@
+{
+ "id": "turn-end-without-reason-pending-install",
+ "entry": "turn-end-without-reason",
+ "kind": "external wait",
+ "summary": "The installed host sends no reason for a turn's end, and no installed client shows one.",
+ "evidence": "2026-12-24: not in an installed build yet.",
+ "closes_when": "After an install, a real turn that ends on a usage limit shows the reason in the tab and in the clients."
+}

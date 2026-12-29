@@ -1,0 +1,8 @@
+{
+ "id": "transcript-save-unproven-on-host",
+ "entry": "transcript-save-on-main-thread",
+ "kind": "external wait",
+ "summary": "Proven on scratch stores, not yet on the installed host over a day.",
+ "evidence": "2026-12-21: before the fix, three stall samples showed persistTranscript and saveMessageRows on the main thread.",
+ "closes_when": "Over 24 h on a host with the fix, no main-stall sample is dominated by persistTranscript, saveMessageRows or CLIServer.handleRequest."
+}

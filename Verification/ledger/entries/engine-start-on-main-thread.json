@@ -1,0 +1,18 @@
+{
+ "id": "engine-start-on-main-thread",
+ "title": "The window app registered the background agent and ran launchctl kickstart on its main thread, and took a kickstart that exited 0 for a started engine",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-20: read in the code, not timed on a live host (kickstart is bounded by a 15 s timeout, and the agent's registration by macOS). The start now runs on a background queue through EngineStart, one at a time, and a repair of the agent waits for it. A start that returns no longer clears the saved error: it is cleared when an engine holds the host lock or answers. The audit's other point, that the re-register fallback never runs when the spawn fails after an exit 0, was already covered on main since fd03dd8d (EngineRecovery: the app registers the agent again once the engine has been down 30 s); suite-engine-recovery still passes. Negative controls seen: with the start run inline, testStartRunsOffTheMainThreadAndOneAtATime fails (begin took 5.0 s, the start ran on the main thread); with the error cleared on an accepted kickstart, testARequestedStartIsNotASuccessUntilTheEngineAppears fails. Not exercised against the real launchd. Committed on a perf branch; in no installed build yet. 2026-12-27: the test no longer times begin (owner's decision); the start's thread is what it checks."
+ },
+ "obligations": [
+  "suite-engine-start-off-main",
+  "contract-engine-start-off-main"
+ ]
+}

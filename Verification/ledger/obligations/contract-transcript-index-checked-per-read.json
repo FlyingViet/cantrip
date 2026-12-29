@@ -1,0 +1,6 @@
+{
+ "id": "contract-transcript-index-checked-per-read",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "remoteMessage(for:) reads a per-transcript index that is checked against the live transcript on every read; thread lines, folded consultations and the latest browser reply are worked out once per transcript"
+}

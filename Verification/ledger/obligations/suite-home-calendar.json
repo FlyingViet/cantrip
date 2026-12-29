@@ -1,0 +1,6 @@
+{
+ "id": "suite-home-calendar",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "HomeCalendarXCTests: the real calendar route on a running server answers events once each, without canceled or declined ones, all-day ones as plain dates, unchanged for a known revision, read off the main thread, read-only, and says when it has no access"
+}

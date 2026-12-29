@@ -1,0 +1,6 @@
+{
+ "id": "contract-tab-model-revision-checked-and-guarded",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "cantrip tab model resolves the tab with the steer/pause authorization, saves through the revision-checked updateModelSettings, refuses unverified callers, keeps a re-saved inherited pin inherited and keeps inherited off the wire"
+}

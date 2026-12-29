@@ -1,0 +1,6 @@
+{
+ "id": "recorded-familiar-reply-voice",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "Familiar never offers, downloads or uses Phonon, even when it is saved as the engine: a finished pass of familiar-tests for these very client sources"
+}

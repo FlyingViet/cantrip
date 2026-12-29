@@ -1,0 +1,17 @@
+{
+ "id": "main-thread-stall-after-home-run-unnamed",
+ "title": "A 2.16 s main-thread stall at 3:34 AM on 2026-12-21, right after a Home background run finished, could not be explained: the stack sample is taken 2 s into a stall and caught only what ran next",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: the stall began about 0.5 s after the run finished, as the day's 16 blob-scan stalls did, but its sample shows 68 ms of main-thread work and no scan, so the cause is not proven. Added: main-work log lines naming each step after a Home run (complete, append to log, discard, release, checkpoint refs, rows, blob scan) and the snapshot publish when it takes 0.25 s or longer. MainThreadWorkXCTests pass (2 tests). Negative control seen: with the checkpoint step untimed, the retire test fails (only the outer home-run.discard is named)."
+ },
+ "obligations": [
+  "suite-main-thread-work-named"
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "id": "telemetry-cost-window-hid-its-coverage",
+ "title": "`cantrip telemetry` printed the same cost for 1 and 7 days: only turns since the cost fix hold a cost of their own and the line didn't say so, and the file's 4 MB trim had dropped turns of the same week",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: at noon both windows printed the same cost, since only turns after the 22 December cost fix hold their own; by evening the trim had cut the 7-day window from 1,045 turns to 640. Negative control: on the code before the fix both new tests in ClaudeTurnCostXCTests fail (no coverage or per-day line; 300 of 350 turns kept)."
+ },
+ "obligations": [
+  "suite-claude-turn-cost",
+  "contract-telemetry-cost-says-its-coverage"
+ ]
+}

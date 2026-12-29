@@ -1,0 +1,21 @@
+{
+ "id": "gate-timeout-shown-as-failure",
+ "title": "A pre-merge gate stopped at its time limit was logged and shown as failed, with the compiler warnings it was printing at that moment as the reason",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-29: broken on purpose, each caught: the merge check's own timed-out result, the word in the log line, the note's word, and the waiting card's rule."
+ },
+ "obligations": [
+  "suite-gate-timed-out",
+  "suite-gate-busy-limit",
+  "suite-tab-checks-running",
+  "suite-open-approvals",
+  "contract-gate-timed-out-is-shown"
+ ]
+}

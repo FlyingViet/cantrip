@@ -1,0 +1,6 @@
+{
+ "id": "diff-reply-checkpoint-rows",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real Swift and browser splitters give the reference's text and numbered checkpoint rows on the shared replies (finished, still streaming, unclosed, quoted); clients that show the raw block, or fold it only once closed, are rejected"
+}

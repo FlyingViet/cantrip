@@ -1,0 +1,6 @@
+{
+ "id": "contract-done-when-asks-again-once",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a refused Done when verdict is asked for again at most once per check"
+}

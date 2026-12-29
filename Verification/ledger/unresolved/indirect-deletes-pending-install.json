@@ -1,0 +1,8 @@
+{
+ "id": "indirect-deletes-pending-install",
+ "entry": "deletes-outside-missed-indirect-ones",
+ "kind": "external wait",
+ "summary": "No installed host judges indirect deletes or has the delete card yet.",
+ "evidence": "2026-12-28: not in an installed build.",
+ "closes_when": "After an install, an agent's delete through xargs outside its folder is refused, and a cantrip delete with a list shows one card and removes what it lists."
+}

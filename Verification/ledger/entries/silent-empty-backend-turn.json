@@ -1,0 +1,25 @@
+{
+ "id": "silent-empty-backend-turn",
+ "title": "A backend turn that produced nothing was recorded as a finished reply",
+ "refs": {
+  "handoffs": [
+   "A5A30B71"
+  ],
+  "commits": [
+   "a9d246e7"
+  ]
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed",
+  "clients": "n/a",
+  "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains the commit by subject."
+ },
+ "obligations": [
+  "tlc-BackendFailoverLifecycle",
+  "exec-spec-BackendFailoverLifecycle",
+  "trace-failover-kernel",
+  "fixture-silent-empty-turn",
+  "contract-empty-turn-fails-turn"
+ ]
+}

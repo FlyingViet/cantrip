@@ -1,0 +1,22 @@
+{
+ "id": "contract-home-prefix-test-starts-empty",
+ "summary": "the Home prefix test saves a leftover Home transcript, sees the new session restore it, and empties it before its first turn",
+ "clauses": [
+  {
+   "file": "Tests/DuplexVoiceTests/HomeFTS5RetrievalXCTests.swift",
+   "snippets": [
+    "func testHomeStaticPrefixStabilityCompactionAndPromptUsageTelemetry()",
+    "try StateStore.shared.saveMessages(sessionID: ChatSession.cantripHomeID, messages: [",
+    "let home = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: backend)",
+    "home.messages = [] home.stateStoreOverride = store",
+    "home.submit(\"Check the Metal shader cache tuning for Studio builds\")",
+    "XCTAssertEqual(userMessages.count, 2,"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Tests/DuplexVoiceTests/HomeFTS5RetrievalXCTests.swift",
+  "old": "        home.messages = []\n        home.stateStoreOverride = store",
+  "new": "        home.stateStoreOverride = store"
+ }
+}

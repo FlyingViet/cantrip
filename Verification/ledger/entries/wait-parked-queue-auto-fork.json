@@ -1,0 +1,20 @@
+{
+ "id": "wait-parked-queue-auto-fork",
+ "title": "A tab parked on a waiter held independent queued Home handoffs behind the wait until forked by hand",
+ "refs": {
+  "handoffs": [
+   "C0C8622C"
+  ],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-20: in no installed host build yet. ChildTabWaitQueueXCTests 2/2 pass. Negative controls seen against deliberately broken code: with wait-parked planning skipped, testIndependentHandoffStartsAsChildTabWhileDependsOnWaitStaysQueued times out waiting for the independent handoff to fork and testPlannerAfterCurrentTaskBecomesForkOnlyOnWaitParkedParent keeps the plan at .queue; with the dependsOn branch skipped, the dependent handoff loses its wait-holding QueuePlan."
+ },
+ "obligations": [
+  "suite-wait-parked-queue",
+  "contract-wait-holds-only-dependent-work"
+ ]
+}

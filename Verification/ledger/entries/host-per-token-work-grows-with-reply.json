@@ -1,0 +1,18 @@
+{
+ "id": "host-per-token-work-grows-with-reply",
+ "title": "Every streamed token cost more as the reply grew: the host recounted the whole reply for the delta's offset, rebuilt and re-serialised the tab's snapshot state two or three times, and wrote a log line",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-20, timing harness on a 133,000-character reply with nine tabs open, 2,000 deltas: the delta handler took 8.54 ms per delta before and 0.03 ms after. With one delta per main-queue turn a turn took 16.6 ms before and 15.5 ms after: the turn's one publish still rebuilds every tab's summary, and the streaming tab's preview line re-reads the whole reply (61% of the publish in a sample). With five deltas per turn, as when the main thread is behind, a turn took 56.3 ms before and 16.6 ms after. Negative controls seen: with the offset kept by adding delta.count, testKeptOffsetMatchesAFullCountAtEveryDelta fails (4,487 assertion failures across the seeds); with noteRemoteMutation always notifying at once, testDeltasThroughTheHandlerPublishOncePerTurnAndOtherChangesAtOnce fails (211 one-tab builds for 211 deltas). Committed on a perf branch; in no installed build yet."
+ },
+ "obligations": [
+  "suite-streamed-deltas",
+  "contract-streamed-delta-coalesced"
+ ]
+}

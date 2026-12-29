@@ -1,0 +1,20 @@
+{
+ "id": "tool-servers-per-device-and-session",
+ "title": "Every device of a cluster needed its own copy of a tool server and its own sign-in, and every session ran its own process of it",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-29, one computer, two processes with their own homes: a session on the second device got the main device's answer with no server file, command or sign-in there. Six sessions of one local server: 6 processes before, 1 after. Broken implementations, caught: without the main device's refusal a hidden tool and one that needs an approval ran for the other device (5 failures); without the redaction the secret was in what the other device received (3 failures)."
+ },
+ "obligations": [
+  "suite-cluster-tools-two-devices",
+  "suite-mcp-shared-process",
+  "contract-cluster-tools-checked-before-run",
+  "contract-ci-two-device-job"
+ ]
+}

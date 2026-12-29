@@ -1,0 +1,44 @@
+{
+ "id": "contract-a-halted-voter-stays-halted",
+ "summary": "once a host halts its vote to quit, neither a step under way nor a later refresh starts the store again, on both hosts; the test with a real witness refreshes right after the halt and looks for the process",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Cluster/ClusterVoting.swift",
+   "snippets": [
+    "guard !halted, timer == nil else { return }",
+    "            halted = true\n"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Cluster/VoterStore.swift",
+   "snippets": [
+    "try lock.withLock {\n            guard !halted else { return }",
+    "halted = true; end()"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/voting.ts",
+   "snippets": [
+    "if (this.halted || this.timer || !this.needed) return;"
+   ]
+  },
+  {
+   "file": "Clients/CantripGatewayMac/windows/src/main/host/cluster/voterStore.ts",
+   "snippets": [
+    "if (this.halts !== halts) return;"
+   ]
+  },
+  {
+   "file": "Tests/ClusterHostTests/ClusterVotersTwoDevicesXCTests.swift",
+   "snippets": [
+    "host.voting.halt()\n        ClusterSettings.refresh()",
+    "[], \"a halted store stays halted\")"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Cluster/VoterStore.swift",
+  "old": "guard !halted else { return }",
+  "new": ""
+ }
+}

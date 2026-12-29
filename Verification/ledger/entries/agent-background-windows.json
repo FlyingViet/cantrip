@@ -1,0 +1,19 @@
+{
+ "id": "agent-background-windows",
+ "title": "Agents use Mac apps in windows of their own without taking the screen, the pointer or the keyboard, and the user can watch, show and stop each one",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-29: the opt-in live test passed on the Mac mini: Calculator and an empty TextEdit document were used and pictured while the pointer and the front app stayed as they were. Broken implementations, caught: ignoring the answer, dropping the re-checks after it, the password refusal or the at-the-Mac rule fails seven host tests; undoing what the security review led to (the context on the card and its re-check, a look that keeps the numbers, Stop reaching a queued action, restored windows, Forward, the log, the switch in the policy gate) fails eight; without its guard a slow list read brings a stopped window back in the client test."
+ },
+ "obligations": [
+  "suite-agent-windows",
+  "recorded-agent-windows",
+  "contract-agent-windows-ask-the-user"
+ ]
+}

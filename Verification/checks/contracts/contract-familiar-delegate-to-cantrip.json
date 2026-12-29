@@ -1,0 +1,26 @@
+{
+ "id": "contract-familiar-delegate-to-cantrip",
+ "summary": "a Familiar handoff to Cantrip's ID runs in Cantrip Home and reports back like an agent's; any other non-agent target from Familiar stays refused",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CantripHomeDelegation.swift",
+   "snippets": [
+    "if fromFamiliar, proposal.tabID == manager.homeSession.id {",
+    "return dispatchToCantrip(prompt: prompt, summary: proposal.summary, manager: manager, now: now)",
+    "Familiar can only delegate to Cantrip or Specialist Agents, not coding project tabs.",
+    "isAgent: true, agentIcon: \"sparkles\", originSessionID: ChatSession.familiarID"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionHomeDelegation.swift",
+   "snippets": [
+    "|| (isFamiliar && targetID == Self.cantripHomeID)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CantripHomeDelegation.swift",
+  "old": "if fromFamiliar, proposal.tabID == manager.homeSession.id {",
+  "new": "if false, fromFamiliar, proposal.tabID == manager.homeSession.id {"
+ }
+}

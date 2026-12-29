@@ -1,0 +1,6 @@
+{
+ "id": "contract-tests-never-touch-the-live-token",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a test process keeps its pairing token in its own scratch home, never in the Keychain item of the live host"
+}

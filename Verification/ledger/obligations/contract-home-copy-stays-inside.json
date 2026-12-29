@@ -1,0 +1,6 @@
+{
+ "id": "contract-home-copy-stays-inside",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "Home's copy is handed out only to an authenticated device that may keep it and never through a public address, its key is sealed to full hosts only, and CI installs what the storage-only device in its test needs"
+}

@@ -1,0 +1,25 @@
+{
+ "id": "contract-back-swipe-held-not-observed",
+ "summary": "ChatView holds the back-swipe transition without observing it; the swipe modifier is the one observer",
+ "clauses": [
+  {
+   "file": "Clients/CantripIOS/Sources/ChatView.swift",
+   "snippets": [
+    "@State var backTransition = CantripTabBackTransition()",
+    ".cantripTabBackSwipe( backTransition,"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/CantripTabBackTransition.swift",
+   "snippets": [
+    "private struct CantripTabBackSwipe: ViewModifier {",
+    "@ObservedObject var transition: CantripTabBackTransition"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripIOS/Sources/ChatView.swift",
+  "old": "@State var backTransition = CantripTabBackTransition()",
+  "new": "@StateObject var backTransition = CantripTabBackTransition()"
+ }
+}

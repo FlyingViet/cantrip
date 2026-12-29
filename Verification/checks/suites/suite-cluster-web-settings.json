@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-web-settings",
+ "classes": [
+  "ClusterWebSettingsXCTests"
+ ],
+ "what": "the browser's Settings draws the shared Devices page: each service opens to its own fields with live buttons and says why it runs nowhere, approvals stay locked"
+}

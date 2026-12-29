@@ -1,0 +1,8 @@
+{
+ "id": "attached-image-note-not-recognised-pending-install",
+ "entry": "attached-image-note-not-recognised",
+ "kind": "external wait",
+ "summary": "The installed host still sends attached pictures to Codex and Antigravity as a path.",
+ "evidence": "2026-12-23: not in an installed build yet.",
+ "closes_when": "After an install, a picture attached in a Codex tab arrives as an image."
+}

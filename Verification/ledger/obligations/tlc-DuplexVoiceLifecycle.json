@@ -1,0 +1,7 @@
+{
+ "id": "tlc-DuplexVoiceLifecycle",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "folded": true,
+ "summary": "TLC over the existing duplex voice lifecycle spec (make check-formal)"
+}

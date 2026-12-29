@@ -1,0 +1,6 @@
+{
+ "id": "contract-push-privacy-test-ignores-ids",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the push test looks for private words and amounts outside the payload's IDs, with an ID that always holds the amount"
+}

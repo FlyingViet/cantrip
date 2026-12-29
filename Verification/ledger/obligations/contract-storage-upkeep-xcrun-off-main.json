@@ -1,0 +1,6 @@
+{
+ "id": "contract-storage-upkeep-xcrun-off-main",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "StorageUpkeep.Configuration.standard() runs no command; run() asks for simctl when it reaches the simulator step"
+}

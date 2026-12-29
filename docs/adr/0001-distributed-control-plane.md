@@ -148,7 +148,7 @@ holds it. The macOS and Windows hosts must stay on one contract.
 
 ## Verification
 
-Each phase adds obligations to `Verification/ledger.json` with negative
+Each phase adds obligations to `Verification/ledger/` with negative
 controls, and phase 3 adds model-checked specifications of the coordinator lease
 and session ownership under `Specs/tla/`. The measurable conditions per phase
 are in [section 16 of the design](../distributed-control-plane.md#16-phased-plan).

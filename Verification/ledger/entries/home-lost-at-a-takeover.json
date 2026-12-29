@@ -1,0 +1,23 @@
+{
+ "id": "home-lost-at-a-takeover",
+ "title": "A device that took over the cluster had its records and the tabs that may move, but not Home: its conversation, tasks, session logs and memory stayed on the lost device",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "Linux member pending install",
+  "evidence": "2026-12-29, one computer, two hosts and the Linux member as three processes: with the copy off the new main device shows neither the message nor the note; with it both, after a planned takeover and after a kill. A security read then found four more, fixed: a device that lost Home could finish its turn and its queue, private tool servers answered through a public address, a tab's words went to any main device's address, and a storage member's junk could replace the new main device's own copy. Eight faults planted, each caught: a turn of Home begun while another device has it, a shared private server open to a public address, an offered copy not opened first, a key for the storage member, no signature check on the route, no check for a public address, an offered copy's signature not checked, a header's list of replaced objects not compared."
+ },
+ "obligations": [
+  "suite-cluster-home-copy",
+  "suite-cluster-home-copy-two-devices",
+  "suite-cluster-tools-two-devices",
+  "contract-home-copy-stays-inside",
+  "contract-cluster-tools-checked-before-run",
+  "contract-ci-two-device-job",
+  "recorded-cluster-clients"
+ ]
+}

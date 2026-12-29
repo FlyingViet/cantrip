@@ -40,7 +40,7 @@ reach exactly the state count TLC reports. Doing that changed four specs to say 
   backends recorded for the tab; an unrecognised stamp counts as none; an unstamped caller that
   claims nothing is given a backend from the tab's authorized set. The first of these is stated as
   an assumption in the spec and tracked as `relay-backend-without-registry-backing` under
-  `unresolved_failures` in `Verification/ledger.json`. `UnlaunchedBackendAlwaysRejected` became
+  `unresolved_failures` in `Verification/ledger/`. `UnlaunchedBackendAlwaysRejected` became
   `AcceptedBackendIsAuthorizedOrStamped` for that reason.
 - `CoordinatorLease`: the store's yes and the device that hears it are two steps, because the answer can
   be lost or late; a device that lost its lease goes on in its epoch if the row is still its own.

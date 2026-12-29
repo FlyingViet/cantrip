@@ -1,0 +1,6 @@
+{
+ "id": "contract-context-checkpoint-wired-into-turn",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the turn's event handler feeds each tool step and model call to the checkpoint monitor and continues from a checkpoint before the run can finish; a step after the request moves the part of the reply that is read; the context is replaced only after a complete checkpoint and a lease check"
+}

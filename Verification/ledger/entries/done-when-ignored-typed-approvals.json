@@ -1,0 +1,18 @@
+{
+ "id": "done-when-ignored-typed-approvals",
+ "title": "A handoff whose user approved a change of plan by typing in the tab was graded not met: the checker saw only the tab's replies, where a claimed approval rightly proves nothing. It now also gets the messages marked as typed by the user, and a met verdict that relies on an approval not among them is refused (fix)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: in no installed host build yet. DoneWhenGradingXCTests pass. Negative controls seen: with the user's messages withheld, testAnApprovalTheUserTypedInTheTabGradesMet ends not met; with the refusal off, testAnApprovalOnlyClaimedInAReplyGradesNotMet fails; with the typed mark ignored, testOnlyTypedWordsCount counts automated messages."
+ },
+ "obligations": [
+  "suite-done-when-grading",
+  "contract-done-when-approval-is-typed"
+ ]
+}

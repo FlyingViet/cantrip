@@ -1,0 +1,22 @@
+{
+ "id": "contract-simulator-pool-own-launchd",
+ "summary": "the pool's one test for a simulator in use leaves out the simulator's own launchd, matched whole, and acquire and the cleanup both ask it",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/SimulatorPool.swift",
+   "snippets": [
+    "commandLines.contains { $0.contains(udid) && !isOwnLaunchd($0, of: udid) }",
+    "line.hasPrefix(\"launchd_sim /\")",
+    "line.hasSuffix(\"/CoreSimulator/Devices/\\(udid)/data/var/run/launchd_bootstrap.plist\")",
+    "func inUse(_ udid: String) -> Bool { isUsed(udid, by: lines) }",
+    "inUse: { isUsed($0, by: lines) }",
+    "!isUsed(device.udid, by: lines) else { continue }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/SimulatorPool.swift",
+  "old": "$0.contains(udid) && !isOwnLaunchd($0, of: udid)",
+  "new": "$0.contains(udid)"
+ }
+}

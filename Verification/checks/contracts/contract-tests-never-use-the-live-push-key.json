@@ -1,0 +1,23 @@
+{
+ "id": "contract-tests-never-use-the-live-push-key",
+ "summary": "a test process looks for Apple's push key in its own scratch home, so a throwaway cluster is never given this Mac's real one, and the test devices write their alerts to a file instead of sending them",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/RemoteNotifications.swift",
+   "snippets": [
+    "static let file = (CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser)"
+   ]
+  },
+  {
+   "file": "Tests/ClusterHostTests/TwoDevices.swift",
+   "snippets": [
+    "notifications: RemoteNotifications(send: { request in"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/RemoteNotifications.swift",
+  "old": "CantripPaths.xctestHomeDirectory ?? FileManager",
+  "new": "FileManager"
+ }
+}

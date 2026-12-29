@@ -1,0 +1,19 @@
+{
+ "id": "contract-storage-upkeep-xcrun-off-main",
+ "summary": "making a storage-upkeep configuration runs no command: the cleanup asks for simctl itself, each time",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/StorageUpkeep.swift",
+   "snippets": [
+    "static var findSimctl: () -> Bool = {",
+    "simulators: simulators, hasSimulatorTools: { StorageUpkeep.findSimctl() },",
+    "if let options = c.simulators, c.hasSimulatorTools() {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/StorageUpkeep.swift",
+  "old": "                simulators: simulators,\n",
+  "new": "                simulators: StorageUpkeep.findSimctl() ? simulators : nil,\n"
+ }
+}

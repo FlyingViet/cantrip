@@ -1,0 +1,6 @@
+{
+ "id": "contract-release-train-blames-and-holds",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"
+}

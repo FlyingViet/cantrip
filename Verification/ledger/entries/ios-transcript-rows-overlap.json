@@ -1,0 +1,21 @@
+{
+ "id": "ios-transcript-rows-overlap",
+ "title": "Transcript rows drew over each other on iPhone after a cell was recycled",
+ "refs": {
+  "handoffs": [],
+  "commits": [
+   "d675b3a6"
+  ]
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "unknown",
+  "evidence": "The fix is client code. Whether the build on devices contains d675b3a6 cannot be read from the repository."
+ },
+ "obligations": [
+  "fixture-transcript-row-frames",
+  "contract-transcript-recycled-row-reset",
+  "recorded-transcript-row-layout"
+ ]
+}

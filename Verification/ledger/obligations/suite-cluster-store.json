@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-store",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterStoreXCTests and ClusterStoreSimulationXCTests: the replicated store's rules one at a time, then 1,000 random schedules of kills, cut-offs, stalls, lost and late answers against the real store, lease and takeover code; never two coordinators in one epoch, no write of an old one, nothing dispatched twice. Each of four rules, taken away, breaks one of them inside the same suite. An error of the store is never read as an empty answer. A removed device has no vote from that moment, only the coordinator's signature closes the store for good (anything else is undone and it goes on), and a device that takes over adds the removals it heard of itself. Seen failing with a late write unnoticed, the log's start moving back, a bad copy used, a device that keeps failing, a forged entry, a removed device that keeps its vote, an unsigned close that counts or stops the coordinator, a store reopened under a newer epoch, and a removal that a voter held back. The Windows host runs the same schedules in tests/cluster-store.test.ts (npm test, not in the stamp)"
+}

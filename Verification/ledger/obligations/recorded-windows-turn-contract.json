@@ -1,0 +1,6 @@
+{
+ "id": "recorded-windows-turn-contract",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "the Windows host replays the shared turn fixtures and checkpoints scripted turns: a finished pass of windows-tests for these very client sources"
+}

@@ -1,0 +1,33 @@
+{
+ "id": "contract-log-append-throws",
+ "summary": "the log is appended with the throwing FileHandle calls, and a failed write is dropped and reported",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Log.swift",
+   "snippets": [
+    "static func append(_ data: Data, to handle: FileHandle) throws -> UInt64",
+    "let end = try handle.seekToEnd()",
+    "try handle.write(contentsOf: data)",
+    "let size = try append(data, url)",
+    "} catch {",
+    "dropped += 1",
+    "report(",
+    "queue.async {",
+    "writer.write(data)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CrashRecovery.swift",
+   "snippets": [
+    "static func appendLog(_ message: String)",
+    "try FileAppend.append(data, to: logURL)",
+    "Log.reportOutOfBand("
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Log.swift",
+  "old": "try handle.write(contentsOf: data)",
+  "new": "handle.write(data)"
+ }
+}

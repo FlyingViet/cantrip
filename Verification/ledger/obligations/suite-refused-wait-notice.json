@@ -1,0 +1,6 @@
+{
+ "id": "suite-refused-wait-notice",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "RefusedWaitNoticeXCTests: a waiter notice the running turn refused is replaced by a later one with its title, and dropped by a step that reads its result, also while the run history is being saved"
+}

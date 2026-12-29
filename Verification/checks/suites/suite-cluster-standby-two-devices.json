@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-standby-two-devices",
+ "classes": [
+  "ClusterStandbyTwoDevicesXCTests"
+ ],
+ "what": "two hosts as two processes: every change of the main device is on its standby within seconds, with the tabs that may leave and none that read private data; cut off, the standby is promoted and goes on with the tab; when the split heals the old main device stops, keeps what it did alone sealed for its owner and applies none of it; the way back works after a kill, and a killed coordinator asks before it runs anything"
+}

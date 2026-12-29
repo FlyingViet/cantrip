@@ -1,0 +1,27 @@
+{
+ "id": "contract-steering-notes-carried",
+ "summary": "the switch to a fresh context takes the turn's notes along before the old session goes, and the end of a turn queues what it wasn't seen to read",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionContextCheckpoint.swift",
+   "snippets": [
+    "steeringReceipts.checkpointAskedAt = Date()",
+    "carryNotes(into: &facts)",
+    "backend.reset()"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionCouncil.swift",
+   "snippets": [
+    "noteSteeringReceipts(event)",
+    "if continueAfterContextCheckpoint() { return }",
+    "requeueUnreadSteeringNotes()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Session/ChatSessionContextCheckpoint.swift",
+  "old": "        carryNotes(into: &facts)\n",
+  "new": ""
+ }
+}

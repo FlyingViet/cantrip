@@ -1,0 +1,8 @@
+{
+ "id": "answer-only-question-could-start-a-program-pending-install",
+ "entry": "answer-only-question-could-start-a-program",
+ "kind": "external wait",
+ "summary": "No installed build has the fix.",
+ "evidence": "2026-12-23: found by a security review of the source; fixed and tested the same day.",
+ "closes_when": "The Mac's installed build contains the fix."
+}

@@ -1,0 +1,18 @@
+{
+ "id": "claude-home-resends-background",
+ "title": "Cantrip Home on Claude sent its whole background with every message, though the conversation already held it",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "n/a",
+  "evidence": "2026-12-22: in the test the second message, with one task changed, is about 1,600 characters instead of 7,808. Broken implementations, each caught: trimming off for Claude, the compaction report dropped, the hook that gives the background back in a compacted turn left out, a trimmed message sent to a new session, a new session not reported. On CLI 2.1.354 a compaction reports compact_boundary in the same session, and the hook's parts under 10,000 characters all reach the model. Closed claude-home-background-pending-install, 2026-12-23: in the telemetry since the install most follow-up Home messages are about 600 to 4,000 tokens, with homeRepeatedCharactersSaved about 25,000 to 29,000 characters (one: 624 tokens, 28,974 characters saved); before they were about 8,000 to 9,000 tokens. Some are still 8,400 to 11,400 tokens."
+ },
+ "obligations": [
+  "suite-claude-home-background",
+  "contract-claude-home-context-signals"
+ ]
+}

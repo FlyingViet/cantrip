@@ -1,0 +1,18 @@
+{
+ "id": "cleanup-removed-packages-gate-snapshots-use",
+ "title": "The nightly cleanup removed the main checkout's SwiftPM folder as unused for 7 days while the gate snapshot's copy still pointed into it, so the next child merge failed gateway-mac-ship on a missing NemoTextProcessing.xcframework as if the change were at fault",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-22: GatePackageClonesXCTests 5/5 pass; make test-gateway-mac-build succeeds with the clones folder's record set to its own files. xcodebuild resolve on copies of the real folder: a record naming a missing framework is trusted and nothing is downloaded (the bug), one set to the copy's own framework is kept, and one taken off the record is downloaded again. Negative controls seen: with the cleanup not asking who uses the folder, both cleanup tests fail (the used folder is removed too); with the restore before a gate off, the restore test fails with 'There is no XCFramework found'; with the missing-package check off as well, the gate fails instead of being put off. The code-failure test passes either way."
+ },
+ "obligations": [
+  "suite-gate-package-clones",
+  "contract-cleanup-asks-who-uses-package-clones"
+ ]
+}

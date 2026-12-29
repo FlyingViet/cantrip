@@ -1,0 +1,18 @@
+{
+ "id": "cluster-relay-silent-device",
+ "title": "A device that went silent right after it was handed a call was never declared lost, so whatever waited for it waited up to 30 minutes",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23: ClusterServicesTwoDevicesXCTests.testAHungDeviceLosesItsServicesBeforeAnotherStartsThem. Negative control seen: without the deadline that starts when a call is handed over, the test times out after 70 s with the services still on the hung device; with it they run on the other one after about 30 s."
+ },
+ "obligations": [
+  "suite-cluster-services-two-devices",
+  "suite-cluster-two-devices"
+ ]
+}

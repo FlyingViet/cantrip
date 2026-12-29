@@ -1,0 +1,18 @@
+{
+ "id": "storage-upkeep-runs-xcrun-on-main-thread",
+ "title": "The host's 5-minute free-space check made a full storage-upkeep configuration on the main thread, which ran xcrun --find simctl there and waited for it: 289 runs and 4.42 s in a day, the worst 213 ms",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: StorageUpkeepMainThreadXCTests pass (2 tests). Negative control seen: with standard() looking for simctl again, both tests fail (the check ran it once on the main thread; making a configuration ran it)."
+ },
+ "obligations": [
+  "suite-storage-upkeep-xcrun-off-main",
+  "contract-storage-upkeep-xcrun-off-main"
+ ]
+}

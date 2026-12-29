@@ -1,0 +1,18 @@
+{
+ "id": "child-tab-closed-with-its-wait-open",
+ "title": "A child tab whose work is in another repository closed as 'Done, no code changes' at its first turn that ended on a wait, so the wait's end went to Home and the tab's context was lost",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24, host log: wait registered 05:39:20 until 8:09 AM, turn end 06:35:28, child-tabs -> noChanges 06:35:33, wait ended 06:53:46 and delivered to Home; the same at 12:36:59 and 12:37:07 with a wait open until 8:12 PM. Earlier waits of both tabs had joined a running turn, so these were the first turn ends on a wait. Broken implementation, caught: with the wait check taken out of the coordinator, 3 of 4 tests fail (the child closed with its wait open, on every backend) and the one for a child with nothing open passes; with it, 4 of 4 pass."
+ },
+ "obligations": [
+  "suite-child-tab-keeps-open",
+  "contract-child-tab-keeps-open-for-waits"
+ ]
+}

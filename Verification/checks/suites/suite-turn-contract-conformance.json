@@ -1,0 +1,8 @@
+{
+ "id": "suite-turn-contract-conformance",
+ "classes": [
+  "TurnContractConformanceXCTests",
+  "BackendCheckpointConformanceXCTests"
+ ],
+ "what": "the normalized turn-event contract, capability table, shared fixture replay and per-backend checkpoint conformance across Claude Code, Codex, Copilot, Antigravity (MCP relay toolResult fallback) and ACP (host terminal toolResult fallback + estimated context); three recorded long turns are cut near the context limit, for at least a tenth fewer tokens than with the 40-call minimum"
+}

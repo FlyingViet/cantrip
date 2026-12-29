@@ -1,0 +1,6 @@
+{
+ "id": "recorded-streaming-reply-behaviour",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "the behaviour the removed UI smoothness tests also checked, as unit tests that wait on state: a dropped stream resumes with its last event ID and ends as the final text and card in a real text view, the status line follows the stream, progress never opens the reasoning section, and scrolling keeps its place while a reply streams or a cold tab opens"
+}

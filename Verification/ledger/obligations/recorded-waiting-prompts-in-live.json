@@ -1,0 +1,6 @@
+{
+ "id": "recorded-waiting-prompts-in-live",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "the real clients list a question, a permission ask and a child action in Live, drop each once answered, and answer as the chat does: a finished pass of ios-tests and mac-home-tests and windows-tests for these very client sources"
+}

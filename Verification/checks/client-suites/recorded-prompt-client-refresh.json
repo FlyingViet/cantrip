@@ -1,0 +1,9 @@
+{
+ "id": "recorded-prompt-client-refresh",
+ "what": "the real client shows a question on the open tab from the event stream",
+ "needs": {
+  "ios-tests": [
+   "CantripSSETests/testPromptOnOpenTabShowsFromSSEWithoutSwitchingTabs"
+  ]
+ }
+}

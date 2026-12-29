@@ -1,0 +1,12 @@
+{
+ "id": "recorded-tab-list-poll",
+ "what": "an unchanged tab list poll answers 304 and announces nothing",
+ "needs": {
+  "ios-tests": [
+   "CantripListPollingTests"
+  ],
+  "mac-home-tests": [
+   "CantripListPollingTests"
+  ]
+ }
+}

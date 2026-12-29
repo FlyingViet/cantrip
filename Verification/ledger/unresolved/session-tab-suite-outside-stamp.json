@@ -1,0 +1,8 @@
+{
+ "id": "session-tab-suite-outside-stamp",
+ "entry": "session-tab-suite-stopped-at-first-failure",
+ "kind": "missing proof",
+ "summary": "The stamp proves the suite's runner, not the whole suite: that takes several minutes and runs in CI's macOS Session Tab Suite job, which hasn't run yet.",
+ "evidence": "2026-12-23: the job is new in ci.yml; make test-check fails without it.",
+ "closes_when": "The job passes on main on GitHub's runner within its 60 minutes."
+}

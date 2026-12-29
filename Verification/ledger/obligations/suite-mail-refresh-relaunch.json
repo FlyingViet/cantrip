@@ -1,0 +1,6 @@
+{
+ "id": "suite-mail-refresh-relaunch",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "make test-mail-refresh: the real Scripts/mail-refresh on a stand-in Mail that is paused: it is relaunched once and the refresh succeeds, not again within the hour or by jobs at the same time, and a Mail that is still dead is an error; a quiet Mail that answers, an index written within 45 minutes or unreadable, a missing permission and another program named Mail are left alone"
+}

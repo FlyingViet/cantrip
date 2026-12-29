@@ -1,0 +1,6 @@
+{
+ "id": "fixture-individual-quota-phrase",
+ "tier": "REPLAY FIXTURE",
+ "exercises": "fixture",
+ "summary": "the quota-reached wording is a usage limit with its reset time, for the reference and the real classifier"
+}

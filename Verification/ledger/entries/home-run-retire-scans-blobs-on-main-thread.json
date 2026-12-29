@@ -1,0 +1,18 @@
+{
+ "id": "home-run-retire-scans-blobs-on-main-thread",
+ "title": "Retiring a Home background run deleted its transcript and then scanned every row that can reference a blob for unreferenced blobs, on the main thread: 16 of 17 main-thread stalls in a day (71.8 s, 2.5 to 7.4 s each) on a 1.45 GB state database. A session event's blob was also stored outside the transaction that references it, so a cleanup in between could delete a blob that was about to be referenced",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-21: HomeRunBlobCleanupXCTests pass (2 tests). Negative controls seen: with deleteSession pruning inline again, the retire test fails (the blob is gone when the retire returns); with the session-event blob stored before its transaction again, the race test fails 3 assertions (the cleanup deletes 1 blob and the referenced blob no longer loads)."
+ },
+ "obligations": [
+  "suite-home-run-blob-cleanup-off-main",
+  "contract-home-run-blob-prune-deferred"
+ ]
+}

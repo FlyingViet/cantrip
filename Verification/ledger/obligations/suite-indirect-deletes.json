@@ -1,0 +1,6 @@
+{
+ "id": "suite-indirect-deletes",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "make test-agent-policy: the real policy denies 32 deletes outside the tab's folder that reach rm through xargs, a loop, a variable, find or a script file, or whose target can't be known, 10 where a function or a variable hides the target or the program, and 33 behind arrays, braces, escapes, combined flags or a script it can't read, and allows 49 commands that delete inside or not at all; negative control: judged by the paths in the command alone, as before, 31 of the 32 run"
+}

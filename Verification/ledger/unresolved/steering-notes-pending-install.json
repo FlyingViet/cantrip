@@ -1,0 +1,8 @@
+{
+ "id": "steering-notes-pending-install",
+ "entry": "steering-notes-lost-at-checkpoint",
+ "kind": "external wait",
+ "summary": "The installed host still drops a steering note that arrives while a checkpoint is being written.",
+ "evidence": "2026-12-23: not in an installed build yet.",
+ "closes_when": "After an install, a real steering note shows in cantrip tab read with whether it was read, and in the next checkpoint's context."
+}

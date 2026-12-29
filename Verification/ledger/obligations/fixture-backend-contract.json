@@ -1,0 +1,6 @@
+{
+ "id": "fixture-backend-contract",
+ "tier": "REPLAY FIXTURE",
+ "exercises": "real-code",
+ "summary": "what the real Copilot, Claude Code, Codex, Antigravity and Local Model adapters made of the 18 cases, as BackendContractXCTests recorded it, judged again by an independent reference; the 15 outcomes the adapters gave before their fixes, put back one at a time, are each rejected"
+}

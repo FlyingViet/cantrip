@@ -1,0 +1,8 @@
+{
+ "id": "antigravity-exit-without-result-was-success-pending-install",
+ "entry": "antigravity-exit-without-result-was-success",
+ "kind": "external wait",
+ "summary": "The installed host still ends such a turn as finished.",
+ "evidence": "2026-12-23: not in an installed build yet.",
+ "closes_when": "After an install, a run that ends early shows as failed."
+}

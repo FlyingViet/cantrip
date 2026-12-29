@@ -33,7 +33,7 @@ verify:
 	@PYTHONDONTWRITEBYTECODE=1 python3 Scripts/cantrip-verify $(VERIFY_ARGS)
 
 # The cumulative verification gate (Verification/README.md): every obligation in
-# Verification/ledger.json, stamped to a fingerprint of the sources. GATE_ARGS=--ledger prints the ledger.
+# Verification/ledger/, stamped to a fingerprint of the sources. GATE_ARGS=--ledger prints the ledger.
 verify-gate:
 	@PYTHONDONTWRITEBYTECODE=1 python3 Scripts/verify-gate $(GATE_ARGS)
 

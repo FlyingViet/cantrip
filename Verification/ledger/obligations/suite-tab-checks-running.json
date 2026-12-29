@@ -1,0 +1,6 @@
+{
+ "id": "suite-tab-checks-running",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "TabChecksXCTests: on a real repository, a child's pre-merge gate marks the child and the parent whose queue it holds as Checks running while it runs, clears on failure and on a pass, a retry's card shows the running state instead of the failure it replaces, and a relaunch drops a stale running line"
+}

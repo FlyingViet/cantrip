@@ -1,0 +1,7 @@
+{
+ "id": "suite-engine-start-off-main",
+ "classes": [
+  "EngineStartXCTests"
+ ],
+ "what": "the window app's engine start runs off the main thread, one at a time, and an accepted kickstart is not a success until an engine appears"
+}

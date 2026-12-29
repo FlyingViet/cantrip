@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-tools-two-devices",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterToolsTwoDevicesXCTests: two hosts as two processes: a session on the second device calls a tool server that only the main device has, with no file, command or sign-in there; a hidden, denied or approval-only tool, a switched-off backend and private or per-device servers are refused and never run; a secret the server says never reaches the other device; both devices share one process; a changed credential reaches a session that is already open; what any project's rules deny is refused; an unreachable main device is a clear error. Seen failing with the main device's refusal off (the refused tools ran) with its redaction off (the secret arrived), with a line that ignores a changed credential, and with project rules left out"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "linux-member-build-pending-install",
+ "entry": "linux-member-reports-no-build",
+ "kind": "external wait",
+ "summary": "No running member reports its build yet.",
+ "evidence": "2026-12-24: not in an image in use yet.",
+ "closes_when": "cantrip cluster status --json shows a build for the Linux member after its next update."
+}

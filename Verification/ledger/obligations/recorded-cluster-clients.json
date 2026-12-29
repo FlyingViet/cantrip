@@ -1,0 +1,6 @@
+{
+ "id": "recorded-cluster-clients",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "the Windows host's cluster suites and the Apple clients' approvals: a finished pass of ios-tests and mac-home-tests and windows-tests for these very client sources"
+}

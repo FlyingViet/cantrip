@@ -1,0 +1,17 @@
+{
+ "id": "contract-voice-food-cannot-order",
+ "summary": "a voice call itself runs only the Uber Eats search, menu, add-to-cart and cart tools; ordering goes to Cantrip",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/VoiceDisplay/VoiceFood.swift",
+   "snippets": [
+    "var tool: String { switch self { case .search: \"uber_eats_search\" case .menu: \"uber_eats_menu\" case .add: \"uber_eats_add_to_cart\" case .cart: \"uber_eats_cart\" } }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/VoiceDisplay/VoiceFood.swift",
+  "old": "case .cart: \"uber_eats_cart\"",
+  "new": "case .cart: \"uber_eats_place_order\""
+ }
+}

@@ -1,0 +1,8 @@
+{
+ "id": "home-copy-rolled-back-storage-member",
+ "entry": "home-lost-at-a-takeover",
+ "kind": "open gap",
+ "summary": "A storage-only member put back to an older state of itself can offer an old copy, and a new main device can't tell if nobody else has a newer one.",
+ "evidence": "2026-12-29: read in HomeCopyRescue; copies are compared with each other only.",
+ "closes_when": "The cluster's records name the newest copy."
+}

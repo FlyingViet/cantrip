@@ -1,0 +1,6 @@
+{
+ "id": "diff-firewall-exit-status",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real gate refuses a personal agent every command labelled as able to reach another project and none labelled as only using an exit status; the rule before refuses those too, and one that ignores $? would let a path be finished with it"
+}

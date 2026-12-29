@@ -1,0 +1,6 @@
+{
+ "id": "suite-process-input",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ProcessRunnerInputXCTests: twice as many commands as cores, started together on the shared worker threads, each get their input; an input larger than a pipe arrives whole, and one that is never read harms nothing"
+}

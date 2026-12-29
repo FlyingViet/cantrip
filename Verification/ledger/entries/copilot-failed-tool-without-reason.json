@@ -1,0 +1,18 @@
+{
+ "id": "copilot-failed-tool-without-reason",
+ "title": "A Copilot tool call that failed before it had a result showed no reason: the SDK puts it only in `error.message`",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Copilot tool.fails: the output is nil, without \"No such file\" (57 of 57 saved real failures had this shape). On the fixed code the case passes."
+ },
+ "obligations": [
+  "fixture-backend-contract",
+  "suite-backend-contract"
+ ]
+}

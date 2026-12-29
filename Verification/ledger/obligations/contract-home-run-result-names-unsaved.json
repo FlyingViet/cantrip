@@ -1,0 +1,6 @@
+{
+ "id": "contract-home-run-result-names-unsaved",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a finished Home run hands what it did not save to both saved results, apart from the model's own summary"
+}

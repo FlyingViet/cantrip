@@ -1,0 +1,18 @@
+{
+ "id": "deploy-holds",
+ "title": "Cantrip installed a staged build or restarted as soon as no tab was busy, whatever else depended on the running build: a multi-day measurement of this build or a benchmark on the fleet could be cut short by an install. A wait (cantrip schedule wait --hold-deploys), an exclusive fleet lease, a protected process on a fleet Mac or a saved hold (cantrip deploy-hold) now keeps installs and restarts away until it ends (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
+  "clients": "n/a",
+  "evidence": "2026-12-20: in no installed host build yet; the running host does not read deploy holds. DeployHoldXCTests 6/6 pass. Negative controls seen against deliberately broken code: with the update watcher ignoring the hold, testTheUpdateWatcherCountsNoIdleCheckUnderAHold counts 2 and 3 idle checks where 0 are expected; with a wait's flag ignored, testOnlyDeclaredHoldsHoldDeploys finds the lease alone. Removing only evaluatePending's own hold check was not caught: a --when-idle restart is still held through the busy list, which names the hold. Closed deploy-holds-pending-install, 2026-12-23: cantrip status on the installed host: 'Update v1.1.46-11-gf3b8baa0 has waited since 2026-12-23T11:37:01Z to install ... deploy hold ... running on studio'. The install before it, in Cantrip.log on 2026-12-22 (PT): 21:37:01 held by a deploy hold, 21:37:36.690 'deploy-hold: clear; installs may go ahead' (written when no hold is left), 21:37:41.178 restarting in place, then launch of v1.1.45-14-g1b839918. The host that did it, a721f8cf, contains e8e2520f."
+ },
+ "obligations": [
+  "suite-deploy-holds",
+  "contract-deploy-holds-keep-installs-away"
+ ]
+}

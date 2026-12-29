@@ -1,0 +1,46 @@
+{
+ "id": "contract-watcher-confirms-engine",
+ "summary": "the crash watcher and the window app check that the engine came back, and register its agent again when it didn't",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/CrashRecovery.swift",
+   "snippets": [
+    "if marker.headless == true {",
+    "recoverHeadless(exited, marker.bundlePath)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/main.swift",
+   "snippets": [
+    "CrashRecovery.runWatcher(markerPath:",
+    "EngineRecovery.run(exited: exited, environment: BackgroundEngine.watcherEnvironment(exited: exited, bundlePath: bundlePath))",
+    "if CommandLine.arguments.dropFirst().first == BackgroundEngine.repairArgument {",
+    "print(BackgroundEngine.repairRegistration())"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/BackgroundEngine.swift",
+   "snippets": [
+    "guard ProcessInfo.processInfo.environment[\"CFFIXED_USER_HOME\"] == nil else {",
+    "launchctl([\"bootout\", target])",
+    "try service.unregister()",
+    "try service.register()"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/ClientApp.swift",
+   "snippets": [
+    "engineDownSince = engineDownSince ?? Date()",
+    "startEngineIfDue()",
+    "repairEngineIfDue()",
+    "EngineRecovery.appRepairDue(",
+    "BackgroundEngine.repairRegistration()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CrashRecovery.swift",
+  "old": "recoverHeadless(exited, marker.bundlePath)",
+  "new": "appendLog(\"recovery: headless host exited; its supervisor restarts it\")"
+ }
+}

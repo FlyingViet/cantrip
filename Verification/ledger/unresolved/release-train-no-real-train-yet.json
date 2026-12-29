@@ -1,0 +1,8 @@
+{
+ "id": "release-train-no-real-train-yet",
+ "entry": "release-train",
+ "kind": "missing proof",
+ "summary": "No train has run on real child tabs: the host that has it is not installed, and a Mac runs trains only once it trusts the repository's config (cantrip train trust). Unseen on a real host: a child's tab receiving its failing output and boarding again, a train of children from different parents, a relaunch in the middle of a train, and the full swift test and build on the train's own checkout. A flaky combined check blames a child that did not cause it; the train does not re-run a failed check to get a pass.",
+ "evidence": "2026-12-20: ReleaseTrainXCTests and ChildTabTrainXCTests on synthetic repositories with the real gate engine and coordinator. Pending install.",
+ "closes_when": "On an installed host, cantrip train status shows a train that carried two or more real child tabs with one build, and their cards show merged."
+}

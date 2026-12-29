@@ -1,0 +1,6 @@
+{
+ "id": "suite-firewall-exit-status",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "FirewallExitStatusXCTests, through the real rule library, agent store and gate: printing or keeping $? runs for a personal agent; a path into another project, one finished with $?, $$? and an unknown variable stay refused; negative controls: the code before refuses the harmless ones, and dropping the digits lets app$? through"
+}

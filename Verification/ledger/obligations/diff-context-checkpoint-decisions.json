@@ -1,0 +1,6 @@
+{
+ "id": "diff-context-checkpoint-decisions",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "for 2,700 segments (tool calls, context, input tokens and wall time under three policies) the real ContextCheckpointPolicy.due names the reason the reference names: the context ceiling after the minimum of tool calls, the three backstops only above the floor"
+}

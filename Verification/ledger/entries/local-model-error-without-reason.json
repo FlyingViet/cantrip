@@ -1,0 +1,18 @@
+{
+ "id": "local-model-error-without-reason",
+ "title": "A refusal from the local server showed only its HTTP status, not what the server said",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Local Model error.refused: the failure is \"Server returned HTTP 404\", without \"no-such-model\". On the fixed code the case passes."
+ },
+ "obligations": [
+  "fixture-backend-contract",
+  "suite-backend-contract"
+ ]
+}

@@ -1,0 +1,8 @@
+{
+ "id": "temporary-folder-sweep-pending-install",
+ "entry": "temporary-folder-never-swept",
+ "kind": "external wait",
+ "summary": "No installed host has the sweep yet.",
+ "evidence": "2026-12-28: not in an installed build.",
+ "closes_when": "Three days after an install, the Mac's temporary folder holds no tmp.* or cantrip-verify-home-* folder older than 24 hours."
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-store-asks-again-only-what-wrote-nothing",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "both hosts ask the store again after the same three refusals of a hand-over, which wrote nothing, and never after one that may have; both tests check that"
+}

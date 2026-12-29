@@ -1,0 +1,6 @@
+{
+ "id": "contract-sse-no-gapped-replay",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "catchUpLocked replays from the ring only when the ring's floor is at or before the cursor"
+}

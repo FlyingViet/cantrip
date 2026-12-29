@@ -1,0 +1,8 @@
+{
+ "id": "suite-answer-displays",
+ "classes": [
+  "AnswerDisplayXCTests",
+  "VoiceDisplayRelayXCTests"
+ ],
+ "what": "an answer handed back from Cantrip is drawn whole with its groups, links and map, says nothing the answer didn't, keeps only links and card values a tool returned, needs no code for a new kind of answer, and reaches Familiar's chat but never to or from a private one; work from a Familiar call runs in Familiar's chat and not in Cantrip Home"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-near-me-place",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "NearMeTextXCTests and UberEatsCardAddressXCTests: a typed near-me ask from a phone that shares no location tells the model to ask or offer sharing and doesn't contain the Mac's city, a stated place is told to win over the phone's, and an Uber Eats card names its delivery address or isn't shown"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-transcript-recycled-row-reset",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a recycled transcript cell drops the previous row's content before measuring"
+}

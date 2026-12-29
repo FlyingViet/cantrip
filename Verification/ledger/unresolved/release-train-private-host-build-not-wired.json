@@ -1,0 +1,8 @@
+{
+ "id": "release-train-private-host-build-not-wired",
+ "entry": "release-train",
+ "kind": "open gap",
+ "summary": "On a Mac whose host is built from another branch than the one children push to (a signed build with private changes), the repository's own build and install must not run. Such a Mac names its own build and install commands in release-train-local.json; until it does, with an entry that names neither, trains there merge and verify but build and install nothing, and installs stay a manual step.",
+ "evidence": "2026-12-20: testNoTrainWithoutATrustedConfigOnTheTarget covers the entry with neither command (the repository's build does not run). No real private build command has been run by a train.",
+ "closes_when": "A Mac with its own host build has a build and an install command in release-train-local.json, and cantrip train status shows a train's build installed by it after a deploy hold ended."
+}

@@ -1,0 +1,25 @@
+{
+ "id": "contract-action-card-dialog-off-main",
+ "summary": "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ActionBroker.swift",
+   "snippets": [
+    "DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: prompt(card)) }",
+    "var presencePrompt: @Sendable (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteActionBrokerRoutes.swift",
+   "snippets": [
+    "} else if body[\"confirm\"] as? String == \"mac\" {",
+    "\"code\": \"needs-proof\""
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ActionBroker.swift",
+  "old": "DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: prompt(card)) }",
+  "new": "done.resume(returning: prompt(card))"
+ }
+}

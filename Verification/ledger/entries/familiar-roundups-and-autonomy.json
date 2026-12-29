@@ -1,0 +1,18 @@
+{
+ "id": "familiar-roundups-and-autonomy",
+ "title": "Familiar must notify at most 3 times a day per island, never from 10 PM to 8 AM, put held notes into Pip's 8 AM round-up, and keep each bot's autonomy (behaviour change: round-ups)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-19: FamiliarRoundUps holds what can't notify and runs the 8 AM (one notification) and 10 PM (in the app only) round-ups on HomeSuggestions' own quiet hours and daily budget. Negative controls seen: with held notes dropped from the morning round-up two FamiliarRoundUpXCTests fail and 9 recorded decisions disagree with the reference; with the quiet-hours check removed from the budget two tests fail and 19 decisions disagree. Committed on the familiar-island branch; in no installed build yet."
+ },
+ "obligations": [
+  "diff-familiar-roundup-decisions",
+  "suite-familiar-roundups"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "id": "suite-relay-identity-regressions",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "MCPRelayBackendIdentityXCTests"
+}

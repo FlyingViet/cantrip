@@ -1,0 +1,7 @@
+{
+ "id": "suite-familiar-hands-off-to-cantrip",
+ "classes": [
+  "SpecialistAgentsXCTests"
+ ],
+ "what": "Familiar hands work to Cantrip: it runs in Cantrip Home and only Cantrip's answer reports back to Familiar; Familiar still can't hand work to a project tab or a coding agent directly"
+}

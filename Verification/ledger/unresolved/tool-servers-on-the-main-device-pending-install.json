@@ -1,0 +1,8 @@
+{
+ "id": "tool-servers-on-the-main-device-pending-install",
+ "entry": "tool-servers-per-device-and-session",
+ "kind": "external wait",
+ "summary": "No installed host serves its tool servers to other devices yet.",
+ "evidence": "2026-12-29: not in an installed build.",
+ "closes_when": "After an install on both devices, an agent on the second one calls a tool that is signed in only on the main device."
+}

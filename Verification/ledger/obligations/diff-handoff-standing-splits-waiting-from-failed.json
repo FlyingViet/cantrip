@@ -1,0 +1,6 @@
+{
+ "id": "diff-handoff-standing-splits-waiting-from-failed",
+ "tier": "DIFFERENTIAL",
+ "exercises": "real-code",
+ "summary": "the real CantripHomeProvedLater, over 154 handoffs (every done-now state, waiting reason and set of later proofs), counts and labels each as the reference does: a miss on what the tab could prove is failed, an open later proof is waiting on its kind, and first try counts done-now verdicts only"
+}

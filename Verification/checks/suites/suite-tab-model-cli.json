@@ -1,0 +1,7 @@
+{
+ "id": "suite-tab-model-cli",
+ "classes": [
+  "TabModelCLIXCTests"
+ ],
+ "what": "cantrip tab model reads and sets a tab's model through the real CLI socket and HostControl with no pairing token: pin, tier and default, revision-checked, unknown models and backends refused, another tab refused; re-saving an inherited model keeps it inherited and the wire selection has no new keys"
+}

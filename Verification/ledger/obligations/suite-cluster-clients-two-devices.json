@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-clients-two-devices",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterClientsTwoDevicesXCTests, two real hosts over HTTP: a client signs in on both with its own key; its removal ends its open stream and its passes on both, while another client's stream goes on; its request for a tab on the other host is taken there with its name, and refused without one, with an unknown one and after its removal"
+}

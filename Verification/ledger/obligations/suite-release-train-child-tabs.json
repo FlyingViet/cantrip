@@ -1,0 +1,6 @@
+{
+ "id": "suite-release-train-child-tabs",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ChildTabTrainXCTests: on the real ChildTabCoordinator and store, three finished children that push to origin/main board one train (one combined check, one build); the two good ones' records end merged and the third returned with the failing test in its status line and the failing output kept for its tab; while a deploy hold is active the install is not called and the merged cards say what it waits for, and it is called once when the hold ends, a build that waits being saved for a relaunch; a retry of the returned child with its branch unchanged runs no train; after a fix on its branch it ships with the next train; with no trusted config on the target nothing is checked, built or pushed by a train; this Mac's own config with neither build nor install merges without building; a target that fails by itself is not checked again until it moves; the repository's own .cantrip/release-train.json decodes and its commands resolve"
+}

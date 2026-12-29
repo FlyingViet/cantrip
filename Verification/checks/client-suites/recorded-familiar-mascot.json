@@ -1,0 +1,9 @@
+{
+ "id": "recorded-familiar-mascot",
+ "what": "Familiar's mascot moves with the voice and holds still with Reduce Motion",
+ "needs": {
+  "familiar-tests": [
+   "FamiliarVoiceMascotTests"
+  ]
+ }
+}

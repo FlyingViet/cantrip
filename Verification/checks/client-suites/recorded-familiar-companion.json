@@ -1,0 +1,9 @@
+{
+ "id": "recorded-familiar-companion",
+ "what": "approval outcomes, redaction, dashboard tiles and the Home status line",
+ "needs": {
+  "familiar-tests": [
+   "FamiliarCompanionTests"
+  ]
+ }
+}

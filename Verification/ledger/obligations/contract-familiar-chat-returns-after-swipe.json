@@ -1,0 +1,6 @@
+{
+ "id": "contract-familiar-chat-returns-after-swipe",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a finished swipe back puts its page back once closed (Familiar's chat stays mounted), and an empty chat always has a stand-in"
+}

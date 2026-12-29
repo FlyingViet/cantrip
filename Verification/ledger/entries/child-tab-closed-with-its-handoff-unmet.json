@@ -1,0 +1,18 @@
+{
+ "id": "child-tab-closed-with-its-handoff-unmet",
+ "title": "A child tab with nothing to merge closed seconds after its turn, before its handoff was graded, so work whose Done when wasn't met lost its tab and context",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24, host log: child-tabs -> noChanges 06:35:33, its handoff's Done when unchecked 06:35:43. Broken implementation, caught: with no reason ever found to stay open, testAChildWithNothingToMergeStaysOpenUntilItsHandoffIsMet fails (closed with its handoff not met), while the tests for a met handoff and for nothing open pass; with it, 8 of 8 pass."
+ },
+ "obligations": [
+  "suite-child-tab-keeps-open",
+  "contract-child-tab-keeps-open-for-handoff"
+ ]
+}

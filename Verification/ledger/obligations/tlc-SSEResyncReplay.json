@@ -1,0 +1,6 @@
+{
+ "id": "tlc-SSEResyncReplay",
+ "tier": "MODEL CHECKED",
+ "exercises": "model",
+ "summary": "TLC: no lost or duplicated SSE events at any client lag, ring size or reconnect order in the model"
+}

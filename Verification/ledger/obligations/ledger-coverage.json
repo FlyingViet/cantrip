@@ -1,0 +1,6 @@
+{
+ "id": "ledger-coverage",
+ "tier": "GOVERNANCE",
+ "exercises": "ledger",
+ "summary": "every ledger obligation ran and passed, fixed entries keep real-code coverage, nothing was dropped since the last commit"
+}

@@ -1,0 +1,6 @@
+{
+ "id": "contract-sidebar-rows-cheap-per-pass",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "formatWaitDeadline and the spoken age use shared formatters; the Duo sidebar and tab drawer work out the shown order once per pass; the Mac tab row and the Duo row label are equatable on what they show"
+}

@@ -1,0 +1,47 @@
+{
+ "id": "contract-upcoming-reads-off-main",
+ "summary": "Home's Upcoming route, cantrip schedule and the 15 s timer read ps and launchd through HomeUpcoming.prepared, and both commands run with a timeout",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift",
+   "snippets": [
+    "func handleHomeUpcoming(",
+    "upcoming.prepared { list() }",
+    "upcoming.prepared(changing: id) { [self] in",
+    "upcoming.prepared { list(message: message) }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CLIServer.swift",
+   "snippets": [
+    "if verifiedObj[\"command\"] as? String == \"schedule\" {",
+    "HomeUpcoming.shared.prepared(forCLI: verifiedObj) {"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/HomeUpcoming.swift",
+   "snippets": [
+    "MainActor.assumeIsolated { self?.timerFired() }",
+    "machine.prepared(reads: [], fresh: [.processes], now: now) { [weak self] in self?.tick() }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/MacLaunchJobs.swift",
+   "snippets": [
+    "ProcessRunner.run(executable, arguments, errorOutput: .merge, timeout: timeout, killAfter: 1)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/UpcomingMachineReads.swift",
+   "snippets": [
+    "ProcessRunner.run(executable, arguments, errorOutput: .discard, timeout: timeout, killAfter: 1)",
+    "queue.async {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift",
+  "old": "upcoming.prepared { list() }",
+  "new": "list()"
+ }
+}

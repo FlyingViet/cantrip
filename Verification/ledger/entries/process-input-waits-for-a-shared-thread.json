@@ -1,0 +1,17 @@
+{
+ "id": "process-input-waits-for-a-shared-thread",
+ "title": "A command that reads its input hung until its timeout when every shared worker thread was waiting for such a command: the input was written from one of those threads",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-24, GitHub run 51679531780 (3 cores): a sample of the silent process shows all three utility threads inside ProcessRunner.run (git cat-file and git add), and its log ends 'git cat-file failed status=15 timedOut=true' and the same for git add after 120 s. Reproduced on 10 cores: with the write on the global queue, 11 of 20 commands time out in testCommandsGetTheirInputWhileEveryWorkerThreadWaitsForOne; with a thread of its own none does (0.007 s)."
+ },
+ "obligations": [
+  "suite-process-input"
+ ]
+}

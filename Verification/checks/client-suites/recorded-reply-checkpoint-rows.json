@@ -1,0 +1,14 @@
+{
+ "id": "recorded-reply-checkpoint-rows",
+ "what": "the iPhone and Windows splitters give the shared recorded rows",
+ "needs": {
+  "ios-tests": [
+   "CantripReplyCheckpointsTests",
+   "CantripWorkNotesTests"
+  ],
+  "windows-tests": [
+   "tests/reply-checkpoints.test.ts",
+   "tests/work-notes.test.ts"
+  ]
+ }
+}
