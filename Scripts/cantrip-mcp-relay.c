@@ -1,4 +1,4 @@
-// cantrip-mcp-relay NAME [--backend KIND] [--tab ID]: the native twin of Scripts/cantrip-mcp.
+// cantrip-mcp-relay NAME [--backend KIND] [--tab ID] [-- COMMAND ARGS...]: the native twin of Scripts/cantrip-mcp.
 //
 // Every backend session starts one stdio process per relayed MCP server, so this relay runs many
 // times at once (16 servers in each tab). The Python script costs about 8 MB of memory per copy;
@@ -8,6 +8,8 @@
 //
 // When Cantrip isn't running it runs the Python script beside it (Contents/Resources/bin), which
 // answers every request with a visible error instead of hanging.
+// With a COMMAND (a local server every session shares), it runs that instead: also when Cantrip
+// answers that it can't share the server with this session, or not within 10 seconds.
 // Built by Scripts/assemble-app.sh into Contents/Resources/bin; MCPBackendConfig.relayScript
 // prefers it to the script when it's there.
 #include <errno.h>
@@ -25,6 +27,7 @@
 
 static const char *option(int argc, char **argv, const char *name) {
     for (int i = 2; i + 1 < argc; i++) {
+        if (strcmp(argv[i], "--") == 0) return NULL;
         if (strcmp(argv[i], name) == 0) return argv[i + 1];
     }
     return NULL;
@@ -86,14 +89,53 @@ static void run_script(char **argv) {
     _exit(1);
 }
 
+// The server's own command after `--`, or NULL.
+static char **own_command(int argc, char **argv) {
+    for (int i = 2; i + 1 < argc; i++) {
+        if (strcmp(argv[i], "--") == 0) return argv + i + 1;
+    }
+    return NULL;
+}
+
+static void run_here(char **argv, char **command) {
+    signal(SIGPIPE, SIG_DFL);
+    execvp(command[0], command);
+    run_script(argv); // It couldn't start: the script says so for every request.
+}
+
+// Whether Cantrip takes this session: its first line, within 10 seconds, read a byte at a time so
+// that none of what follows is lost.
+static int serves(int connection) {
+    char line[200];
+    size_t used = 0;
+    time_t started = time(NULL);
+    while (used + 1 < sizeof line) {
+        long left = 10000 - (long)(time(NULL) - started) * 1000;
+        struct pollfd fd = {connection, POLLIN, 0};
+        int ready = left > 0 ? poll(&fd, 1, (int)left) : 0;
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) return 0;
+        ssize_t count = read(connection, line + used, 1);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return 0;
+        if (line[used] == '\n') {
+            line[used] = 0;
+            return strcmp(line, "{\"cantripRelay\": \"shared\"}") == 0;
+        }
+        used++;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2 || argv[1][0] == '-') {
-        fputs("usage: cantrip-mcp-relay NAME [--backend KIND] [--tab ID]\n", stderr);
+        fputs("usage: cantrip-mcp-relay NAME [--backend KIND] [--tab ID] [-- COMMAND ARGS...]\n", stderr);
         return 2;
     }
     const char *backend = option(argc, argv, "--backend");
     const char *tab = option(argc, argv, "--tab");
     if (!tab) tab = getenv("CANTRIP_TAB_ID");
+    char **command = own_command(argc, argv);
 
     struct sockaddr_un address = {0};
     address.sun_family = AF_UNIX;
@@ -101,6 +143,7 @@ int main(int argc, char **argv) {
     int connection = socket(AF_UNIX, SOCK_STREAM, 0);
     if (connection < 0 || connect(connection, (struct sockaddr *)&address, sizeof address) != 0) {
         if (connection >= 0) close(connection);
+        if (command) run_here(argv, command);
         run_script(argv);
     }
     signal(SIGPIPE, SIG_IGN);
@@ -114,9 +157,14 @@ int main(int argc, char **argv) {
     if (used >= 0) used = json_escape(hello, used, capacity, backend ? backend : "");
     used = append(hello, used, capacity, "\", \"tab\": \"");
     if (used >= 0) used = json_escape(hello, used, capacity, tab ? tab : "");
-    used = append(hello, used, capacity, "\"}\n");
+    used = append(hello, used, capacity, command ? "\", \"fallback\": true}\n" : "\"}\n");
     if (used < 0) { fputs("cantrip-mcp-relay: arguments too long\n", stderr); return 2; }
-    if (write_all(connection, hello, (size_t)used) != 0) return 1;
+    int sent = write_all(connection, hello, (size_t)used) == 0;
+    if (command && (!sent || !serves(connection))) {
+        close(connection);
+        run_here(argv, command);
+    }
+    if (!sent) return 1;
 
     static char buffer[65536];
     int input_open = 1;

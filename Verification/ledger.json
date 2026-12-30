@@ -276,6 +276,8 @@
   "suite-cluster-memory": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterMemoryXCTests: the memory of the agents' programs is measured by footprint and compared per working tab; fewer busy tabs, a gap, part of a day or any swap is never a goal met, and one device measures nothing"},
   "suite-cluster-services": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterServicesXCTests: the service choices, reasons and registries equal the Windows host's fixture, and 20,000 random clusters place no simulator, signing or private service on a device that can't have it; negative control: a chooser without the requirements misplaces thousands"},
   "suite-cluster-services-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterServicesTwoDevicesXCTests: two hosts as two processes: a drain moves three services within 60 seconds at the same address with the same data and never two copies at once, a hung device's services start elsewhere only after it lost them, and a service nobody can run says so and starts nowhere"},
+  "suite-cluster-tools-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterToolsTwoDevicesXCTests: two hosts as two processes: a session on the second device calls a tool server that only the main device has, with no file, command or sign-in there; a hidden, denied or approval-only tool, a switched-off backend and private or per-device servers are refused and never run; a secret the server says never reaches the other device; both devices share one process; a changed credential reaches a session that is already open; what any project's rules deny is refused; an unreachable main device is a clear error. Seen failing with the main device's refusal off (the refused tools ran) with its redaction off (the secret arrived), with a line that ignores a changed credential, and with project rules left out"},
+  "suite-mcp-shared-process": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MCPSharedProcessXCTests: six sessions of one local tool server use one process on a cluster's device and six without a cluster; each answer goes to the session that asked, a server that stops is reported and started again, a one-caller server takes calls in turn, and private or per-device servers are never shared"},
   "suite-cluster-web-settings": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWebSettingsXCTests: the browser draws the shared Devices page, each service with its own page and live buttons, approvals locked"},
   "suite-cluster-upgrade": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterUpgradeXCTests: the rollout's steps equal the Windows host's fixture, a Linux member that has the build says so and is no proof for a Mac, no voter restarts without a majority left, the approval has to be signed, and a device hears how an earlier or stopped rollout ended; negative control: without the majority check two tests fail"},
   "suite-cluster-upgrade-rollout": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterUpgradeRolloutXCTests: three hosts with real app bundles: no turn lost, held device skipped until the hold lifts, bad builds stop at the first device, which goes back by itself, and stopping leaves the owner's staged update in place, unless the device runs a newer build by then; negative controls: ignoring turns, the guard or holds fails their tests"},
@@ -312,6 +314,7 @@
   "contract-two-device-sleep-between-steps": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the test of a device that falls asleep stops it only when all the steps it may do are done and copied, never while it asks for the next one"},
   "contract-tests-ignore-earlier-tests-tabs": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "tests that count what Home was told, or what holds a restart, start without the conversations and tabs that earlier tests of the same process saved"},
   "contract-ci-two-device-job": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the tests with a second device in a process of its own have a CI job of their own: what the host job skips is exactly what that job runs, from one list"},
+  "contract-cluster-tools-checked-before-run": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the main device checks scope and policy itself before a member's tool call reaches a server, and takes the server's credentials out of every answer"},
   "suite-cluster-pake": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterPAKEXCTests: CPace reproduces the CFRG draft's vectors and, after the key, the Windows host's proofs and sealed messages; negative controls: a wrong code, another context, swapped labels, a reflected or replayed message, points of small order"},
   "suite-cluster-adoption": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterAdoptionXCTests: the adoption protocol without a network: limits on wrong codes, one guess at a time, an edited offer, invitation or key refused, only the same subnet local, bounded frames, no code in the hello; each refusal beside an accepted run"},
   "suite-cluster-adoption-host": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterAdoptionHostXCTests: a device is found locally, adopted with the right code and listed; refused, each beside its accepted twin: a wrong code, two devices that don't share a network (at both ends), a device in a cluster, one that left before its owner allows it, an agent, an unreachable main device, and an admission by a key that did not prove the code; the new device's owner confirms before its code shows, no screen capture shows that window, and silent peers and abandoned joins stop counting; a paired iPhone on another network is set up first, adopts, approves a join and gets a new device's code sealed for it, an unproven or later phone waits for the Mac, the code is in no log, settings answer, notice or capture, and an offer stops from anywhere and after 15 minutes"},
@@ -334,6 +337,26 @@
    "contract-claude-home-context-signals": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for another session goes in full"}
  },
  "entries": [
+  {
+   "id": "tool-servers-per-device-and-session",
+   "title": "Every device of a cluster needed its own copy of a tool server and its own sign-in, and every session ran its own process of it",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-29, one computer, two processes with their own homes: a session on the second device got the main device's answer with no server file, command or sign-in there. Six sessions of one local server: 6 processes before, 1 after. Broken implementations, caught: without the main device's refusal a hidden tool and one that needs an approval ran for the other device (5 failures); without the redaction the secret was in what the other device received (3 failures)."
+   },
+   "obligations": [
+    "suite-cluster-tools-two-devices",
+    "suite-mcp-shared-process",
+    "contract-cluster-tools-checked-before-run",
+    "contract-ci-two-device-job"
+   ]
+  },
   {
    "id": "tests-leave-temporary-homes",
    "title": "Test runs and the gate left their temporary homes in the user's temporary folder after an interruption or a kill, and when a test outlived its shell and wrote the removed home again",
@@ -2447,6 +2470,8 @@
   }
  ],
  "unresolved_failures": [
+  {"id": "tool-servers-on-the-main-device-pending-install", "entry": "tool-servers-per-device-and-session", "kind": "external wait", "summary": "No installed host serves its tool servers to other devices yet.", "evidence": "2026-12-29: not in an installed build.", "closes_when": "After an install on both devices, an agent on the second one calls a tool that is signed in only on the main device."},
+  {"id": "tool-servers-windows-member", "entry": "tool-servers-per-device-and-session", "kind": "open gap", "summary": "A Windows PC in a cluster doesn't call the main device's tool servers, serve its own or share one process between tabs.", "evidence": "2026-12-29: its bundle reader skips an entry without a command; docs/windows.md says so.", "closes_when": "The Windows host has the same route and tests."},
   {"id": "reply-voice-phonon-pending-install", "entry": "reply-voice-phonon", "kind": "external wait", "summary": "No installed client offers Phonon yet.", "evidence": "2026-12-29: not in an installed build.", "closes_when": "A TestFlight build and a Mac Home window with this change are installed."},
   {"id": "reply-voice-phonon-never-on-an-iphone", "entry": "reply-voice-phonon", "kind": "missing proof", "summary": "Phonon has run on a Mac and in the simulator only: its speed, first load and memory on an iPhone are unknown.", "evidence": "2026-12-29: docs/reply-voice-evaluation.md has the Mac's numbers.", "closes_when": "Replies are heard in Phonon on an iPhone, and the first load and the time to first sound there are written down."},
   {"id": "deletes-judged-by-words", "entry": "deletes-outside-missed-indirect-ones", "kind": "open gap", "summary": "The rule reads a command's words, so three kinds of delete outside the folder still run: in another language (python3 -c), through a link inside the folder, and of something the same agent first moved into its folder.", "evidence": "2026-12-28: a security read of the change named ln -s \"$HOME\" h && rm -rf h/x and mv ~/x ./junk && rm -rf junk; the rule compares path text and doesn't judge a move.", "closes_when": "The system itself limits where an agent's commands can write."},

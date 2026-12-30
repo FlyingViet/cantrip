@@ -195,6 +195,7 @@ final class HostServices {
         CodeModeHost.manager = manager
         LSPMCPHost.sessionManager = manager
         GitHubAutoHealCoordinator.shared.attach(manager: manager)
+        MCPShared.setClustered(ClusterSettings.isClustered)
         MCPHost.shared.start(remote: remoteControlServer, postsMacNotifications: postsMacNotifications)
         BackendStatusMonitor.shared.remote = remoteControlServer
         TabPin.begin()

@@ -23,11 +23,18 @@ final class MCPRelay: @unchecked Sendable {
         var backend: String?
         /// In-process host-only capability token (never written to disk or passed to child processes).
         var hostCapability: String? = nil
+        /// The connector can run the server itself, and waits to hear whether to (`MCPShared`).
+        var fallback = false
     }
 
     struct PeerAuthError: Error, Equatable {
         let message: String
+        /// Nothing said which tab this is, rather than something false: such a caller may run its own copy.
+        var isUnknown = false
     }
+
+    /// The first line to a connector that asked: the host serves it, or it runs the server itself.
+    static func fallbackLine(shared: Bool) -> Data { Data("{\"cantripRelay\": \"\(shared ? "shared" : "local")\"}".utf8) }
 
     struct VerifiedPeer: Equatable {
         var hello: Hello
@@ -58,6 +65,13 @@ final class MCPRelay: @unchecked Sendable {
         var bitwardenCoordinator: BitwardenSessionCoordinator = .shared
         /// A server needs signing in again (or the keychain is locked).
         var onSignInProblem: (String, String) -> Void = { _, _ in }
+        /// Whether one process serves every session of a local server, and those running now.
+        var isShared: (MCPServer) -> Bool = { MCPShared.isShared($0) }
+        var sharedProcesses: MCPSharedProcesses = .shared
+        /// A server on the cluster's main device, reached from here.
+        var headUpstream: (Hello, MCPServer, @escaping (Data) -> Void, @escaping (String) -> Void) -> Upstream = {
+            HeadServerUpstream(hello: $0, server: $1, deliver: $2, ended: $3)
+        }
         /// A server the host answers itself (code mode's `cantrip_code`), or nil for a real one.
         var builtIn: (Hello, @escaping (Data) -> Void) -> Upstream? = { _, _ in nil }
     }
@@ -257,11 +271,11 @@ final class MCPRelay: @unchecked Sendable {
                 || resolutionForTab(verifiedTabUUID, state.workdir).effectiveMode.isActive
             return .success(VerifiedPeer(hello: verified, sandboxed: effectiveSandbox, workdir: state.workdir))
         case .unverified:
-            return .failure(PeerAuthError(message: "MCP relay requires a verified Cantrip tab identity."))
+            return .failure(PeerAuthError(message: "MCP relay requires a verified Cantrip tab identity.", isUnknown: true))
         case .terminal:
             // Refuse unidentified external or double-forked/reparented callers fail-closed so a
             // sandboxed process cannot unset CANTRIP_TAB_ID, reparent to PID 1, and bypass tab policy.
-            return .failure(PeerAuthError(message: "MCP relay refuses unidentified external or reparented callers without a verified Cantrip tab identity."))
+            return .failure(PeerAuthError(message: "MCP relay refuses unidentified external or reparented callers without a verified Cantrip tab identity.", isUnknown: true))
         }
     }
 
@@ -275,7 +289,8 @@ final class MCPRelay: @unchecked Sendable {
         guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let server = object["server"] as? String, !server.isEmpty else { return nil }
         func text(_ key: String) -> String? { (object[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
-        return Hello(server: server, tab: text("tab"), backend: text("backend"), hostCapability: text("hostCapability"))
+        return Hello(server: server, tab: text("tab"), backend: text("backend"), hostCapability: text("hostCapability"),
+                     fallback: object["fallback"] as? Bool ?? false)
     }
 
     // MARK: - JSON-RPC helpers
@@ -405,7 +420,7 @@ final class MCPRelay: @unchecked Sendable {
             activeUpstream.finishInput()
             // Allow a brief grace window for half-closed clients to receive final stdout/HTTP replies,
             // then force-close the session & reap any lingering child process so FDs/children never leak.
-            let graceSeconds: TimeInterval = (activeUpstream is HTTPUpstream) ? 10.0 : 2.5
+            let graceSeconds: TimeInterval = (activeUpstream is HTTPUpstream || activeUpstream is HeadServerUpstream) ? 10.0 : 2.5
             let work = DispatchWorkItem { [weak self] in
                 self?.close()
             }
@@ -496,6 +511,8 @@ final class MCPRelay: @unchecked Sendable {
                     sandboxWorkdir = verified.workdir
                 case .failure(let error):
                     self.hello = parsedHello
+                    if parsedHello.fallback, error.isUnknown { return runsItself() }
+                    if parsedHello.fallback { send(MCPRelay.fallbackLine(shared: true)) }
                     refusal = error.message
                     // Names only (server, backend, tab), never a credential: so a refusal is visible in the log.
                     Log.write("mcp-relay: refused \(MCPRelay.logSafe(parsedHello.server)) for peer \(peerPID): \(MCPRelay.logSafe(error.message, limit: 240))")
@@ -505,7 +522,12 @@ final class MCPRelay: @unchecked Sendable {
                 effectiveHello = parsedHello
             }
             self.hello = effectiveHello
-            guard let server = relay.environment.server(effectiveHello.server) else {
+            let known = relay.environment.server(effectiveHello.server)
+            if effectiveHello.fallback {
+                if let known, sandboxedPeer || !relay.environment.isShared(known) { return runsItself() }
+                send(MCPRelay.fallbackLine(shared: true))
+            }
+            guard let server = known else {
                 refusal = "Cantrip has no MCP server called \(effectiveHello.server). See Settings > MCP Servers."
                 return
             }
@@ -523,13 +545,18 @@ final class MCPRelay: @unchecked Sendable {
             }
             do {
                 let created: Upstream
-                if server.isRemote {
+                if server.servedByHead {
+                    created = relay.environment.headUpstream(effectiveHello, server, deliver, failed)
+                } else if server.isRemote {
                     created = try HTTPUpstream(server: server, environment: relay.environment, deliver: deliver, ended: failed)
                 } else if BitwardenAutoUnlock.isBitwardenServer(name: server.name, isRemote: server.isRemote) {
                     created = BitwardenMCPUpstream(server: server, secrets: relay.environment.secrets,
                                                    coordinator: relay.environment.bitwardenCoordinator,
                                                    onSignInProblem: relay.environment.onSignInProblem,
                                                    deliver: deliver, ended: failed)
+                } else if relay.environment.isShared(server) {
+                    created = try relay.environment.sharedProcesses.attach(server, secrets: relay.environment.secrets,
+                                                                           deliver: deliver, ended: failed)
                 } else {
                     created = try ProcessUpstream(server: server, secrets: relay.environment.secrets,
                                                   deliver: deliver, ended: failed)
@@ -546,6 +573,12 @@ final class MCPRelay: @unchecked Sendable {
                     relay.environment.onSignInProblem(server.name, failure.localizedDescription)
                 }
             }
+        }
+
+        /// Tells the connector to start the server itself, as it would without sharing, and lets it go.
+        private func runsItself() {
+            send(MCPRelay.fallbackLine(shared: false))
+            writeQueue.async { [weak self] in self?.close() }
         }
 
         private func fromUpstream(_ message: Data) {

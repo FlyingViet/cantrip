@@ -310,7 +310,8 @@ cantrip mcp connect mobbin     # sign in to a remote server
   signed out, or the keychain is locked. Plain local servers keep their own
   command; one that runs on Python goes behind `Scripts/mcp-on-demand` on that
   same Python, so it starts only when a session first calls one of its tools
-  (backends start every listed server in every session).
+  (backends start every listed server in every session). On the main device of a
+  [cluster](cluster.md#tool-servers-there) one process of each local server serves all sessions.
 - **Connect** opens the server's sign-in page in the agent Chrome (the Mac's
   default browser if it isn't running). When the page asks to grant access,
   Settings > MCP Servers, the browser Remote, Cantrip Agent and Cantrip

@@ -314,6 +314,35 @@ final class ClusterSecondDevice: XCTestCase {
             ClusterSettings.refresh()
             return try FileManager.default.removeItem(at: file)
         }
+        // An agent session here calls a tool as every backend does: through this device's own relay, with the
+        // server list this device keeps. What came back is in "called.json".
+        if let calls = what["calls"] as? [[String: Any]], let answer = what["answer"] as? String {
+            let id = (what["id"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID()
+            var environment = MCPRelay.Environment(server: { name in MCPRegistry.load()?.servers.first { $0.name == name } })
+            environment.secrets = .memory() // Nobody is signed in to anything here.
+            let relay = MCPRelay(environment: environment, path: "/tmp/cantrip-member-\(UUID().uuidString.prefix(8)).sock")
+            relay.start()
+            defer { relay.stop() }
+            var out: [[String: Any]] = []
+            if let reason = what["pin"] as? String { TabPin.pin(id, reason) }
+            for call in calls {
+                if let raw = call["raw"] as? [String: Any] { // What a tampered member could send.
+                    let reply = try await ClusterLink.shared.post("relay/tool", raw)
+                    out.append(["status": reply.status, "reply": reply.json])
+                    continue
+                }
+                let client = MCPRelayClient(server: call["server"] as? String ?? "", tab: id, backend: call["backend"] as? String ?? "Claude Code", path: relay.path)
+                do {
+                    try await client.open(timeout: 60)
+                    out.append(["result": try await client.request(call["method"] as? String ?? "tools/call", call["params"] as? [String: Any] ?? [:], timeout: 60)])
+                } catch { out.append(["error": error.localizedDescription]) }
+                client.close()
+            }
+            let servers = MCPRegistry.load()?.servers ?? []
+            let list = try JSONSerialization.jsonObject(with: JSONEncoder().encode(servers))
+            try FileManager.default.removeItem(at: file)
+            return try JSONSerialization.data(withJSONObject: ["answers": out, "servers": list]).write(to: file.deletingLastPathComponent().appendingPathComponent(answer), options: .atomic)
+        }
         let session = try tab(), key = "sessionTab-\(session.id.uuidString)"
         if let seconds = what["copies"] as? Double { TabShipper.shared.everySeconds = seconds }
         if let folder = what["workdir"] as? String { session.workdir = folder }

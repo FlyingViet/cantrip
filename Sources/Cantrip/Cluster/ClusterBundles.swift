@@ -89,8 +89,8 @@ struct ClusterBundles {
     func servers() -> Servers {
         var out = Servers()
         let privateServers = Set(policy.current().privacyGate.cloudRuns.excludeMCP.map { $0.lowercased() } + ["personal"])
-        let shared = registry().filter { $0.enabled && $0.connector == nil && !MCPRegistry.isCantripRelayCommand($0.command) }
-        for server in shared { offer(server, privateServers, &out) }
+        let shared = registry().filter { $0.enabled && !$0.servedByHead && $0.connector == nil && !MCPRegistry.isCantripRelayCommand($0.command) }
+        for server in shared { offer(server, privateServers, &out, served: !MCPShared.staysPerDevice(server)) }
         guard let object = (try? Data(contentsOf: mcpFile)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
               let all = (object["mcpServers"] ?? object["servers"]) as? [String: [String: Any]] else { return out }
         let known = Set(shared.map(\.name))
@@ -103,7 +103,7 @@ struct ClusterBundles {
     }
 
     @discardableResult
-    private func offer(_ server: MCPServer, _ privateServers: Set<String>, _ out: inout Servers) -> Bool {
+    private func offer(_ server: MCPServer, _ privateServers: Set<String>, _ out: inout Servers, served: Bool = false) -> Bool {
         let name = server.name
         guard !privateServers.contains(name.lowercased()) else {
             out.withheld[name] = "reads private data"
@@ -111,11 +111,13 @@ struct ClusterBundles {
         }
         // A credential in an argument, an address or a plain value can't be replaced by a reference,
         // so the server stays here.
-        let values = (server.env.merging(server.headers) { a, _ in a }).map { "\($0.key)=\($0.value)" }
-        let line = ([server.command, server.url].compactMap { $0 } + server.args + values).joined(separator: "\n")
-        guard SecretScan.scan(text: line, file: name).isEmpty, !Self.passesCredential(server.args), !Self.carriesCredential(server.url) else {
+        guard !Self.exposesCredential(server) else {
             out.withheld[name] = "has a credential in its arguments"
             return false
+        }
+        if served { // Nothing of it leaves but its name and the tools it may offer (`ClusterTools`).
+            out.definitions[name] = ["head": true].merging(server.tools.map { ["tools": $0] } ?? [:]) { a, _ in a }
+            return true
         }
         var definition: [String: Any] = [:]
         if let command = server.command { definition["command"] = command; definition["args"] = server.args }
@@ -130,6 +132,12 @@ struct ClusterBundles {
         definition["tools"] = server.tools
         out.definitions[name] = definition
         return true
+    }
+
+    static func exposesCredential(_ server: MCPServer) -> Bool {
+        let values = (server.env.merging(server.headers) { a, _ in a }).map { "\($0.key)=\($0.value)" }
+        let line = ([server.command, server.url].compactMap { $0 } + server.args + values).joined(separator: "\n")
+        return !SecretScan.scan(text: line, file: server.name).isEmpty || passesCredential(server.args) || carriesCredential(server.url)
     }
 
     /// A user name, password or secret-looking query value in an address.
@@ -259,6 +267,16 @@ struct ClusterBundles {
         let own = Set(current.map(\.name)).subtracting(current.filter { previous.contains($0.name) && $0.source == Self.source }.map(\.name))
         var steps: [String] = [], install: [MCPServer] = []
         for (name, definition) in definitions.sorted(by: { $0.key < $1.key }) where !own.contains(name) { // This device's own server keeps its name.
+            if definition["head"] as? Bool == true {
+                var server = MCPServer(name: name, source: Self.source)
+                server.servedByHead = true
+                server.tools = definition["tools"] as? [String]
+                if let mine = current.first(where: { $0.name == name }) {
+                    (server.enabled, server.disabledBackends, server.roleOverrides) = (mine.enabled, mine.disabledBackends, mine.roleOverrides)
+                }
+                install.append(server)
+                continue
+            }
             let needs = ["secretEnv", "secretHeaders"].flatMap { (definition[$0] as? [String: String] ?? [:]).keys }.sorted()
             guard needs.isEmpty else {
                 steps.append("Tool server \(name) needs its credential (\(needs.joined(separator: ", "))), which stays on the first device")

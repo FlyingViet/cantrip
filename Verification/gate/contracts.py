@@ -1105,9 +1105,21 @@ CONTRACTS = [
         "the tests with a second device in a process of its own have a CI job of their own: what the host job skips "
         "is exactly what that job runs, from one list",
         [(".github/workflows/ci.yml",
-          ["ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices|ClusterVotersTwoDevices|ClusterClientsTwoDevices",
+          ["ClusterTwoDevices|ClusterServicesTwoDevices|ClusterToolsTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices|ClusterVotersTwoDevices|ClusterClientsTwoDevices",
            'swift test --skip "$TWO_DEVICE_SUITES"', 'swift test --filter "$TWO_DEVICE_SUITES"'])],
         (".github/workflows/ci.yml", 'swift test --filter "$TWO_DEVICE_SUITES"', "swift --version"),
+    ),
+    Contract(
+        "contract-cluster-tools-checked-before-run",
+        "the main device checks scope and policy itself before a member's tool call reaches a server, and takes the "
+        "server's credentials out of every answer",
+        [("Sources/Cantrip/Cluster/ClusterTools.swift",
+          ["Self.withheld(server, policy: policy) == nil, !MCPShared.staysPerDevice(server) else {",
+           "if let why = refusal(server, tab: tab, backend: backend) ?? (method == \"tools/call\" ? refusal(server, tool: tool, params[\"arguments\"], policy) : nil) {",
+           "let safe = Self.without(hidden + ((try? secretValues(server)) ?? []),",
+           "seat.send(data, id: number)"])],
+        ("Sources/Cantrip/Cluster/ClusterTools.swift", "let safe = Self.without(hidden + ((try? secretValues(server)) ?? []),",
+         "let safe = Self.without([],"),
     ),
     Contract(
         "contract-child-tab-keeps-open-for-waits",

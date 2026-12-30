@@ -3004,6 +3004,42 @@
       }
     },
     {
+      "id": "cluster-tool-servers",
+      "platform": "macos",
+      "title": "Tool servers installed and signed in once on the cluster's main device: tabs on other devices call them there, and one process of each serves all sessions",
+      "ownerPaths": [
+        "Sources/Cantrip/Cluster/ClusterTools.swift",
+        "Sources/Cantrip/MCPSharedProcess.swift",
+        "Sources/Cantrip/MCPRelay.swift",
+        "Scripts/cantrip-mcp",
+        "Scripts/cantrip-mcp-relay.c",
+        "Tests/ClusterHostTests/ClusterToolsTwoDevicesXCTests.swift",
+        "Tests/DuplexVoiceTests/MCPSharedProcessXCTests.swift",
+        "Tests/MCPRelayTests/test_relay.py"
+      ],
+      "navigation": "With two Macs in a cluster: Settings > MCP Servers on the main device, add or sign in to a server, then ask an agent in a tab on the other device to use it.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "swift",
+          "test",
+          "-j",
+          "3",
+          "--filter",
+          "ClusterToolsTwoDevicesXCTests|MCPSharedProcessXCTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "A session on the second device gets a result from a server that only the main device has, with no server file and no sign-in there.",
+          "The main device refuses a tool outside the agent's scope, policy or approval rules, and the tool doesn't run.",
+          "No credential of the server is in what the second device receives.",
+          "Sessions on both devices use one process of the server.",
+          "When the main device can't be reached the agent gets an error that says so."
+        ]
+      }
+    },
+    {
       "id": "cluster-standby",
       "platform": "macos",
       "title": "Keep a standby: one device keeps a copy of the cluster and takes over by hand when the main device is lost; the old one steps down when it is back",

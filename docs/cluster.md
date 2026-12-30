@@ -177,7 +177,8 @@ merely moved on (memory, last seen) doesn't count as a change.
 
 Approving the first device also brings over what this one already uses, including gate offload
 exactly as it was (off stays off). `workers.json` stays. Before anything is shared, credentials
-in a tool server are taken out and listed as a "Needs you" step on the other device; servers
+in a tool server are taken out: most servers [stay on the main device](#tool-servers-there) and are called there, and one that
+runs on each device lists its credential as a "Needs you" step; servers
 the Privacy Gate keeps from cloud runs, connectors and skills that look like they hold a secret
 stay home. AI logins are never shared: sign in on each device. A Mac and a PC keep separate agent
 policies, because their rules can't express each other; each says so in a "Needs you" step.
@@ -300,6 +301,36 @@ The devices talk over one waiting request from the member to the main device, so
 port. Each request is signed by the member and each piece of work by the main device.
 
 ### Tool servers there
+
+A tool server (MCP) is installed and signed in once, on the main device. A tab on another device calls it
+through the main device, over the same signed connection as everything else: only the server's name and its
+allowed tools leave, never its files, its command or a credential. If a server repeats one of its own credentials in
+an answer, the other device gets `[hidden]` in its place.
+
+| Tool servers | Where they run |
+|---|---|
+| Most local and remote ones | On the main device, one process each for all agents. `uber` takes one call at a time |
+| Xcode, the agents' browser, `rea`, and any server with `"perSession": true` | On each device, one per session, because they act on that device |
+| Those the Privacy Gate keeps from cloud runs (by default `personal`, `homelab`, `bitwarden` and `forms`), and ones with a credential in their command | On the main device only. Other devices aren't offered them |
+| A server the other device has itself under the same name | There. Remove it on that device to use the main device's |
+| Servers from `~/.config/cantrip/mcp.json` | On each device, as described below |
+
+The main device checks each call again with its own switches, tool limits, agent policy and hooks, and logs which
+device and tab made it. It can't tell which project a call is for, so a tool that any project's rules deny or ask about is refused. A tool that asks for approval each time can't be used from another device: the agent is
+told to do that step in a tab on the main device. A private or pinned tab can't call the main device.
+
+If the main device can't be reached, the agent gets an error, never an empty result: "notes runs on the main device
+(NAME), which can't be reached right now, so nothing was called. Try again when it is back." If the
+connection drops during a call, it says that it isn't known whether the call finished.
+
+Limits: the main device takes the other device's word for which tab and which AI make the call, so its log and a
+server switched off for one tab rely on that, and it can't see that tab's sandbox or approval mode. Progress notices and changes to a server's tool list don't reach the other device.
+A shared server can't put questions to a session, and a slow call can hold up others if the server handles one at
+a time. Hiding a credential covers its exact text, not an encoded form. A Windows PC doesn't use the main device's servers yet.
+
+A device that isn't in a cluster starts its tool servers per session, as always.
+
+#### Servers that stay on each device
 
 Paths in a shared server's definition become the other device's: its home folder, and Cantrip's own
 `mcp-on-demand`. The servers' programs aren't shared; copy your own ones with
@@ -533,6 +564,7 @@ checkout against the previous release, both ways.
   installed. A phone that can't prove itself is told so and uses the device's own screen.
 - A Tailscale subnet router or a VPN that rewrites addresses can make a distant device look local. The code
   and your approval still protect the new device.
-- A Windows host lists a shared tool server that runs over a URL but doesn't install it.
+- A Windows host lists a shared tool server that runs over a URL but doesn't install it, and doesn't use the ones that
+  run on the main device.
 - The device key is in the Keychain on a Mac, in Windows Credential Manager on a PC and in a
   user-only file on a Linux member.

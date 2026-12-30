@@ -108,6 +108,9 @@ enum AgentPolicyGate {
         // User/repo hooks may never bypass Privacy Gate, Home guardrails, outbound-messages,
         // deletes-outside-workspace, or any policy deny/ask verdict.
         switch core {
+        case .ask where request.kind == .mcp && MCPShared.isServedByHead(request.server):
+            // The main device refuses it whatever is answered here, so there is nothing to ask.
+            return AgentPolicyEvaluation(outcome: .deny(reason: MCPShared.needsApproval(request.server ?? "", request.tool ?? "this tool"), by: "Cantrip cluster"))
         case .deny, .ask:
             return AgentPolicyEvaluation(outcome: core)
         case .allow, .prompt:

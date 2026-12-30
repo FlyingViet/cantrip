@@ -136,8 +136,8 @@ extension RemoteControlServer {
     func clusterTakes(_ request: HTTPRequest, on connection: RemoteRequestConnection) -> Bool {
         let path = request.path
         if ClusterRelay.takes(path) {
-            if path.hasSuffix("/poll") { connection.trace.waitsOnPurpose() }
-            ClusterRelay.shared.handle(method: request.method, path: path, headers: request.headers, body: request.body) { reply in
+            if path.hasSuffix("/poll") || path.hasSuffix("/tool") { connection.trace.waitsOnPurpose() }
+            ClusterRelay.shared.handle(method: request.method, path: path, headers: request.headers, body: request.body, onGone: connection.whenPeerHangsUp) { reply in
                 self.send(status: reply.status, contentType: "application/json; charset=utf-8", body: reply.data, on: connection)
             }
             return true

@@ -147,6 +147,10 @@ enum ClusterSettings {
         } else if !isClustered {
             statusWatch = nil
         }
+        // Each backend's config says whether its sessions share the local tool servers.
+        if MCPShared.setClustered(isClustered), let snapshot = MCPRegistry.load() {
+            do { _ = try MCPMigration.syncIfStale(snapshot) } catch { Log.write("mcp: couldn't update backend configs: \(error.localizedDescription)") }
+        }
         settle(s)
         AgentMemory.run(isCoordinatorSharing())
         TabMoves.shared.refresh()
@@ -899,6 +903,7 @@ enum ClusterSettings {
 @MainActor
 enum ClusterSettings {
     nonisolated static func announce() {}
+    static var isClustered: Bool { false }
     static var followsCoordinator: Bool { false }
     static func start(_ s: AppSettings = .shared) {}
     static func stamp() -> String? { nil }

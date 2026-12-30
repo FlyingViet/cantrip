@@ -1,7 +1,8 @@
 import Foundation
 
 /// Cantrip's MCP server list in each backend's own config format. Relayed servers become a
-/// `cantrip-mcp-relay NAME` (or `cantrip-mcp NAME`) command; plain local servers keep their own command. No entry carries a
+/// `cantrip-mcp-relay NAME` (or `cantrip-mcp NAME`) command; plain local servers keep their own command,
+/// behind that relay on a device in a cluster (`MCPShared`). No entry carries a
 /// secret: the relay adds those in the host.
 enum MCPBackendConfig {
     /// The relay a relayed server's entry runs. Every session starts one per relayed server, so the
@@ -91,6 +92,11 @@ enum MCPBackendConfig {
         }
         let started = lazyStart(server, onDemand: onDemand) ?? (server.command ?? "", server.args)
         var entry: [String: Any] = ["command": started.command, "args": started.args]
+        if MCPShared.isShared(server) {
+            // One process in the host serves every session. The server's own command goes along for a
+            // session the host can't share with (started in a terminal, or sandboxed), or while it isn't running.
+            entry = ["command": relay, "args": [server.name, "--backend", backend.rawValue, "--", started.command] + started.args]
+        }
         if !server.env.isEmpty { entry["env"] = server.env }
         if let cwd = server.cwd { entry["cwd"] = cwd }
         return entry
@@ -154,7 +160,7 @@ enum MCPBackendConfig {
             var entry = command(server, backend: .copilot, relay: relay)
             entry["type"] = "local"
             // The relay limits tools itself; Copilot needs the field.
-            entry["tools"] = server.isRelayed ? ["*"] : (server.tools ?? ["*"])
+            entry["tools"] = server.isRelayed || MCPShared.isShared(server) ? ["*"] : (server.tools ?? ["*"])
             servers[exportName(server.name)] = entry
         }
         return ["mcpServers": servers]

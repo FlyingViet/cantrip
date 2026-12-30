@@ -23,8 +23,9 @@ def check(condition, message):
 class FakeHost:
     """A unix socket that records each connection's lines and answers every request after the hello."""
 
-    def __init__(self, path):
+    def __init__(self, path, says=None):
         self.path = path
+        self.says = says  # The line for a connector that can run the server itself; "" closes instead.
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(path)
         self.server.listen(4)
@@ -54,6 +55,11 @@ class FakeHost:
                 line, data = data.split(b"\n", 1)
                 self.received.append(line)
                 if line.startswith(b'{"server"'):
+                    if self.says == "":
+                        connection.close()
+                        return
+                    if self.says:
+                        connection.sendall(b'{"cantripRelay": "' + self.says.encode() + b'"}\n')
                     continue
                 message = json.loads(line)
                 if message.get("method") == "bye":
@@ -130,6 +136,35 @@ def main():
         reply = json.loads(done.stdout.splitlines()[0]) if done.stdout.strip() else {}
         check(reply.get("id") == 7 and "isn't running" in reply.get("error", {}).get("message", ""),
               f"no Cantrip: a visible error for the request ({done.stdout[:200]!r})")
+
+        # A local server every session shares: the connector runs its own command only when Cantrip
+        # doesn't take the session, and loses nothing it was sent before it knew.
+        own = os.path.join(work, "own.py")
+        with open(own, "w") as handle:
+            handle.write("import json, sys\nfor line in sys.stdin:\n    m = json.loads(line)\n"
+                         "    print(json.dumps({'id': m['id'], 'result': {'own': sys.argv[1:], 'size': len(line)}}), flush=True)\n")
+        big = b"".join(json.dumps({"jsonrpc": "2.0", "id": n, "method": "tools/call",
+                                   "params": {"text": "x" * (70000 if n == 1 else 1)}}).encode() + b"\n" for n in (1, 2))
+        for name, relay in (("script", script), ("native", binary)):
+            for says in ("shared", "local", "", None):
+                host = FakeHost(sock, says) if says is not None else None
+                done = subprocess.run([relay, "notes", "--backend", "Copilot", "--", sys.executable, own, "--tab", "mine"],
+                                      input=big, capture_output=True, env=env, timeout=30)
+                if host:
+                    host.close()
+                    check(host.received[:1] == [b'{"server": "notes", "backend": "Copilot", "tab": "", "fallback": true}'],
+                          f"{name}: the hello says it can run the server: {host.received[:1]!r}")
+                replies = [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+                what = f"{name}, Cantrip {'says ' + repr(says) if host else 'not running'}"
+                check([r.get("id") for r in replies] == [1, 2], f"{what}: both answers and no other line: {done.stdout[:200]!r}")
+                if says == "shared":
+                    check(len(host.received) == 3 and all("echo" in r["result"] for r in replies), f"{what}: Cantrip serves it")
+                else:
+                    check(all(r["result"].get("own") == ["--tab", "mine"] for r in replies) and replies[0]["result"]["size"] > 70000,
+                          f"{what}: its own command does: {done.stdout[:200]!r}")
+            done = subprocess.run([relay, "notes", "--", "/nonexistent/server"], input=b'{"jsonrpc": "2.0", "id": 3, "method": "tools/list"}\n',
+                                  capture_output=True, env=env, timeout=20)
+            check(b'"error"' in done.stdout and b'"id": 3' in done.stdout, f"{name}: a command that can't start gives an error ({done.stdout[:200]!r})")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print("mcp relay:", "FAILED" if FAILURES else "all passed")

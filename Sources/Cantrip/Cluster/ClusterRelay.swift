@@ -129,7 +129,7 @@ final class ClusterRelay: @unchecked Sendable {
     static func takes(_ path: String) -> Bool { prefixes.contains(where: path.hasPrefix) }
 
     func handle(method: String, path: String, headers: [String: String], body: Data, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
-                reply: @escaping (ClusterHost.Reply) -> Void) {
+                onGone: @escaping (@escaping () -> Void) -> Void = { _ in }, reply: @escaping (ClusterHost.Reply) -> Void) {
         do {
             guard let k = host.openKernel(), k.clusterId != nil else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
             let device = try host.authenticate(k, method: method, path: path, headers: headers, body: body, now: now)
@@ -165,6 +165,15 @@ final class ClusterRelay: @unchecked Sendable {
                     do { reply(.init(status: 200, body: try TabShips.handle(host, relay: self, device: device.id, json, now: now))) } catch {
                         let e = error as? ClusterError
                         reply(.init(status: e?.status ?? 500, body: ["error": e?.message ?? "The copy couldn't be kept.", "code": e?.code ?? "failed"]))
+                    }
+                }
+            case ("POST", "relay", 2) where parts[1] == "tool":
+                let host = host
+                // Starting a server and reading its credentials takes a moment: not on the connection's queue.
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do { try ClusterTools.shared.handle(host, device: device.id, json, onGone: onGone, reply: reply) } catch {
+                        let e = error as? ClusterError
+                        reply(.init(status: e?.status ?? 500, body: ["error": e?.message ?? "The tool call failed.", "code": e?.code ?? "failed"]))
                     }
                 }
             case (_, "transfer", 4): reply(.init(status: 200, body: try transfer(method, device.id, parts, json)))

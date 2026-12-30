@@ -35,13 +35,17 @@ struct MCPServer: Codable, Equatable, Identifiable {
     /// Per-role overrides (`MCPRole.rawValue` -> enabled), overriding `HomeMCPScope` built-in defaults.
     var roleOverrides: [String: Bool] = [:]
     var connector: ConnectorGrant?
+    /// Overrides which servers run once per session on their own device (`MCPShared`); nil decides by name.
+    var perSession: Bool?
+    /// Installed on the cluster's main device only: calls go there, and nothing of it is here.
+    var servedByHead = false
 
     var isRemote: Bool { url != nil }
     var hasToolLimit: Bool { tools.map { !$0.contains("*") } ?? false }
     /// Reaches backends through Cantrip's relay: it signs in, adds secrets, limits tools, or uses
     /// Cantrip-native Bitwarden auto-unlock.
     var isRelayed: Bool {
-        isRemote || !secretEnv.isEmpty || !secretHeaders.isEmpty || hasToolLimit
+        isRemote || servedByHead || !secretEnv.isEmpty || !secretHeaders.isEmpty || hasToolLimit
             || BitwardenAutoUnlock.isBitwardenServer(name: name, isRemote: isRemote)
     }
 
@@ -86,7 +90,7 @@ struct MCPServer: Codable, Equatable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case name, command, args, env, secretEnv, cwd, url, headers, secretHeaders
         case oauth, tools, source, enabled, disabledBackends, roleOverrides
-        case connector
+        case connector, perSession, servedByHead
     }
 
     init(from decoder: Decoder) throws {
@@ -107,6 +111,8 @@ struct MCPServer: Codable, Equatable, Identifiable {
         disabledBackends = try c.decodeIfPresent([String].self, forKey: .disabledBackends) ?? []
         roleOverrides = try c.decodeIfPresent([String: Bool].self, forKey: .roleOverrides) ?? [:]
         connector = try c.decodeIfPresent(ConnectorGrant.self, forKey: .connector)
+        perSession = try c.decodeIfPresent(Bool.self, forKey: .perSession)
+        servedByHead = try c.decodeIfPresent(Bool.self, forKey: .servedByHead) ?? false
     }
 }
 

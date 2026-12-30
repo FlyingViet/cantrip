@@ -4,10 +4,15 @@
 Backends run `cantrip-mcp NAME [--backend KIND]` as a local MCP server. Each message goes to the
 running Cantrip host over its user-only socket, and the host talks to the real server, adding
 credentials from the Keychain. No token ever reaches this process or the backend's config.
-Usage: cantrip-mcp NAME [--backend KIND] [--tab ID]   (the tab also comes from CANTRIP_TAB_ID)
+Usage: cantrip-mcp NAME [--backend KIND] [--tab ID] [-- COMMAND ARGS...]
+(the tab also comes from CANTRIP_TAB_ID)
+
+COMMAND is the server's own, for a local server every session shares: when Cantrip isn't running,
+or can't share it with this session, it runs here instead. Such a server has no credentials.
 """
 import json
 import os
+import signal
 import socket
 import sys
 import threading
@@ -43,23 +48,67 @@ def answer_unavailable(reason):
             out.flush()
 
 
+def run_here(command):
+    """Becomes the server itself, as without sharing."""
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    try:
+        os.execvp(command[0], command)
+    except OSError as error:
+        reason = "The MCP server couldn't start: %s" % error
+        sys.stderr.write(reason + "\n")
+        answer_unavailable(reason)
+        sys.exit(1)
+
+
+def serves(connection):
+    """Whether Cantrip takes this session, from its first line (at most 10 seconds)."""
+    connection.settimeout(10)
+    line = b""
+    try:
+        while not line.endswith(b"\n"):
+            byte = connection.recv(1)
+            if not byte or len(line) > 200:
+                return False
+            line += byte
+        return json.loads(line).get("cantripRelay") == "shared"
+    except (OSError, ValueError, AttributeError):
+        return False
+    finally:
+        connection.settimeout(None)
+
+
 def main():
     args = sys.argv[1:]
+    command = None
+    if "--" in args:
+        split = args.index("--")
+        args, command = args[:split], args[split + 1:] or None
     if not args or args[0].startswith("-"):
         sys.stderr.write(__doc__)
         return 2
     name = args[0]
     hello = {"server": name, "backend": option(args, "--backend") or "",
              "tab": option(args, "--tab") or os.environ.get("CANTRIP_TAB_ID", "")}
+    if command:
+        hello["fallback"] = True
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         connection.connect(socket_path())
     except OSError:
+        if command:
+            run_here(command)
         reason = "Cantrip isn't running, so the MCP server %s (relayed through Cantrip) is unavailable." % name
         sys.stderr.write(reason + "\n")
         answer_unavailable(reason)
         return 1
-    connection.sendall(json.dumps(hello).encode() + b"\n")
+    try:
+        connection.sendall(json.dumps(hello).encode() + b"\n")
+    except OSError:
+        if not command:
+            raise
+    if command and not serves(connection):
+        connection.close()
+        run_here(command)
 
     def to_stdout():
         out = sys.stdout.buffer

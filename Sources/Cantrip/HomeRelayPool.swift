@@ -60,6 +60,8 @@ final class HomeRelayPool: @unchecked Sendable {
             headers,
             secretEnv,
             secretHeaders,
+            server.perSession.map { $0 ? "1" : "0" } ?? "",
+            server.servedByHead ? "1" : "0",
         ].joined(separator: "|")
     }
 

@@ -317,15 +317,17 @@ final class ClusterSettingsXCTests: XCTestCase {
         XCTAssertEqual((workers[0]["gateOffload"] as! [String: Any])["protectedProcesses"] as? [String], ["bench"])
         XCTAssertEqual(try Data(contentsOf: ClusterSettings.bundles.mcpFile), original, "the original file is untouched")
 
-        XCTAssertEqual(member.servers.map(\.name), ["notes", "remote"], "credentials, private servers, missing commands and files stay out")
-        XCTAssertEqual(member.servers[0].env, ["NOTES_DIR": "/tmp/notes"])
-        XCTAssertEqual(member.servers[1].tools, ["search"])
+        XCTAssertEqual(member.servers.map(\.name), ["keyed", "notes", "remote", "script"], "called through this device; private ones and those with a credential in their line stay out")
+        for server in member.servers {
+            var name = MCPServer(name: server.name, source: "cluster")
+            name.servedByHead = true
+            name.tools = server.name == "remote" ? ["search"] : nil
+            XCTAssertEqual(server, name, "no command, address, variable or credential of it is there")
+        }
         XCTAssertEqual(Set(ClusterSettings.bundles.servers().withheld.keys), ["homelab", "personal", "leaky", "inline"])
         XCTAssertFalse(ClusterSettings.bundles.bodies().values.contains { $0.contains("canary") })
         let needed = member.agent.membership!.steps[ClusterBundles.mcpKey]!
-        for step in ["keyed needs its credential (KEYED_TOKEN)", "Sign in to the tool server remote", "script needs a file this device doesn't have"] {
-            XCTAssertTrue(needed.contains { $0.contains(step) }, step)
-        }
+        for name in ["keyed", "remote", "script"] { XCTAssertFalse(needed.contains { $0.contains(name) }, "\(name) needs no sign-in or file there") }
         let secret = c.host.withKernel { $0.secretList() }!.first!
         XCTAssertEqual(secret.name, "mcp.tickets.TICKETS_API_KEY")
         XCTAssertEqual(secret.recipients, ["desk-a"], "scoped to the first device only")

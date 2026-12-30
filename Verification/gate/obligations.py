@@ -1404,6 +1404,16 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "no answer that has begun is cut short; a "
               "device that hangs loses its services before another starts them; signing, simulator and private-data "
               "services say No eligible host and start nowhere else"),
+        suite("suite-cluster-tools-two-devices", ["ClusterToolsTwoDevicesXCTests"],
+              "tool servers on two hosts as two processes: a session on the second device calls a server that is only on "
+              "the main one and gets its result, with no file, command or sign-in there; the main device refuses a hidden "
+              "tool, one that needs an approval, one the policy denies, a backend that is switched off and private or "
+              "per-device servers, and none of them runs; a secret the server says is never in what the other device "
+              "receives, also after it changed under an open session; what any project denies is refused; both devices share one "
+              "process, and a main device that can't be reached is a clear error"),
+        suite("suite-mcp-shared-process", ["MCPSharedProcessXCTests"],
+              "one process per local tool server for every session on a cluster's main device, each answer to the session "
+              "that asked; a single device, a private server and one tied to a device keep a process per session"),
         suite("suite-cluster-web-settings", ["ClusterWebSettingsXCTests"],
               "the browser's Settings draws the shared Devices page: each service opens to its own fields with live "
               "buttons and says why it runs nowhere, approvals stay locked"),
