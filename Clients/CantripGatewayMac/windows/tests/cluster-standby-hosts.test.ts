@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { cryptoReady, generateDeviceKey, sign } from "../src/main/host/cluster/crypto";
 import { ClusterKernel } from "../src/main/host/cluster/kernel";
-import { contentDigest, isLogging } from "../src/main/host/cluster/kernelLog";
+import { isLogging } from "../src/main/host/cluster/kernelLog";
 import { leaderText } from "../src/main/host/cluster/leader";
 import { MemberAgent, type Fetch } from "../src/main/host/cluster/member";
 import { coordinatorEpoch, leaderClaim, standbyId } from "../src/main/host/cluster/standby";
-import { join2, synced, TestHost, until } from "./clusterHosts";
+import { copied, join2, slow, synced, TestHost, until } from "./clusterHosts";
 
 const hosts: TestHost[] = [];
 async function host(name: string): Promise<TestHost> {
@@ -20,26 +20,6 @@ async function host(name: string): Promise<TestHost> {
   hosts.push(h);
   return h.start();
 }
-const slow = async <T>(read: () => T | Promise<T>, what: string, ms = 30_000): Promise<number> => {
-  const from = Date.now();
-  while (!(await read())) {
-    if (Date.now() - from > ms) throw new Error(`never happened: ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  return Date.now() - from;
-};
-/** What a device's copy holds, read as another process would. */
-function copyDigest(h: TestHost): string {
-  const path = join(h.dir, "cluster", "standby.sqlite");
-  if (!existsSync(path)) return "none";
-  const k = ClusterKernel.open(path);
-  try {
-    return contentDigest(k);
-  } finally {
-    k.close();
-  }
-}
-const copied = (from: TestHost, to: TestHost) => slow(() => contentDigest(from.kernel) === copyDigest(to), `${to.name}'s copy`);
 async function run(h: TestHost, args: string[], answer = "", over = {}): Promise<{ status: number; text: string }> {
   const io = h.cliIO({ prompt: async () => answer, ...over });
   const status = await h.cli(args, io);

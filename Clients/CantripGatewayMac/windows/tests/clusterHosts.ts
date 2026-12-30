@@ -1,6 +1,6 @@
 // Throwaway Windows hosts over real loopback HTTP for the cluster tests: a file key instead of
 // Credential Manager, a person who answers as told, and a fixed probe. Nothing reaches a live host.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync, randomUUID, sign as nodeSign } from "node:crypto";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,8 @@ import { addressBytes, isRefusedAddress } from "../src/main/host/cluster/adoptio
 import type { LocalAddress } from "../src/main/host/cluster/adoptionNetwork";
 import { runClusterCli, clusterPaths, type ClusterCliIO } from "../src/main/host/cluster/clusterCli";
 import type { HostCluster } from "../src/main/host/cluster/hostCluster";
-import type { ClusterKernel } from "../src/main/host/cluster/kernel";
+import { ClusterKernel } from "../src/main/host/cluster/kernel";
+import { contentDigest } from "../src/main/host/cluster/kernelLog";
 import { fileKeyStore } from "../src/main/host/cluster/keyStore";
 import type { ScreenState } from "../src/main/host/cluster/adoptionHost";
 import type { ClusterSettingsDeps } from "../src/main/host/cluster/settings";
@@ -221,3 +222,26 @@ export const lan: LocalAddress[] = Object.values(networkInterfaces()).flatMap((l
   const address = addressBytes(i.address);
   return !address || i.internal || !i.cidr || i.family !== "IPv4" || isRefusedAddress(address) || i.address.startsWith("169.254.") ? [] : [{ address, prefix: Number(i.cidr.split("/")[1]), text: i.address, family: 4 as const }];
 }).slice(0, 1);
+
+/** Waits as long as a busy computer needs, and says how long that was. */
+export const slow = async <T>(read: () => T | Promise<T>, what: string, ms = 30_000): Promise<number> => {
+  const from = Date.now();
+  while (!(await read())) {
+    if (Date.now() - from > ms) throw new Error(`never happened: ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return Date.now() - from;
+};
+/** What a device's copy holds, read as another process would. */
+export function copyDigest(h: TestHost): string {
+  const path = join(h.dir, "cluster", "standby.sqlite");
+  if (!existsSync(path)) return "none";
+  const k = ClusterKernel.open(path);
+  try {
+    return contentDigest(k);
+  } finally {
+    k.close();
+  }
+}
+/** Everything the main device has written so far is in the standby's copy. */
+export const copied = (from: TestHost, to: TestHost) => slow(() => contentDigest(from.kernel) === copyDigest(to), `${to.name}'s copy`);

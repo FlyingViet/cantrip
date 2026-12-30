@@ -11,7 +11,7 @@ import { loadOrCreate } from "../src/main/host/cluster/keyStore";
 import { normalizeToolAction } from "../src/main/host/backends";
 import { ClusterClient, type ClusterPairing } from "../src/main/clusterClient";
 import { sendOverHTTPS } from "../src/main/transport";
-import { join2, synced, TestHost, until, type Json } from "./clusterHosts";
+import { copied, join2, synced, TestHost, until, type Json } from "./clusterHosts";
 
 const AGENT = "com.example.agent";
 interface Got { token: string; topic: string; signIn: string; body: Json }
@@ -148,7 +148,7 @@ describe("alerts of a cluster", () => {
     a.kernel.db.prepare("UPDATE clients SET push = NULL WHERE id = ?").run(id);
 
     await synced(b);
-    await new Promise((r) => setTimeout(r, 500));
+    await copied(a, b); // The removal too: what the standby hasn't got when desk-a dies is gone.
     await a.kill();
     apple.got.length = 0;
     await run(b, ["promote"], "take over");
