@@ -1,0 +1,6 @@
+{
+ "id": "recorded-windows-home-empty-reply",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "a background run without a reply is failed on the Windows host: a finished pass of windows-tests for these very client sources"
+}

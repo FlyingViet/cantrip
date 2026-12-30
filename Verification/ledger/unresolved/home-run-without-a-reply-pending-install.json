@@ -1,0 +1,8 @@
+{
+ "id": "home-run-without-a-reply-pending-install",
+ "entry": "home-run-without-a-reply-succeeds",
+ "kind": "external wait",
+ "summary": "No installed host fails a background run that ends without a reply yet.",
+ "evidence": "2026-12-30: not in an installed build.",
+ "closes_when": "A host with this change is installed."
+}

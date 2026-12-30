@@ -1,0 +1,9 @@
+{
+ "id": "recorded-windows-home-empty-reply",
+ "what": "a background run without a reply is failed on the Windows host",
+ "needs": {
+  "windows-tests": [
+   "tests/host-home-empty-reply.test.ts"
+  ]
+ }
+}

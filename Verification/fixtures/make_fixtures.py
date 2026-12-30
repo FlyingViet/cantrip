@@ -151,7 +151,8 @@ def build() -> dict:
     files["backend_contract_defects.json"] = {
         "id": "fixture-backend-contract",
         "title": "What the backend adapters gave on the contract's cases before their fixes",
-        "provenance": "The contract suite's first runs on the unfixed adapters, 2026-12-23 and 24. `outcome` holds only "
+        "provenance": "The contract suite's first runs on the unfixed adapters, 2026-12-23 and 24; reason.denied on "
+                      "2026-12-30, with the adapter's check for a refused tool turned off. `outcome` holds only "
                       "the parts that were wrong; the wire is the synthetic one in Specs/turn-events/fixtures/backends.",
         "defects": [
             {"ledger_entry": entry, "backend": backend, "case": case, "outcome": outcome}
@@ -178,6 +179,9 @@ def build() -> dict:
                     {"reason": "unknown", "code": None, "message": "You've hit your limit", "beforeEnd": True}]})
                   for backend in ("Claude Code", "Copilot", "Codex", "Antigravity")),
                 ("turn-end-without-reason", "Local Model", "reason.timedOut", {"reasons": []}),
+                # A tool call the CLI refused by itself, with no reply after it, was a finished turn.
+                ("home-run-without-a-reply-succeeds", "Antigravity", "reason.denied", {"reasons": [
+                    {"reason": "finished", "code": None, "message": "", "beforeEnd": True}]}),
             )],
     }
     return files

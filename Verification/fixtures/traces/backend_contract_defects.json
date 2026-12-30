@@ -181,9 +181,24 @@
    "outcome": {
     "reasons": []
    }
+  },
+  {
+   "backend": "Antigravity",
+   "case": "reason.denied",
+   "ledger_entry": "home-run-without-a-reply-succeeds",
+   "outcome": {
+    "reasons": [
+     {
+      "beforeEnd": true,
+      "code": null,
+      "message": "",
+      "reason": "finished"
+     }
+    ]
+   }
   }
  ],
  "id": "fixture-backend-contract",
- "provenance": "The contract suite's first runs on the unfixed adapters, 2026-12-23 and 24. `outcome` holds only the parts that were wrong; the wire is the synthetic one in Specs/turn-events/fixtures/backends.",
+ "provenance": "The contract suite's first runs on the unfixed adapters, 2026-12-23 and 24; reason.denied on 2026-12-30, with the adapter's check for a refused tool turned off. `outcome` holds only the parts that were wrong; the wire is the synthetic one in Specs/turn-events/fixtures/backends.",
  "title": "What the backend adapters gave on the contract's cases before their fixes"
 }

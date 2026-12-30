@@ -54,6 +54,7 @@ extension ChatSession {
             finishStream()
             return
         }
+        if failAfterSecondEmptyReply(end, showing: failure(errorText)) { return }
         let resumable = currentRunPrompt != nil && lastRunHadProgress
         let failover = automaticFailover(after: errorText, end: end)
         recordInterruption(errorText, end: end)

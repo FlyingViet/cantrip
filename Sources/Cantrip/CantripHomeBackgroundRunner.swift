@@ -581,7 +581,16 @@ final class CantripHomeBackgroundRunner {
             HomeSuggestions.shared.setScoutRunning(false)
             HomeSuggestions.shared.markScoutRan()
         }
+        var status = status
         var text = status == "cancelled" && summary == "cancelled by user" ? "Stopped." : summary
+        if status == "succeeded", text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let reply = session.homeRunReply {
+                text = reply
+            } else {
+                status = "failed"
+                text = CantripHomeStore.noReply
+            }
+        }
         if status != "succeeded", text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             text = session.messages.last { $0.role == .error }?.text ?? "The run failed."
         }

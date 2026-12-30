@@ -344,6 +344,8 @@ final class ChatSession: ObservableObject {
     var cantripHomeCorrection: (messageID: UUID, prefix: String)?
     /// Each run gets one correction turn.
     var cantripHomeCorrectionSpent = false
+    /// A background run that ends without a reply is tried once more.
+    var cantripHomeEmptyReplyRetried = false
     /// Active multi-agent consolidation run's originating delegating assistant message ID.
     var activeConsolidationSourceMessageID: UUID?
     /// True when the active consolidation includes any `localOnly` Specialist Agent.
@@ -1716,6 +1718,7 @@ final class ChatSession: ObservableObject {
             currentRunIncludesAmbientContext = includesAmbientContext
             autoResumeSpent = false
             cantripHomeCorrectionSpent = false
+            cantripHomeEmptyReplyRetried = false
             cantripHomeCorrection = nil
             cantripHomeHeldFailures = []
             cantripHomeUnsaved = []

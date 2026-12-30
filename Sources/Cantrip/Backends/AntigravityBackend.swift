@@ -104,6 +104,9 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
     private var turnInFlight = false
     private var turnCompleted = false
     private var turnStreamedText = ""
+    /// The tool agy refused by its own permission check, while nothing has come after it. In print
+    /// mode nobody can answer that check, so agy refuses the call and ends the turn there.
+    private var refusedByAgy: String?
     private var turnEventCallback: ((BackendEvent) -> Void)?
     private var activeTools: [String: ToolActivity] = [:]
     private var activeSubagents: [String: SubagentInfo] = [:]
@@ -402,6 +405,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         turnInFlight = true
         turnCompleted = false
         turnStreamedText = ""
+        refusedByAgy = nil
         turnEventCallback = onEvent
         activeTools.removeAll()
         activeSubagents.removeAll()
@@ -929,6 +933,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
                 }
                 let fullDelta = prefix + delta
                 turnStreamedText += fullDelta
+                refusedByAgy = nil
                 stateLock.unlock()
                 callback(.textDelta(fullDelta))
             }
@@ -1010,7 +1015,13 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
                     return errorValue as? String
                 }()
                 let denial = stateLock.withLock {
-                    deniedTools.removeValue(forKey: Self.deniedKey(tool: toolName, arguments: mergedParams))
+                    let denial = deniedTools.removeValue(forKey: Self.deniedKey(tool: toolName, arguments: mergedParams))
+                    if state == "DONE" {
+                        refusedByAgy = nil
+                    } else if denial == nil, Self.isPermissionRefusal(errorMessage) {
+                        refusedByAgy = toolName
+                    }
+                    return denial
                 }
                 let output: Any? = errorMessage ?? denial ?? toolInfo?["output"]
                 let completed = ToolActivityFactory.complete(
@@ -1424,14 +1435,14 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         let streamedEmpty = stateLock.withLock { turnStreamedText.isEmpty }
         if let response = result["response"] as? String, !response.isEmpty {
             if streamedEmpty {
-                stateLock.withLock { turnStreamedText = response }
+                stateLock.withLock { turnStreamedText = response; refusedByAgy = nil }
                 callback?(.textDelta(response))
             } else {
                 let alreadyHas = stateLock.withLock { turnStreamedText.hasSuffix(response) }
                 if !alreadyHas {
                     let prefix = stateLock.withLock { turnStreamedText.hasSuffix("\n\n") ? "" : (turnStreamedText.hasSuffix("\n") ? "\n" : "\n\n") }
                     let full = prefix + response
-                    stateLock.withLock { turnStreamedText += full }
+                    stateLock.withLock { turnStreamedText += full; refusedByAgy = nil }
                     callback?(.textDelta(full))
                 }
             }
@@ -1441,6 +1452,12 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         let finishedReason = (result["finished_reason"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         switch status {
         case "SUCCESS", "CANCELED", "INTERRUPTED":
+            if let tool = stateLock.withLock({ refusedByAgy }) {
+                Log.write("antigravity: agy refused \(tool) by its own permission check and ended the turn (\(status))")
+                finishTurn(TurnEnd(reason: .denied, code: "permission_check",
+                                   message: "Antigravity's own permission check refused \(tool) and ended the turn."))
+                return
+            }
             finishTurn(Self.turnEnd(status: status, finishedReason: finishedReason, message: result["error"] as? String ?? ""))
         case "WAITING", "RUNNING":
             break
@@ -1450,6 +1467,12 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
                 ?? "Antigravity ended with status \(status)."
             finishTurn(Self.turnEnd(status: status, finishedReason: finishedReason, message: errText), failure: errText)
         }
+    }
+
+    /// The error of a tool step that agy itself refused ("permission check failed for read_file …:
+    /// user denied permission for …"), as opposed to one Cantrip's hook refused.
+    static func isPermissionRefusal(_ error: String?) -> Bool {
+        error?.lowercased().contains("user denied permission") == true
     }
 
     /// Why agy says the turn ended. `finished_reason` is print_timeout, interrupted or error, and

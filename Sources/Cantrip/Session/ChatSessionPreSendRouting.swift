@@ -6,7 +6,7 @@ import Foundation
 extension ChatSession.FailoverAttempt {
     /// A fixed category for telemetry: never the error's own text.
     static func category(_ kind: BackendFailureKind, end: TurnEnd) -> String {
-        if end.message.lowercased().contains("finished without an answer") { return "empty" }
+        if end.code == ChatSession.emptyReplyCode || end.message.lowercased().contains("finished without an answer") { return "empty" }
         if end.code == ChatSession.watchdogCode { return "stall" }
         switch kind {
         case .usageLimit: return "usageLimit"

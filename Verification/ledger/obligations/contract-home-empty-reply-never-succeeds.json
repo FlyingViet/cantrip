@@ -1,0 +1,6 @@
+{
+ "id": "contract-home-empty-reply-never-succeeds",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a finished turn is checked for a reply before Home's blocks are taken out, and both the runner and the store refuse a silent success"
+}

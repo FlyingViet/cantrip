@@ -2118,8 +2118,8 @@ final class CantripHomeStore: ObservableObject {
     }
 
     func complete(runID: UUID, status: String, summary: String, unsaved: String? = nil, cards: [CardDocument] = []) {
-        var model: String?
-        var modelNote: String?
+        let (status, summary) = Self.neverSilentSuccess(status, summary)
+        var model: String?, modelNote: String?
         if let run = backgroundRuns.firstIndex(where: { $0.id == runID }) {
             model = backgroundRuns[run].model
             modelNote = backgroundRuns[run].modelNote

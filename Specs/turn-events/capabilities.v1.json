@@ -14,7 +14,7 @@
         "limitReason": true,
         "refusal": "agy's result has no field for a refusal: it fails with the model's text, which Cantrip keeps as unknown.",
         "cancel": true, "timeout": true,
-        "denied": "agy hands a denied tool back to the model and has no code for a turn a permission ended.",
+        "denied": true,
         "unknownReason": true,
         "steering": "agy takes no message into a running turn, so Cantrip queues it for the next one.",
         "images": true, "imageDelivery": "copy"},

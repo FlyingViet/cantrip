@@ -106,9 +106,9 @@
     ]},
     "reason.denied": {"source": "repo", "wire": [
       {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
-      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
-      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ran."}},
-      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The check ran.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "tool", "tool_info": {"name": "read_file", "parameters": {"Path": "/outside/notes.txt"}}}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ERROR", "step_type": "tool", "tool_info": {"name": "read_file", "parameters": {"Path": "/outside/notes.txt"}, "error": {"message": "permission check failed for read_file \"/outside/notes.txt\": user denied permission for read_file(/outside/notes.txt)"}}}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
     ]},
     "reason.unknown": {"source": "repo", "wire": [
       {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},

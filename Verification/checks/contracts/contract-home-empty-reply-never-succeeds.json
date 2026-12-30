@@ -1,0 +1,40 @@
+{
+ "id": "contract-home-empty-reply-never-succeeds",
+ "summary": "a finished turn is checked for a reply before Home's blocks are taken out, and both the runner and the store refuse a silent success",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionCouncil.swift",
+   "snippets": [
+    "if continueAfterContextCheckpoint() { return }",
+    "if let empty = emptyHomeReply(after: end) {",
+    "if continueWithCantripHomeCorrection() { return }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripHomeBackgroundRunner.swift",
+   "snippets": [
+    "if let reply = session.homeRunReply {",
+    "text = CantripHomeStore.noReply",
+    "store.complete(runID: jobID, status: status"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripHome.swift",
+   "snippets": [
+    "let (status, summary) = Self.neverSilentSuccess(status, summary)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionEmptyReply.swift",
+   "snippets": [
+    "let silent = status == \"succeeded\" && summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty",
+    "return silent ? (\"failed\", noReply) : (status, summary)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Session/ChatSessionEmptyReply.swift",
+  "old": "return silent ? (\"failed\", noReply) : (status, summary)",
+  "new": "return (status, summary)"
+ }
+}

@@ -317,7 +317,7 @@ class TraceConformanceTests(unittest.TestCase):
             return {r.id: r for r in obligations.replay_fixtures(swift)}["fixture-backend-contract"]
 
         self.assertTrue(run(outcomes).ok, run(outcomes).detail + run(outcomes).control.detail)
-        self.assertIn("all 15 rejected", run(outcomes).control.detail)
+        self.assertIn("all 16 rejected", run(outcomes).control.detail)
         # A missing backend, a missing case and a declared gap that works after all each fail.
         self.assertIn("Codex text.streamed: no recorded outcome", run({k: v for k, v in outcomes.items() if k != "Codex"}).detail)
         lost = dict(outcomes, Copilot={k: v for k, v in outcomes["Copilot"].items() if k != "usage.turn"})

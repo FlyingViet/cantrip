@@ -10,6 +10,8 @@ import type { AgentPolicyStore, CantripHookEngine } from "./policyAndHooks";
 const APPLE_EPOCH_OFFSET = 978307200;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_ARTIFACT_PREVIEW_BYTES = 20 * 1024 * 1024;
+/** The result of a background run whose turn ended without a reply. */
+const NO_REPLY = "The run ended with no reply.";
 const MAX_PARALLEL_RUNS = 3;
 
 function toAppleSeconds(unixSeconds: number): number {
@@ -455,10 +457,12 @@ export class HostHomeEngine {
         else if (event.type === "textDelta") run.output += event.text;
         else if (event.type === "done" || event.type === "failure") {
           this.activeHandles.delete(run.id);
-          run.status = event.type === "done" ? "succeeded" : "failed";
-          run.activity = event.type === "done" ? "Finished" : event.message;
+          // The reply is the run's whole result: a turn that finished without one is a failure.
+          const problem = event.type === "failure" ? event.message : run.output.trim() ? null : NO_REPLY;
+          run.status = problem === null ? "succeeded" : "failed";
+          run.activity = problem ?? "Finished";
           run.finishedAt = nowApple();
-          if (event.type === "failure" && !run.output) run.output = event.message;
+          if (problem !== null && !run.output.trim()) run.output = problem;
           if (task) {
             task.lastRunAt = run.finishedAt;
             task.activeRunID = undefined;

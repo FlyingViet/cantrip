@@ -1,0 +1,8 @@
+{
+ "id": "antigravity-own-permission-check-ends-runs",
+ "entry": "home-run-without-a-reply-succeeds",
+ "kind": "open gap",
+ "summary": "Antigravity can still end an unattended run by its own permission check, and a run that wrote something before that still counts as answered.",
+ "evidence": "2026-12-30: unattended runs start agy without --dangerously-skip-permissions, so agy refuses calls its own check would ask about, in print mode without asking anybody. The stream of such a turn was not recorded: the reason.denied wire follows the CLI's saved transcript, and three tries to bring it about did not.",
+ "closes_when": "Unattended runs start agy so that only Cantrip's own check decides, and such a turn's stream is recorded."
+}

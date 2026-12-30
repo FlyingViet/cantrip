@@ -32,7 +32,8 @@ final class StateStore: @unchecked Sendable {
             store = try! StateStore(url: fallback)
         }
         SecretRedaction.setOnLoaded {
-            DispatchQueue.global(qos: .utility).async {
+            // Its blob cleanup takes its turn with the others, on the same queue.
+            store.maintenanceQueue.async {
                 _ = try? store.syncHandoffsFTSIfNeeded(requireMaskingReady: true)
             }
         }

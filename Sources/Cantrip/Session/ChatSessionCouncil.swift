@@ -1013,6 +1013,11 @@ extension ChatSession {
                 return
             }
             if continueAfterContextCheckpoint() { return }
+            if let empty = emptyHomeReply(after: end) {
+                turnEnd.note(empty)
+                handle(.failure(empty.message))
+                return
+            }
             if continueWithCantripHomeCorrection() { return }
             requeueUnreadSteeringNotes()
             noteTurnEnd(end)

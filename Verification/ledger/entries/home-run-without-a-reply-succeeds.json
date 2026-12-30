@@ -1,0 +1,21 @@
+{
+ "id": "home-run-without-a-reply-succeeds",
+ "title": "A background Home run whose turn ended without a reply was saved as succeeded with an empty result, so nobody saw that its report was missing",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending install",
+  "evidence": "2026-12-30, Mac mini: three scheduled runs that had failed over to Antigravity worked for 53, 188 and 303 s (14, 48 and 87 tool calls) and were saved as succeeded with an empty summary. The CLI's own log names the cause in each: in print mode it refused a tool call by its own permission check (\"soft-denying tool confirmation\") and ended the turn there; no reply was produced, so none was dropped. The check for turns that did nothing let them pass because they had tool calls and output tokens. Negative controls: with the session's, the runner's and the store's checks off, HomeEmptyReplyXCTests fails; with the Antigravity adapter's check for a refused tool off, BackendContractXCTests fails; with the Windows check off, both empty cases of host-home-empty-reply.test.ts fail."
+ },
+ "obligations": [
+  "suite-home-empty-reply",
+  "suite-backend-contract",
+  "fixture-backend-contract",
+  "recorded-windows-home-empty-reply",
+  "contract-home-empty-reply-never-succeeds"
+ ]
+}

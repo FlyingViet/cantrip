@@ -1,0 +1,6 @@
+{
+ "id": "suite-home-empty-reply",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "HomeEmptyReplyXCTests: on the real Home store, runner and session, a background task or incident run that ends without a reply (also after tool calls, or with only whitespace) is sent once more to the next backend, or to the same one when there is no other; a second empty reply fails it with the reason in both saved results; a reply of only Home blocks still succeeds; the store refuses a silent success"
+}
