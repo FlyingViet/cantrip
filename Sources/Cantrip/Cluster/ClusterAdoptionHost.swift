@@ -159,8 +159,10 @@ final class ClusterAdoptionHost {
             throw ClusterError(code: "bad-signature", message: "That request does not verify, so nothing changed.", status: 403)
         }
         try notOffering()
-        let kernel = try host.foundIfNeeded(now: ClusterSettings.now())
-        let (request, approves) = try kernel.enrollAttested(id: id, name: name, publicKey: key, now: ClusterSettings.now()) { try host.sign($0) }
+        _ = try host.foundIfNeeded(now: ClusterSettings.now())
+        guard let (request, approves) = try host.withKernel({ k in
+            try k.enrollAttested(id: id, name: name, publicKey: key, now: ClusterSettings.now()) { try host.sign($0) }
+        }) else { throw ClusterHost.noCluster }
         ClusterSettings.refresh(s)
         guard approves else { return ["message": ClusterSettings.waiting(request)] }
         Log.write("cluster: \(request.id) may approve, the first phone here, confirmed by Apple")

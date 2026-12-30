@@ -820,6 +820,24 @@ CONTRACTS = [
         ("Sources/Cantrip/Settings.swift", "CantripPaths.isXCTestHost || exists", "exists"),
     ),
     Contract(
+        "contract-kernel-looked-up-under-its-lock",
+        "withKernel and retireKernel look the kernel up inside the lock their work runs under, a member route goes on "
+        "only with the kernel that is still this device's, and a member is told no-cluster when its action was not "
+        "written down",
+        [("Sources/Cantrip/Cluster/ClusterHost.swift",
+          ["try lock.withLock { guard k === kernel else { throw Self.noCluster } return try body() }",
+           "func withKernel<T>(", "return try lock.withLock { guard let k = current(), k.clusterId != nil else { return nil }",
+           "func retireKernel<T>(", "try lock.withLock { guard let k = current() else { throw Self.noCluster }",
+           "let (request, cluster) = try locked(k) {", "return try locked(k) { // A client that paired",
+           "return try locked(k) { let nonceKey"]),
+         ("Sources/Cantrip/Cluster/ClusterAdoptionHost.swift",
+          ["try host.withKernel({ k in try k.enrollAttested(", "else { throw ClusterHost.noCluster }"]),
+         ("Sources/Cantrip/Cluster/ClusterRelay.swift",
+          ["guard let written = try host.withKernel({ try OutsideActions.handle(", "else { throw ClusterHost.noCluster }"])],
+        ("Sources/Cantrip/Cluster/ClusterHost.swift",
+         "guard let k = current(), k.clusterId != nil else { return nil }", "guard k.clusterId != nil else { return nil }"),
+    ),
+    Contract(
         "contract-tests-never-use-the-live-push-key",
         "a test process looks for Apple's push key in its own scratch home, so a throwaway cluster is never given this "
         "Mac's real one, and the test devices write their alerts to a file instead of sending them",

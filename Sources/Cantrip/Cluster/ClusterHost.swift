@@ -39,13 +39,26 @@ final class ClusterHost: @unchecked Sendable {
     var ownName: String { deviceName() }
 
     /// Opens the kernel only when a cluster exists.
-    func openKernel() -> ClusterKernel? {
-        lock.withLock {
-            if let kernel { return kernel }
-            guard ClusterKernel.exists(kernelPath) else { return nil }
-            kernel = try? ClusterKernel(path: kernelPath)
-            if let kernel, kernel.isReplicated { voting.attach(kernel, sign: sign) }
-            return kernel
+    /// It may end as soon as this returns: to write, use `withKernel`, or `locked` for one looked up earlier.
+    func openKernel() -> ClusterKernel? { lock.withLock { current() } }
+
+    /// The kernel, for a caller that holds the lock.
+    private func current() -> ClusterKernel? {
+        if let kernel { return kernel }
+        guard ClusterKernel.exists(kernelPath) else { return nil }
+        kernel = try? ClusterKernel(path: kernelPath)
+        if let kernel, kernel.isReplicated { voting.attach(kernel, sign: sign) }
+        return kernel
+    }
+
+    static let noCluster = ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404)
+
+    /// `body` on a kernel looked up earlier, refused once this device retired it: SQLite still says yes to a write whose
+    /// files are gone.
+    private func locked<T>(_ k: ClusterKernel, _ body: () throws -> T) throws -> T {
+        try lock.withLock {
+            guard k === kernel else { throw Self.noCluster }
+            return try body()
         }
     }
 
@@ -63,17 +76,23 @@ final class ClusterHost: @unchecked Sendable {
     /// The folder with the kernel (on the coordinator) or the membership (on a member).
     var folder: URL { URL(fileURLWithPath: kernelPath).deletingLastPathComponent() }
 
-    /// One caller at a time on the kernel; nil when there is none.
+    /// One caller at a time on the kernel; nil when there is none. It is looked up under the same lock `body` runs under:
+    /// between two locks it could be retired, and a write to it would be acknowledged and lost. A caller that writes must
+    /// not take nil for done.
     func withKernel<T>(_ body: (ClusterKernel) throws -> T) rethrows -> T? {
-        guard let k = openKernel(), k.clusterId != nil else { return nil }
-        defer { StandbyFeed.shared.changed(self) }
-        return try lock.withLock { try body(k) }
+        var ran = false
+        defer { if ran { StandbyFeed.shared.changed(self) } } // After the lock: it reads the kernel again.
+        return try lock.withLock {
+            guard let k = current(), k.clusterId != nil else { return nil }
+            ran = true
+            return try body(k)
+        }
     }
 
     /// Ends this device's own kernel: `body` saves what must stay, and only then its files go.
     func retireKernel<T>(_ body: (ClusterKernel) throws -> T) throws -> T {
-        guard let k = openKernel() else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
-        return try lock.withLock {
+        try lock.withLock {
+            guard let k = current() else { throw Self.noCluster }
             let value = try body(k)
             kernel = nil
             for f in [kernelPath, kernelPath + "-wal", kernelPath + "-shm"] where FileManager.default.fileExists(atPath: f) { try FileManager.default.removeItem(atPath: f) }
@@ -194,41 +213,43 @@ final class ClusterHost: @unchecked Sendable {
             let k = try foundIfNeeded(now: now)
             let tier = (json["tier"] as? String).flatMap(DeviceTier.init(rawValue:)) ?? .member
             let roles = ((json["roles"] as? [String]) ?? []).compactMap(ClusterRole.init(rawValue:))
-            let request = try lock.withLock {
-                try k.requestJoin(deviceId: json["deviceId"] as? String ?? "", name: json["name"] as? String ?? "",
-                                  publicKey: json["publicKey"] as? String ?? "", tier: tier, requestedRoles: roles,
-                                  nonce: json["nonce"] as? String ?? UUID().uuidString, tailnetNode: nil,
-                                  proto: (json["protocol"] as? NSNumber)?.intValue ?? 0, now: now)
+            let (request, cluster) = try locked(k) {
+                (try k.requestJoin(deviceId: json["deviceId"] as? String ?? "", name: json["name"] as? String ?? "",
+                                   publicKey: json["publicKey"] as? String ?? "", tier: tier, requestedRoles: roles,
+                                   nonce: json["nonce"] as? String ?? UUID().uuidString, tailnetNode: nil,
+                                   proto: (json["protocol"] as? NSNumber)?.intValue ?? 0, now: now), k.clusterId ?? "")
             }
             onChange?()
-            return Reply(status: 202, body: ["requestId": request.id, "code": request.code, "expiresAt": request.expiresAt, "clusterId": k.clusterId ?? ""])
+            return Reply(status: 202, body: ["requestId": request.id, "code": request.code, "expiresAt": request.expiresAt, "clusterId": cluster])
         }
-        guard let k = openKernel(), k.clusterId != nil else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
+        guard let k = openKernel(), k.clusterId != nil else { throw Self.noCluster }
         // "I coordinate", with proof, for a device that lost its coordinator. It says nothing a member doesn't know.
         if method == "GET", sub.hasPrefix("leader/") {
             let nonce = String(sub.dropFirst("leader/".count))
             guard nonce.range(of: "^[a-z0-9-]{16,64}$", options: .regularExpression) != nil else { throw ClusterError(code: "bad-request", message: "Malformed question.") }
-            let claim = try lock.withLock { try k.leaderClaim(nonce: nonce, sign: sign) }
+            let claim = try locked(k) { try k.leaderClaim(nonce: nonce, sign: sign) }
             return Reply(status: 200, body: try JSONSerialization.jsonObject(with: JSONEncoder().encode(claim)) as? [String: Any] ?? [:])
         }
         if method == "GET", sub.hasPrefix("join/") {
-            guard let r = k.joinRequest(String(sub.dropFirst("join/".count))) else { throw ClusterError(code: "no-request", message: "No such join request.", status: 404) }
-            var device: Any = NSNull()
-            if r.state == "admitted", let d = k.device(r.deviceId) { device = ["id": d.id, "roles": d.roles.map(\.rawValue), "tier": d.tier.rawValue] }
-            let founder = k.coordinatorId.flatMap(k.device)
-            return Reply(status: 200, body: ["state": r.state, "device": device, "clusterId": k.clusterId ?? "", "epoch": k.epoch, "clusterName": k.clusterName,
-                                             "coordinator": founder?.id ?? "", "coordinatorName": founder?.name ?? "", "coordinatorKey": founder?.publicKey ?? ""])
+            return try locked(k) {
+                guard let r = k.joinRequest(String(sub.dropFirst("join/".count))) else { throw ClusterError(code: "no-request", message: "No such join request.", status: 404) }
+                var device: Any = NSNull()
+                if r.state == "admitted", let d = k.device(r.deviceId) { device = ["id": d.id, "roles": d.roles.map(\.rawValue), "tier": d.tier.rawValue] }
+                let founder = k.coordinatorId.flatMap(k.device)
+                return Reply(status: 200, body: ["state": r.state, "device": device, "clusterId": k.clusterId ?? "", "epoch": k.epoch, "clusterName": k.clusterName,
+                                                 "coordinator": founder?.id ?? "", "coordinatorName": founder?.name ?? "", "coordinatorKey": founder?.publicKey ?? ""])
+            }
         }
         let device = try authenticate(k, method: method, path: path, headers: headers, body: raw, now: now)
         if method == "GET", sub.hasPrefix("upgrade/") {
             let parts = sub.split(separator: "/")
-            guard device.tier == .member, parts.count == 3, let index = Int(parts[2]), lock.withLock({ k.approvedBuild()?.digest }) == String(parts[1]),
+            guard device.tier == .member, parts.count == 3, let index = Int(parts[2]), try locked(k, { k.approvedBuild()?.digest }) == String(parts[1]),
                   let got = try UpgradePackage.read(String(parts[1]), index) else { throw ClusterError(code: "no-build", message: "No such build.", status: 404) }
             return Reply(status: 200, body: ["data": got.data.base64EncodedString(), "parts": got.parts])
         }
         var clientsChanged = false
         defer { if clientsChanged { clients.changed() } } // After the lock: it reads the kernel again.
-        return try lock.withLock {
+        return try locked(k) {
             // A client that paired with this member brings its key: it is taken on that member only.
             if method == "POST", sub == "client" {
                 guard device.tier == .member else { throw ClusterError(code: "tier", message: "Only full members have paired devices.", status: 403) }
@@ -326,7 +347,7 @@ final class ClusterHost: @unchecked Sendable {
         guard abs(now - ts) <= Self.clockSkewMs else { throw ClusterError(code: "clock", message: "Request timestamp is too far from the coordinator's clock.", status: 401) }
         let text = try ClusterText.requestAuth(deviceId: id, method: method, path: path, timestamp: ts, nonce: nonce,
                                                bodyHash: ClusterCrypto.hashHex(String(decoding: body, as: UTF8.self)))
-        return try lock.withLock {
+        return try locked(k) {
             let nonceKey = "\(id):\(nonce)"
             if seenNonces[nonceKey] != nil { throw ClusterError(code: "replayed", message: "Request replayed.", status: 401) }
             let device = try k.authenticate(id, text: text, signature: sig, now: now)

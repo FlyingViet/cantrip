@@ -59,6 +59,62 @@ final class ClusterHostXCTests: XCTestCase {
         }
     }
 
+    /// The same for what comes in over the network: a device told that its join request waits finds it in what this device
+    /// kept, and this device, a member by then, founds no second cluster for it.
+    func testNoJoinIsAcknowledgedOnceTheKernelIsRetired() throws {
+        final class Told: @unchecked Sendable { let lock = NSLock(); var ids: Set<String> = [], clock: Int64 = 0 }
+        for round in 0..<60 {
+            let host = ClusterHost(kernelPath: dir.appendingPathComponent("\(round)/kernel.sqlite").path,
+                                   keyStore: .file(dir.appendingPathComponent("\(round)/device-key.json")), deviceName: { "desk-a" })
+            _ = try host.foundIfNeeded(now: 1)
+            let key = ClusterCrypto.generateDeviceKey().publicKey
+            let told = Told(), started = DispatchSemaphore(value: 0), askers = DispatchGroup()
+            for asker in 0..<6 {
+                DispatchQueue.global().async(group: askers) {
+                    for n in 0... {
+                        // Far enough apart that there are never too many at once.
+                        let now = told.lock.withLock { () -> Int64 in told.clock += 10 * ClusterKernel.joinRequestTTL; return told.clock }
+                        let join = #"{"deviceId":"d-\#(asker)-\#(n)","name":"d","publicKey":"\#(key)","tier":"linux-member","roles":["storage"],"nonce":"n","protocol":1}"#
+                        let reply = host.handle(method: "POST", path: "/cluster/v1/join", headers: [:], body: Data(join.utf8), now: now)
+                        guard reply.status == 202, let id = reply.body["requestId"] as? String else { break }
+                        told.lock.withLock { _ = told.ids.insert(id) }
+                        if n == 0 { started.signal() }
+                    }
+                }
+            }
+            started.wait()
+            let kept = try host.retireKernel { k in
+                try PrivateFile.write(ClusterMember.Membership(address: "http://127.0.0.1:1", clusterId: "cluster-1", clusterName: "f", deviceId: "desk-a", coordinatorId: "desk-b",
+                                                               coordinatorName: "Desk B", coordinatorKey: "k", roles: ["runner"]), to: host.folder.appendingPathComponent("membership.json"))
+                return Set(k.pendingRequests(now: 0).map(\.id))
+            }
+            askers.wait()
+            XCTAssertEqual(told.ids.subtracting(kept), [], "round \(round): acknowledged, and in no kernel")
+            XCTAssertFalse(host.hasCluster, "round \(round): a second cluster")
+        }
+    }
+
+    /// A request that found the kernel just before this device stepped down is refused, not checked against the ended one.
+    func testAKernelFoundBeforeTheStepDownIsRefusedAfterIt() throws {
+        let host = makeHost(), member = ClusterCrypto.generateDeviceKey(), now: Int64 = 1_000
+        let k = try host.foundIfNeeded(now: now), owner = try XCTUnwrap(k.coordinatorId)
+        let request = try k.requestJoin(deviceId: "nas", name: "nas", publicKey: member.publicKey, tier: .linuxMember, requestedRoles: [.storage], nonce: "n1", tailnetNode: nil,
+                                        proto: ClusterProtocol.version, now: now)
+        var approval = k.approvalFor(request, signerId: owner, roles: [.storage], now: now, code: request.code)
+        approval.signature = try host.sign(try ClusterText.approval(approval))
+        try k.admit(approval, now: now)
+        func ask() throws -> DeviceRecord {
+            let nonce = ClusterCrypto.randomNonceText(), path = "/cluster/v1/standby"
+            let text = try ClusterText.requestAuth(deviceId: "nas", method: "POST", path: path, timestamp: now, nonce: nonce, bodyHash: ClusterCrypto.hashHex(""))
+            return try host.authenticate(k, method: "POST", path: path, headers: ["x-cantrip-device": "nas", "x-cantrip-ts": String(now), "x-cantrip-nonce": nonce,
+                                                                                  "x-cantrip-signature": ClusterCrypto.sign(text, secretKey: member.secretKey)], body: Data(), now: now)
+        }
+        XCTAssertEqual(try ask().id, "nas")
+        try host.retireKernel { _ in }
+        XCTAssertThrowsError(try ask()) { XCTAssertEqual(($0 as? ClusterError)?.code, "no-cluster") }
+        XCTAssertThrowsError(try host.retireKernel { _ in }, "it ends once") { XCTAssertEqual(($0 as? ClusterError)?.code, "no-cluster") }
+    }
+
     func testSingleDeviceHasNoKernelAndTheSameHealthBody() throws {
         let host = makeHost()
         XCTAssertEqual(String(decoding: host.healthBody(), as: UTF8.self), #"{"protocol":1,"status":"ok"}"#)

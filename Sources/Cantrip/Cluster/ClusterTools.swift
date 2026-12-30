@@ -143,12 +143,13 @@ final class ClusterTools: @unchecked Sendable {
         }
         // The device that runs the tab now, under its newest epoch. A tab of the member's own has none,
         // and must not be one this cluster has somewhere else.
-        try host.withKernel { k in
+        let checked: Void? = try host.withKernel { k in
             if let epoch = json["epoch"] as? Int { return try k.checkSession(tab.uuidString, deviceId: device, epoch: epoch) }
             guard !k.placedSessions().contains(where: { $0.id == tab.uuidString }) else {
                 throw ClusterError(code: "stale-session", message: "This tab no longer runs on this device.", status: 409)
             }
         }
+        guard checked != nil else { throw ClusterHost.noCluster }
         let params = message["params"] as? [String: Any] ?? [:], tool = params["name"] as? String
         let policy = policy()
         guard let server = registry().first(where: { $0.name == name }), !server.servedByHead, server.connector == nil,

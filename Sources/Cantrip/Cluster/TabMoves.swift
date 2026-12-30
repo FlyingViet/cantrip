@@ -365,7 +365,8 @@ final class TabMoves {
             staged["known"] = known[id]
             _ = try await perform(target, me, "stage", staged, seconds: patience)
             // From here on the new device has the tab, whatever happens to a reply.
-            epoch = try host.withKernel { try $0.moveSession(key, from: source, to: target, epoch: at.epoch) } ?? at.epoch + 1
+            guard let moved = try host.withKernel({ try $0.moveSession(key, from: source, to: target, epoch: at.epoch) }) else { throw ClusterHost.noCluster }
+            epoch = moved
         } catch {
             _ = try? await perform(target, me, "discard", ["id": key])
             throw error

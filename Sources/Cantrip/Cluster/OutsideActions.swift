@@ -122,7 +122,10 @@ enum OutsideActions {
     private static func begin(_ role: Role, id: String, tab: UUID, kind: String, key: String, own: String?) throws -> String? {
         switch role {
         case .coordinator(let host):
-            return try host.withKernel { k in try k.beginIntent(id, session: tab.uuidString, deviceId: k.coordinatorId ?? "", epoch: k.session(tab.uuidString).epoch, kind: kind, key: key, now: now()) } ?? nil
+            guard let earlier = try host.withKernel({ k in
+                try k.beginIntent(id, session: tab.uuidString, deviceId: k.coordinatorId ?? "", epoch: k.session(tab.uuidString).epoch, kind: kind, key: key, now: now())
+            }) else { throw ClusterHost.noCluster }
+            return earlier
         case .member(let member, let runner):
             guard let epoch = runner.state.hosted[tab.uuidString]?.epoch else { throw ClusterError(code: "stale-session", message: "This tab no longer runs on this device.", status: 409) }
             let answer = try wait { try await send(member, ["op": "begin", "id": id, "session": tab.uuidString, "epoch": epoch, "kind": kind, "key": key, "private": own != nil], timeout: 10) }

@@ -294,12 +294,13 @@ final class ClusterClientKeys: @unchecked Sendable {
             return
         }
         guard r.leads else { throw elsewhere }
-        _ = try host.withKernel { k in
+        let kept: Void? = try host.withKernel { k in
             try k.setClientPush(client, registration.map {
                 ClientPush(installationID: $0.installationID.uuidString, serverID: $0.serverID.uuidString, deviceToken: $0.deviceToken,
                            environment: $0.environment, topic: $0.effectiveTopic, mark: $0.mark ?? "", inputNeeded: $0.inputNeeded == true)
             })
         }
+        guard kept != nil else { throw elsewhere }
     }
 
     /// Apple no longer knows this address. The app may have registered another one meanwhile.

@@ -199,7 +199,7 @@ extension TabShipper {
         guard await MainActor.run(body: { TabPin.quick(session) }) == nil else { return TabShips.remove(id, host: host) }
         try TabShips.keepOwn(ship, id, move: move, place: place, host: host) {
             guard TabPin.reason(id) == nil, !StateStore.shared.isRevoked(id) else { throw ClusterError(code: "stale-session", message: "", status: 409) }
-            try host.withKernel { try $0.checkSession(key, deviceId: me, epoch: epoch) }
+            guard try host.withKernel({ try $0.checkSession(key, deviceId: me, epoch: epoch) }) != nil else { throw ClusterHost.noCluster }
         }
     }
 }
@@ -368,7 +368,7 @@ enum TabShips {
     /// `POST /cluster/v1/relay/ship`, from the device that runs the tab under its newest epoch.
     static func handle(_ host: ClusterHost, relay: ClusterRelay, device: String, _ json: [String: Any], now: Int64) throws -> [String: Any] {
         guard let tab = json["id"] as? String, let id = UUID(uuidString: tab), id.uuidString == tab, let epoch = json["epoch"] as? Int else { throw ClusterError(code: "bad-request", message: "Malformed copy.") }
-        func check() throws { try host.withKernel { try $0.checkSession(tab, deviceId: device, epoch: epoch) } }
+        func check() throws { guard try host.withKernel({ try $0.checkSession(tab, deviceId: device, epoch: epoch) }) != nil else { throw ClusterHost.noCluster } }
         try check()
         switch json["op"] as? String {
         case "begin":
