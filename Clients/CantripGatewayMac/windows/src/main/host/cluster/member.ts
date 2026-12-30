@@ -66,6 +66,8 @@ export class MemberAgent {
   log?: (line: string) => void;
   private server: Server | null = null;
   lastProbe: ProbeReport | null = null;
+  /** Whether the main device copies Home here, with its last answer; undefined when it doesn't know how. */
+  homeCopy: boolean | undefined;
   protected readonly keys: DeviceKeyStore;
 
   constructor(
@@ -142,6 +144,15 @@ export class MemberAgent {
       "x-cantrip-nonce": nonce,
       "x-cantrip-signature": sign(text, key.secretKey),
     };
+  }
+
+  /** A signed request to the main device. */
+  async ask(method: string, path: string, body: unknown, timeoutMs: number): Promise<{ status: number; json: Record<string, unknown> }> {
+    const m = this.membership();
+    if (!m) return { status: 0, json: {} };
+    const text = body === undefined ? "" : JSON.stringify(body);
+    const res = await this.http(`${trimSlash(m.address)}${path}`, { method, headers: await this.signedHeaders(m.deviceId, method, path, text), ...(text ? { body: text } : {}), timeoutMs });
+    return { status: res.status, json: ((await res.json()) ?? {}) as Record<string, unknown> };
   }
 
   /** Sends a join request. Returns the request ID and, off the tailnet, the code to read to the owner. */
@@ -263,7 +274,7 @@ export class MemberAgent {
     const body = JSON.stringify({ probe: this.lastProbe });
     if (!stays()) return "not-member"; // Signing would make a new key.
     let res: { status: number; json(): Promise<unknown> };
-    let json: Partial<Membership> & { code?: string };
+    let json: Partial<Membership> & { code?: string; home?: boolean };
     try {
       res = await this.http(`${trimSlash(m.address)}${path}`, { method: "POST", headers: await this.signedHeaders(m.deviceId, "POST", path, body), body });
       // Empty or cut off while the coordinator restarts: no answer, so the next heartbeat asks again.
@@ -289,6 +300,7 @@ export class MemberAgent {
       lastHeartbeat: this.clock(),
     };
     this.save(next);
+    this.homeCopy = typeof json.home === "boolean" ? json.home : undefined;
     if (next.state === "draining") {
       // Phase 1 members run no long jobs; report drained at once.
       const p = "/cluster/v1/drained";

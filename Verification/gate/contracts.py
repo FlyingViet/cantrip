@@ -1135,7 +1135,7 @@ CONTRACTS = [
         "the tests with a second device in a process of its own have a CI job of their own: what the host job skips "
         "is exactly what that job runs, from one list",
         [(".github/workflows/ci.yml",
-          ["ClusterTwoDevices|ClusterServicesTwoDevices|ClusterToolsTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices|ClusterVotersTwoDevices|ClusterClientsTwoDevices",
+          ["ClusterTwoDevices|ClusterServicesTwoDevices|ClusterToolsTwoDevices|ClusterHomeCopyTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices|ClusterVotersTwoDevices|ClusterClientsTwoDevices",
            'swift test --skip "$TWO_DEVICE_SUITES"', 'swift test --filter "$TWO_DEVICE_SUITES"'])],
         (".github/workflows/ci.yml", 'swift test --filter "$TWO_DEVICE_SUITES"', "swift --version"),
     ),
@@ -1144,12 +1144,28 @@ CONTRACTS = [
         "the main device checks scope and policy itself before a member's tool call reaches a server, and takes the "
         "server's credentials out of every answer",
         [("Sources/Cantrip/Cluster/ClusterTools.swift",
-          ["Self.withheld(server, policy: policy) == nil, !MCPShared.staysPerDevice(server) else {",
+          ["Self.withheld(server, policy: policy, shared: host.withKernel({ $0.sharedPrivateServers }) ?? []) == nil, !MCPShared.staysPerDevice(server) else {",
            "if let why = refusal(server, tab: tab, backend: backend) ?? (method == \"tools/call\" ? refusal(server, tool: tool, params[\"arguments\"], policy) : nil) {",
            "let safe = Self.without(hidden + ((try? secretValues(server)) ?? []),",
            "seat.send(data, id: number)"])],
         ("Sources/Cantrip/Cluster/ClusterTools.swift", "let safe = Self.without(hidden + ((try? secretValues(server)) ?? []),",
          "let safe = Self.without([],"),
+    ),
+    Contract(
+        "contract-home-copy-stays-inside",
+        "Home's copy is handed out only to an authenticated device that may keep it and never through a public address, "
+        "its key is sealed to full hosts only, and CI installs what the storage-only device in its test needs",
+        [("Sources/Cantrip/Cluster/HomeCopyFeed.swift",
+          ['guard !HomeCopy.isPublic(headers) else { throw ClusterError(code: "public"',
+           "let device = try host.authenticate(k, method: method, path: path, headers: headers, body: body, now: now)",
+           'guard Self.mayKeep(device) else { throw ClusterError(code: "role"']),
+         ("Sources/Cantrip/Cluster/HomeCopy.swift",
+          ["k.devices().filter { $0.tier == .member && $0.state != .removed }) })",
+           "for d in full { keys[d.id] = ClusterCrypto.seal(bytes, to: d.publicKey) }"]),
+         (".github/workflows/ci.yml", ["run: npm ci # Without it the test of Home's copy would skip."])],
+        ("Sources/Cantrip/Cluster/HomeCopy.swift",
+         "k.devices().filter { $0.tier == .member && $0.state != .removed }) })",
+         "k.devices().filter { HomeCopyFeed.mayKeep($0) && $0.state != .removed }) })"),
     ),
     Contract(
         "contract-child-tab-keeps-open-for-waits",

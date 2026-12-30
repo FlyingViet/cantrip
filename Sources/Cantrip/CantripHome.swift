@@ -1110,11 +1110,11 @@ final class CantripHomeStore: ObservableObject {
     private(set) var backgroundRevision = UUID()
     static let maximumBackgroundRuns = 30
 
-    private weak var manager: SessionManager?
+    private(set) weak var manager: SessionManager?
     /// Home's background log: finished hidden runs' transcripts are kept here.
     private(set) weak var backgroundSession: ChatSession?
     /// Starts scheduled tasks and incidents in parallel hidden sessions or project tabs.
-    private(set) lazy var runner = CantripHomeBackgroundRunner(store: self)
+    lazy var runner = CantripHomeBackgroundRunner(store: self)
     /// Announces work handed to a project tab (push and Mac notification).
     var onHandoff: ((CantripHomeBackgroundRun, CantripHomeDelegation) -> Void)?
     private var timer: Timer?
@@ -1164,6 +1164,11 @@ final class CantripHomeStore: ObservableObject {
 
     private init() {
         LiveCards.shared.onRefresh = { [weak self] in self?.liveCardsRefreshed() }
+        readState()
+    }
+
+    func readState() {
+        (tasksLoaded, storageError) = (false, nil)
         do {
             CantripPaths.migrateDurableStateIfNeeded()
             try FileManager.default.createDirectory(
@@ -1281,7 +1286,7 @@ final class CantripHomeStore: ObservableObject {
 
     /// A run Cantrip no longer has a live session for was interrupted by a quit; its task
     /// goes back to its schedule so the missed slot runs once.
-    private func reconcileInterruptedRuns() {
+    func reconcileInterruptedRuns() {
         let live = runner.liveRunIDs
         let finished = Date()
         var changed = false
@@ -1856,6 +1861,7 @@ final class CantripHomeStore: ObservableObject {
     }
 
     private func tick() {
+        guard HomeRole.refusal == nil else { return }
         applyTaskEdits()
         drainIncidentInbox()
         CantripHomeDelegations.shared.refresh()

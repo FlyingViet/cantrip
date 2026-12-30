@@ -91,12 +91,15 @@ enum ClusterSettings {
             bundles: bundles,
             services: .shared,
             upgrades: .shared)
+        member.onHomeCopy = { on in HomeCopyControl.receiver.set(on) }
         host.onServices = { device, said, k in ServiceKeeper.shared.heard(device, said, k) }
         host.onUpgrade = { device, said, k in UpgradeKeeper.shared.heard(device, said, k) }
         GracefulRestartCoordinator.shared.onRestart = { UpgradeAgent.shared.willRestart() }
         host.settleFiles()
         let changed: @Sendable () -> Void = { DispatchQueue.main.async { MainActor.assumeIsolated { refresh(s) } } }
         member.onFollow = {
+            HomeCopyControl.receiver.stop() // It may wait at a device that is gone.
+            changed()
             ClusterLink.shared.stop() // What it still waits for was the last coordinator's.
             ClusterLink.shared.start()
             TabShipper.shared.again()
@@ -132,6 +135,7 @@ enum ClusterSettings {
         if membership != nil { member.start() } else { member.stop() }
         host.voting.refresh(member) { DispatchQueue.main.async { MainActor.assumeIsolated { ClusterRunner.shared.reloadSaved(); member.reload(); refresh(s) } } }
         watchSuccession(s)
+        HomeCopyControl.refresh(s)
         let needed = membership != nil || isCoordinatorSharing()
         if needed, watch == nil {
             watch = s.objectWillChange.debounce(for: .milliseconds(300), scheduler: DispatchQueue.main).sink { _ in
@@ -163,9 +167,13 @@ enum ClusterSettings {
         guard membership == nil, host.withKernel({ $0.standbyId != nil || $0.isReplicated }) == true else {
             SuccessionWatch.shared.stop()
             TabShipper.copyOwn(false)
+            HomeCopyControl.isSure = true // Nobody else could have taken over.
             return ClusterRunner.shared.confirmOwn()
         }
-        let ready: @Sendable () -> Void = { ClusterRunner.shared.confirmOwn() }
+        let ready: @Sendable () -> Void = {
+            ClusterRunner.shared.confirmOwn()
+            DispatchQueue.main.async { MainActor.assumeIsolated { HomeCopyControl.sure(s) } }
+        }
         SuccessionWatch.shared.start(host, member, ready: ready, stepped: {
             DispatchQueue.main.async { MainActor.assumeIsolated { ClusterRunner.shared.reloadSaved(); refresh(s) } }
         })

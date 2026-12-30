@@ -169,10 +169,10 @@ final class ClusterRelay: @unchecked Sendable {
                     }
                 }
             case ("POST", "relay", 2) where parts[1] == "tool":
-                let host = host
+                let host = host, isPublic = HomeCopy.isPublic(headers)
                 // Starting a server and reading its credentials takes a moment: not on the connection's queue.
                 DispatchQueue.global(qos: .userInitiated).async {
-                    do { try ClusterTools.shared.handle(host, device: device.id, json, onGone: onGone, reply: reply) } catch {
+                    do { try ClusterTools.shared.handle(host, device: device.id, json, isPublic: isPublic, onGone: onGone, reply: reply) } catch {
                         let e = error as? ClusterError
                         reply(.init(status: e?.status ?? 500, body: ["error": e?.message ?? "The tool call failed.", "code": e?.code ?? "failed"]))
                     }

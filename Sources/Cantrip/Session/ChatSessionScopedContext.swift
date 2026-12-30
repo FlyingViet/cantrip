@@ -75,7 +75,7 @@ extension ChatSession {
         let skills = ContextKnowledge.usedSkills(in: reply.activities, permitted: turn.permittedSkills)
         let text = reply.text
         ContextKnowledge.writes.async {
-            guard ScopedContext.current() == turn.config else { return }
+            guard ScopedContext.current() == turn.config, !HomeRole.memoryIsCopy else { return }
             do {
                 try ContextKnowledge(vault: turn.vault, now: now).record(
                     turn.grant, config: turn.config, reply: text, skills: skills, witness: witness, acceptance: acceptance)

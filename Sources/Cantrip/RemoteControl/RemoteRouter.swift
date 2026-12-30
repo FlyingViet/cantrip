@@ -229,6 +229,7 @@ extension RemoteControlServer {
             handleMCP(request, on: connection)
             return
         }
+        if request.method != "GET", HomeRole.isHomes(request.path), let why = HomeRole.refusal { return sendError(503, why, on: connection) }
         if request.path == "/api/v1/familiar/team" || request.path.hasPrefix("/api/v1/familiar/team/") {
             handleFamiliarTeam(request, json: json, on: connection)
             return
@@ -881,6 +882,10 @@ extension RemoteControlServer {
             return
         }
 
+        if request.method != "GET", parts.count >= 2, parts[1] != "seen", SessionManager.isCantripHomeReserved(session), let why = HomeRole.refusal {
+            sendError(503, why, on: connection)
+            return
+        }
         if parts.count >= 3, parts[1] == "apps" {
             handleMCPApp(request, json: json, session: session, appID: String(parts[2]),
                          action: parts.count == 4 ? String(parts[3]) : parts.count == 3 ? nil : "invalid",
@@ -1700,7 +1705,7 @@ extension RemoteControlServer {
                 }
                 clientMessageID = bodyID ?? headerID
             }
-            let replyAccepted: (UUID?, Bool, Bool) -> Void = { messageID, wasQueued, deduplicated in
+            let replyNow: (UUID?, Bool, Bool, Bool?) -> Void = { messageID, wasQueued, deduplicated, copied in
                 if compactAck {
                     self.sendCompactMessageAck(
                         session,
@@ -1708,11 +1713,16 @@ extension RemoteControlServer {
                         messageID: messageID,
                         queued: wasQueued,
                         deduplicated: deduplicated,
+                        copied: copied,
                         on: connection
                     )
                 } else {
                     self.sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
                 }
+            }
+            // A cluster that copies Home says yes once the other devices that could take over have the message too.
+            let replyAccepted: (UUID?, Bool, Bool) -> Void = { messageID, wasQueued, deduplicated in
+                Self.afterHomeCopy(of: session) { replyNow(messageID, wasQueued, deduplicated, $0) }
             }
             var idempotencyToken: RemoteMessageIdempotencyStore.Token?
             let failAndSend: (Int, String) -> Void = { status, message in

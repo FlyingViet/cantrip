@@ -13,6 +13,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cryptoReady, hashHex } from "./crypto";
+import { HomeCopyKeeper } from "./homeCopy";
 import { MemberAgent } from "./member";
 import { probeLocal } from "./probe";
 import { JOIN_REQUEST_TTL_MS, type Role } from "./protocol";
@@ -87,6 +88,7 @@ async function run(agent: MemberAgent): Promise<void> {
       log("not joined: the owner refused this device. Restart the container to ask again");
     }
   }
+  const home = new HomeCopyKeeper(agent, log);
   let beat = 0;
   let lastState = "";
   for (;;) {
@@ -95,7 +97,11 @@ async function run(agent: MemberAgent): Promise<void> {
       const state = result === "ok" ? agent.membership()!.state : result;
       if (state !== lastState) log(`state ${state}`);
       lastState = state;
-      if (result === "removed") writeFileSync(removedMarker, `${Date.now()}\n`);
+      if (result === "removed") {
+        writeFileSync(removedMarker, `${Date.now()}\n`);
+        agent.homeCopy = false;
+        home.drop();
+      } else if (result === "ok") home.follow(agent.homeCopy);
       beat++;
     }
     await sleep(HEARTBEAT_MS);

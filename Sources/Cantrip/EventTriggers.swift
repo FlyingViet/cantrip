@@ -351,7 +351,7 @@ final class EventTriggerEngine {
         self.manager = manager
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.evaluateWatchers() }
+            Task { @MainActor in if HomeRole.refusal == nil { self?.evaluateWatchers() } }
         }
     }
 
@@ -517,6 +517,7 @@ final class EventTriggerEngine {
         guard var spec = triggers[triggerID], spec.kind == .webhook else {
             throw EventTriggerError(404, "Webhook trigger not found.")
         }
+        if let why = HomeRole.refusal { throw EventTriggerError(503, why) }
         guard spec.enabled else {
             throw EventTriggerError(409, "Webhook trigger is currently paused.")
         }

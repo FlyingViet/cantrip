@@ -523,7 +523,7 @@ extension ChatSession {
     /// The tab shows the pending resume at once; the work itself starts after `delay`.
     /// `moved`: another device ran it until now, so it isn't one more relaunch.
     func continueAfterLaunch(after delay: TimeInterval = 0, moved: Bool = false) {
-        guard hasRestoredWork, !isStreaming, !autoResumePending, !ClusterRunner.mustWait(id) else { return }
+        guard hasRestoredWork, !isStreaming, !autoResumePending, !ClusterRunner.mustWait(id), !isHomeElsewhere else { return }
         if let run = restoredRun, canResume, currentRunID == run.id {
             // A run that had failed was waiting for Continue; relaunching doesn't retry it.
             guard !run.stoppedOnFailure || runsUnattended else {
@@ -655,7 +655,7 @@ extension ChatSession {
     }
 
     func performResume(auto: Bool, reason: String? = nil) {
-        guard !isStreaming, !ClusterRunner.mustWait(id), let original = currentRunPrompt else { return }
+        guard !isStreaming, !ClusterRunner.mustWait(id), !isHomeElsewhere, let original = currentRunPrompt else { return }
         canResume = false
         interruptionAwaitsResume = false
         var preamble = resumePreamble(original: original, runs: currentRunID.map(runChain(endingAt:)) ?? [], moved: reason == RunJournal.moveResumeReason)
@@ -1208,7 +1208,7 @@ extension ChatSession {
     /// related to it. Grouping is normally decided while the previous turn was running.
     func drainQueue() {
         guard !isDrainingQueue else { return }
-        guard !isStreaming, journalError == nil, !queued.isEmpty, !drainAfterGrouping, !childMergeHold else { return }
+        guard !isStreaming, journalError == nil, !queued.isEmpty, !drainAfterGrouping, !childMergeHold, !isHomeElsewhere else { return }
         // An interrupted run continues before anything queued behind it, including before
         // `continueAfterLaunch` arms `autoResumePending`.
         guard !autoResumePending, !awaitsLaunchResume else { return }

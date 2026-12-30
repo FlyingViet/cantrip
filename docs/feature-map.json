@@ -3040,6 +3040,45 @@
       }
     },
     {
+      "id": "cluster-home-copy",
+      "platform": "macos",
+      "title": "Home's conversation, tasks, session logs and memory on every device that may become the main one, sealed on a storage-only member; private tool servers shared inside the cluster",
+      "ownerPaths": [
+        "Sources/CantripCluster/ClusterHomeCopy.swift",
+        "Sources/Cantrip/HomeRole.swift",
+        "Sources/Cantrip/Cluster/HomeCopy.swift",
+        "Sources/Cantrip/Cluster/HomeCopyFeed.swift",
+        "Sources/Cantrip/Cluster/HomeCopyMemory.swift",
+        "Sources/Cantrip/Cluster/HomeCopyReceiver.swift",
+        "Sources/Cantrip/Cluster/HomeCopyTakeover.swift",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/homeCopy.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-home-copy.test.ts",
+        "Tests/ClusterHostTests/ClusterHomeCopyXCTests.swift",
+        "Tests/ClusterHostTests/ClusterHomeCopyTwoDevicesXCTests.swift"
+      ],
+      "navigation": "On the main device's console run cantrip cluster home-copy on, then cantrip cluster home-copy until each device has everything. cantrip cluster share-tools personal,homelab shares the private tool servers.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "swift",
+          "test",
+          "-j",
+          "3",
+          "--filter",
+          "ClusterHomeCopyXCTests|ClusterHomeCopyTwoDevicesXCTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "A message to Home and a memory note written on the main device are on the second one, and the new main device shows both after the first is killed.",
+          "With the copy off the new main device shows neither.",
+          "The storage-only member's files hold no readable word and open only with a host's key.",
+          "A peer outside the cluster gets 401, and a member that comes in through a public address 403.",
+          "Only the main device takes messages for Home and writes the memory."
+        ]
+      }
+    },
+    {
       "id": "cluster-standby",
       "platform": "macos",
       "title": "Keep a standby: one device keeps a copy of the cluster and takes over by hand when the main device is lost; the old one steps down when it is back",

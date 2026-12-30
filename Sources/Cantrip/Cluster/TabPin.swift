@@ -75,6 +75,11 @@ enum TabPin {
         (isCommand(a.toolName) ? tabsRead([a.input, a.terminalCommand].compactMap { $0 }.joined(separator: "\n")).compactMap { $0 } : []) + a.children.flatMap { tabsRead($0) }
     }
 
+    /// Tool servers with private data.
+    static func withheld(_ policy: PrivacyGateSettings = AgentPolicyStore.shared.current().privacyGate) -> Set<String> {
+        Set(policy.cloudRuns.excludeMCP.map { $0.lowercased() } + ["personal"])
+    }
+
     /// What one tool call says about the tab, or nil when it read nothing private.
     static func reason(tool: String, input: String?, policy: PrivacyGateSettings = AgentPolicyStore.shared.current().privacyGate) -> String? {
         if let source = PrivacyContentSources.sources(tool: tool, input: input, settings: policy.contentRouting).min() {
@@ -82,7 +87,7 @@ enum TabPin {
         }
         let (server, name) = PrivacyContentSources.split(tool)
         if server == AgentWindowsMCP.serverName { return "It used apps on this Mac, which stay on this device." }
-        let withheld = Set(policy.cloudRuns.excludeMCP.map { $0.lowercased() } + ["personal"])
+        let withheld = withheld(policy)
         let full = tool.lowercased()
         if withheld.contains(server) { return "It used the private tool server \(server), which stays on this device." }
         if full.hasPrefix("mcp__") || !server.isEmpty, let word = ["gmail", "calendar", "contacts", "imessage", "outlook", "mail"].first(where: full.contains) {

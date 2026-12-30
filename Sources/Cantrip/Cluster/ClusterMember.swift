@@ -101,6 +101,8 @@ final class ClusterMember: @unchecked Sendable {
     private(set) lazy var copy = StandbyCopy(self)
     /// Another device coordinates from now on.
     var onFollow: (@Sendable () -> Void)?
+    /// Whether the cluster copies Home to this device, with each answer; true when that is news.
+    var onHomeCopy: (@Sendable (Bool) -> Bool)?
     /// The membership or what Settings show about it changed.
     var onChange: (@Sendable () -> Void)?
 
@@ -431,6 +433,7 @@ final class ClusterMember: @unchecked Sendable {
         }
         guard stays(m, mark) else { return left() }
         if let on = reply.json["standby"] as? Bool { copy.set(on) }
+        if let on = reply.json["home"] as? Bool, let onHomeCopy, onHomeCopy(on) { visible = true }
         if let store = reply.json["store"] as? [String: Any] { host.voting.told(store, m) }
         if m.state == "draining" { _ = try? await request(m.address, "POST", "/cluster/v1/drained", body: Data("{}".utf8), signedAs: m.deviceId) }
         if visible { onChange?() }

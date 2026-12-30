@@ -130,6 +130,12 @@ final class HandoffLog {
     init(url: URL, stateStore: StateStore? = nil) {
         self.url = url
         self.stateStore = stateStore
+        loadAgain()
+    }
+
+    /// At the start, and when another device's Home came to this one.
+    func loadAgain() {
+        records = [:]
         if let stateStore {
             if let list = try? stateStore.loadHandoffs(), !list.isEmpty {
                 records = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { $1 })

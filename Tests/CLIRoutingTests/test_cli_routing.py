@@ -54,7 +54,8 @@ class CLIRoutingTests(unittest.TestCase):
                      ["cluster", "upgrade"], ["cluster", "upgrade", "--device", "desk-b"], ["cluster", "upgrade", "pause"],
                      ["cluster", "auto-place"], ["cluster", "auto-place", "on"], ["cluster", "memory", "--json"],
                      ["cluster", "standby", "desk-b"], ["cluster", "promote"], ["cluster", "snapshot", "show", "s1"],
-                     ["cluster", "voters"], ["cluster", "voters", "add", "desk-b", "witness-a"]]:
+                     ["cluster", "voters"], ["cluster", "voters", "add", "desk-b", "witness-a"],
+                     ["cluster", "home-copy"], ["cluster", "home-copy", "on"], ["cluster", "share-tools", "notes"]]:
             self.assertTrue(self.routed(*args), args)
         self.assertFalse(self.routed("cluster", "of", "macs", "or", "one?"), "a question about clusters stays a question")
         for args in [["privacy", "report"], ["privacy", "report", "--days", "14"], ["privacy", "test", "hello"],

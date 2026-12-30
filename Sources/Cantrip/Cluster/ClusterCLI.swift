@@ -31,6 +31,8 @@ enum ClusterCLI {
       voters                                  Which devices keep the cluster's records together, and whether all of them do
       voters add <device>.. [--replace <old>] Three or five devices that choose the next main device by themselves (owner, at a console)
       voters remove <device>.. | off          With fewer than three, one device keeps the records again
+      home-copy [on | off]                    Keep Home's conversation, tasks and memory on every main device, sealed on storage-only ones (owner, at a console)
+      share-tools [<server>,.. | none]        Let the other devices' tabs use these private tool servers on the main device (owner, at a console)
       snapshot [show <id> | forget <id>]      What this device changed alone, after another one had taken over
       upgrade [--device D]                    Give this Mac's build to the other devices, one at a time (owner, at a console)
       upgrade status | pause | resume | abort How it is going; stop before the next device; go on; end it
@@ -279,6 +281,18 @@ enum ClusterCLI {
             print("Saved the draft. Nothing changed yet: approve it in Settings › Devices with “Share Changes With All Devices”.")
         case "upgrade":
             return try upgrade(k, positional.first, only: flag(rest, "--device"), json: json, now: now, requireOwner)
+        case "home-copy":
+            return try homeCopy(host, k, positional.first, json: json, now: now, requireOwner)
+        case "share-tools":
+            if let word = positional.first {
+                let names = word == "none" ? [] : word.split(separator: ",").map(String.init), known = Set((MCPRegistry.load()?.servers ?? []).map { $0.name.lowercased() })
+                if let unknown = names.first(where: { !known.contains($0.lowercased()) }) { throw CantripCLI.Failure(message: "There is no tool server \(unknown) on this device.") }
+                if let no = names.first(where: { ClusterKernel.neverShared.contains($0.lowercased()) }) { throw CantripCLI.Failure(message: "\(no) can't be shared with other devices.") }
+                _ = try requireOwner()
+                try k.setSharedPrivateServers(names)
+            }
+            let all = k.sharedPrivateServers
+            print(all.isEmpty ? "No private tool server is shared: tabs on other devices can't use them." : "Shared inside this cluster, running here: \(all.joined(separator: ", ")). Another device gets the list once you choose \"Share Changes With All Devices\" in Settings.")
         case "standby":
             return try standby(k, positional.first, now: now, requireOwner)
         case "voters":
@@ -293,6 +307,31 @@ enum ClusterCLI {
     }
 
     private static func ago(_ at: Int64, _ now: Int64) -> String { now - at < 60_000 ? "\(max(0, now - at) / 1_000) s ago" : "\((now - at) / 60_000) min ago" }
+
+    static func homeCopy(_ host: ClusterHost, _ k: ClusterKernel, _ word: String?, json: Bool, now: Int64, _ requireOwner: () throws -> (DeviceRecord, DeviceKeyPair)) throws -> Int32 {
+        if let word {
+            guard ["on", "off"].contains(word) else { throw CantripCLI.Failure(message: "Use home-copy on or home-copy off.") }
+            _ = try requireOwner()
+            if word == "on", !k.homeCopy { try k.setHomeCopy(true) } else if word == "off" { try k.setHomeCopy(false) }
+        }
+        let status = try PrivateFile.read(HomeCopyFeed.Status.self, from: host.folder.appendingPathComponent("home-copy-status.json"))
+        if json {
+            var body = try status.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) as? [String: Any] ?? [:] } ?? [:]
+            body["on"] = k.homeCopy
+            print(String(decoding: try JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+            return 0
+        }
+        guard k.homeCopy else { print("Off: Home's conversation, tasks and memory are on this device only."); return 0 }
+        guard let status else { print("On. The first copy is being made."); return 0 }
+        print("On: \(status.bytes / 1_000_000) MB, \(status.whole ? "whole" : "being made").")
+        for r in status.receivers {
+            let behind = r.log == status.log ? max(0, status.head - r.n) : status.head
+            print("  \(r.name): \(behind == 0 ? "has everything" : "\(behind) change(s) behind"), asked \(ago(Int64(r.at * 1_000), now))\(r.opens ? "" : ", sealed: it can't read it")")
+        }
+        for d in k.devices() where d.id != k.coordinatorId && d.state != .removed && HomeCopyFeed.mayKeep(d) && !status.receivers.contains(where: { $0.id == d.id }) { print("  \(d.name): hasn't asked for it yet") }
+        for path in status.tooLarge { print("  Too large to copy: \(path)") }
+        return 0
+    }
 
     static func standby(_ k: ClusterKernel, _ target: String?, now: Int64, _ requireOwner: () throws -> (DeviceRecord, DeviceKeyPair)) throws -> Int32 {
         guard let target else {

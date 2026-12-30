@@ -101,6 +101,23 @@ extension RemoteControlServer {
         }
     }
 
+    /// `reply` hears whether every connected device that could take over has what `session` holds now; nil, at once,
+    /// where Home isn't copied.
+    @MainActor
+    static func afterHomeCopy(of session: ChatSession, _ reply: @escaping @MainActor (Bool?) -> Void) {
+        #if canImport(CantripCluster)
+        if HomeCopyFeed.shared.isOn, !session.isPrivate, !session.isLocalPrivate {
+            session.persistTranscript()
+            Task { @MainActor in
+                try? await session.flushJournal()
+                HomeCopyFeed.shared.confirm { copied in DispatchQueue.main.async { MainActor.assumeIsolated { reply(copied) } } }
+            }
+            return
+        }
+        #endif
+        reply(nil)
+    }
+
     /// Lightweight `POST /messages?ack=compact` reply so weak cellular links confirm acceptance
     /// in a few hundred bytes instead of transferring the tab's recent transcript in the write reply.
     @MainActor
@@ -110,6 +127,7 @@ extension RemoteControlServer {
         messageID: UUID?,
         queued: Bool,
         deduplicated: Bool,
+        copied: Bool? = nil,
         on connection: RemoteRequestConnection
     ) {
         connection.trace.enter(.journalWait)
@@ -132,6 +150,7 @@ extension RemoteControlServer {
                     "queuedCount": session.queued.count,
                     "latestSeq": session.latestSeq,
                 ]
+                if let copied { payload["copied"] = copied }
                 if let clientMessageID { payload["clientMessageID"] = clientMessageID.uuidString }
                 if let messageID { payload["messageID"] = messageID.uuidString }
                 if let historyRevision = summary["historyRevision"] as? String {

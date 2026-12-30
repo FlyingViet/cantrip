@@ -72,11 +72,16 @@ final class HeadServerUpstream: Upstream, @unchecked Sendable {
 
     private func answer(_ message: [String: Any], _ id: Any) async -> Data {
         #if canImport(CantripCluster)
-        guard let main = ClusterLink.shared.member.membership?.coordinatorName else {
+        guard let membership = ClusterLink.shared.member.membership else {
             return MCPRelay.errorReply(id: id, message: "\(server.name) was on this cluster's main device, and this device isn't connected to one any more.")
         }
+        let main = membership.coordinatorName
+        if TabPin.withheld().contains(server.name.lowercased()), !HomeCopy.isOwnNetwork(URL(string: membership.address)?.host ?? "") {
+            return MCPRelay.errorReply(id: id, message: "\(server.name) holds private data, and this device reaches the main one through a public address. Use the home network or Tailscale.")
+        }
         guard let tab = hello.tab.flatMap(UUID.init(uuidString:)) else { return MCPRelay.errorReply(id: id, message: "\(server.name) runs on the main device, which only takes calls from a tab.") }
-        if StateStore.isExcludedSession(tab) || TabPin.reason(tab) != nil {
+        // A server with private data is offered only when the owner shares it inside the cluster, and then to such a tab too.
+        if StateStore.isExcludedSession(tab) || (TabPin.reason(tab) != nil && !TabPin.withheld().contains(server.name.lowercased())) {
             return MCPRelay.errorReply(id: id, message: "This tab holds private data, which stays on this device, so it can't use \(server.name) on the main device.")
         }
         var body: [String: Any] = ["server": server.name, "tab": tab.uuidString, "backend": hello.backend ?? "", "link": link, "message": message]
@@ -126,15 +131,16 @@ final class ClusterTools: @unchecked Sendable {
 
     /// Why a server isn't offered to other devices, or nil. Private servers and those tied to one
     /// device are never served, whatever a member asks for.
-    static func withheld(_ server: MCPServer, policy: AgentPolicyDocument) -> String? {
-        let own = Set(policy.privacyGate.cloudRuns.excludeMCP.map { $0.lowercased() } + ["personal", "bitwarden"])
+    /// The owner may share some of them inside the cluster (`shared`), never passwords or forms.
+    static func withheld(_ server: MCPServer, policy: AgentPolicyDocument, shared: [String] = []) -> String? {
+        let own = Set(policy.privacyGate.cloudRuns.excludeMCP.map { $0.lowercased() } + ["personal"]).subtracting(shared).union(ClusterKernel.neverShared)
         if own.contains(server.name.lowercased()) || BitwardenAutoUnlock.isBitwardenServer(name: server.name, isRemote: server.isRemote) { return "reads private data" }
         if ClusterBundles.exposesCredential(server) { return "has a credential in its arguments" }
         return nil
     }
 
     /// Runs one message; `reply` comes once, later. `onGone` hears when the member gave up.
-    func handle(_ host: ClusterHost, device: String, _ json: [String: Any], onGone: (@escaping () -> Void) -> Void = { _ in },
+    func handle(_ host: ClusterHost, device: String, _ json: [String: Any], isPublic: Bool = false, onGone: (@escaping () -> Void) -> Void = { _ in },
                 reply: @escaping (ClusterHost.Reply) -> Void) throws {
         guard let name = json["server"] as? String, let message = json["message"] as? [String: Any], let method = message["method"] as? String, message["id"] != nil,
               let tab = (json["tab"] as? String).flatMap(UUID.init(uuidString:)), let link = json["link"] as? String, link.count <= 64,
@@ -153,9 +159,14 @@ final class ClusterTools: @unchecked Sendable {
         let params = message["params"] as? [String: Any] ?? [:], tool = params["name"] as? String
         let policy = policy()
         guard let server = registry().first(where: { $0.name == name }), !server.servedByHead, server.connector == nil,
-              Self.withheld(server, policy: policy) == nil, !MCPShared.staysPerDevice(server) else {
+              Self.withheld(server, policy: policy, shared: host.withKernel({ $0.sharedPrivateServers }) ?? []) == nil, !MCPShared.staysPerDevice(server) else {
             Log.write("cluster-tools: refused \(MCPRelay.logSafe(name)) for \(device), tab \(tab.uuidString.prefix(8)): not offered")
             throw ClusterError(code: "no-server", message: "The main device has no tool server \(name) for other devices.", status: 404)
+        }
+        // Private data goes between the owner's own devices only.
+        if isPublic, Self.withheld(server, policy: policy) != nil {
+            Log.write("cluster-tools: refused \(server.name) for \(device): through a public address")
+            throw ClusterError(code: "public", message: "\(server.name) holds private data, which never leaves your own network.", status: 403)
         }
         if let why = refusal(server, tab: tab, backend: backend) ?? (method == "tools/call" ? refusal(server, tool: tool, params["arguments"], policy) : nil) {
             Log.write("cluster-tools: refused \(server.name)\(tool.map { "/" + MCPRelay.logSafe($0) } ?? "") for \(device), tab \(tab.uuidString.prefix(8))")

@@ -182,6 +182,7 @@ final class MemoryStore {
     }
 
     func ensureVault() {
+        guard !HomeRole.memoryIsCopy else { return }
         let fm = FileManager.default
         if !fm.fileExists(atPath: dirURL.path) {
             try? fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
@@ -298,6 +299,9 @@ final class MemoryStore {
         USER.md (model of the user — cap \(Self.userCap) chars, now \(user.count)):
         \(user)
         """
+        if HomeRole.memoryIsCopy {
+            return block + "\n\nThese files are a read-only copy here: another device of the cluster writes the memory. Don't change them or their permissions; say what should be remembered in your answer, which reaches that device's daily log."
+        }
         if includeCapWarning, memory.count > Self.memoryCap || user.count > Self.userCap {
             block += "\n\nWARNING: a core memory file is over its cap. Consolidate it now (merge duplicates, drop stale entries) — do not just append."
         }
@@ -329,12 +333,15 @@ final class MemoryStore {
     /// Session layer: append each completed exchange to a daily log the
     /// agent can grep (poor man's full-text session search).
     func logExchange(user: String, assistant: String, backend: String) {
-        try? FileManager.default.createDirectory(at: sessionsURL,
-                                                 withIntermediateDirectories: true)
-        let now = Date()
-        let file = sessionsURL.appendingPathComponent("\(ISODate.localDay(now)).md")
+        let now = Date(), day = ISODate.localDay(now)
         let cleanUser = ConversationContextBuilder.stripInjectedEnvelopes(user)
         let entry = "\n## \(Self.clock.string(from: now)) · \(backend)\n**User:** \(cleanUser)\n\n**Assistant:** \(assistant.prefix(3000))\n"
+        if HomeRole.memoryIsCopy, directory == nil || directory?.path == URL(fileURLWithPath: AppSettings.shared.memoryPath).path {
+            HomeRole.forward?(day, entry)
+            return
+        }
+        try? FileManager.default.createDirectory(at: sessionsURL, withIntermediateDirectories: true)
+        let file = sessionsURL.appendingPathComponent("\(day).md")
         guard let data = entry.data(using: .utf8) else { return }
         do {
             try FileAppend.append(data, to: file)

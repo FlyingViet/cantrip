@@ -375,6 +375,11 @@ final class SessionManager: ObservableObject {
         }
     }
 
+    /// Home came from another device: what was queued there goes on here.
+    func continueHome() {
+        for tab in [homeSession, familiarSession] + Array(agentSessions.values) where tab.hasRestoredWork { tab.continueAfterLaunch(after: 1) }
+    }
+
     /// Called after every tab mutation/selection, so a crash or force-quit
     /// still restores the right tabs.
     func persistOpenSessions() {

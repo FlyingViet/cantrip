@@ -133,7 +133,7 @@ REQUIREMENTS = [
                 {"ios-tests": ("ClusterApprovalTests",), "mac-home-tests": ("ClusterApprovalTests",),
                  "windows-tests": _vitest("cluster-kernel", "cluster-secrets", "cluster-member", "cluster-fixtures",
                                           "cluster-devices-page", "cluster-settings", "cluster-client", "cluster-pake",
-                                          "cluster-adoption", "cluster-phone-anywhere", "mdns",
+                                          "cluster-adoption", "cluster-phone-anywhere", "cluster-home-copy", "mdns",
                                           "single-device-settings-parity")}),
     Requirement("recorded-paste-sign-in-clients",
                 "the clients ask for a pasted-code sign-in, show its link and field, send the code once and offer Terminal",

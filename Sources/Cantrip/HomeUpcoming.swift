@@ -155,6 +155,12 @@ final class HomeUpcoming {
 
     // MARK: Delivering steps
 
+    /// Home's own steps run where Home is; a tab's own run where the tab is.
+    private func awayWithHome(_ step: ScheduledStep) -> Bool {
+        guard HomeRole.refusal != nil else { return false }
+        return SessionManager.isCantripHomeReserved(step.tabID) || manager?.managedSession(id: step.tabID) == nil
+    }
+
     /// Delivers each step that's due. One waiting for a quiet Home goes once Home has had no
     /// background runs for a minute, or at its deadline (three hours after it was due if it set none).
     func tick() {
@@ -166,7 +172,7 @@ final class HomeUpcoming {
         var due: [ScheduledStep] = []
         for index in records.steps.indices {
             let step = records.steps[index]
-            guard step.status == .scheduled, step.runAt <= date else { continue }
+            guard step.status == .scheduled, step.runAt <= date, !awayWithHome(step) else { continue }
             let deadline = step.deadline ?? step.runAt.addingTimeInterval(3 * 3_600)
             if step.whenHomeIsQuiet, !quiet, date < deadline { continue }
             if step.handoffCheck == nil {

@@ -148,6 +148,7 @@ final class TestDevice {
         chmod(stub.path, 0o700)
         (s.copilotPath, s.claudePath, s.codexPath) = (stub.path, stub.path, stub.path)
         (s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork, s.claudeWorkdir) = (.claudeCode, false, false, false, false, projects.path)
+        s.memoryPath = folder.appendingPathComponent("memory").path // Never the one of whoever runs the tests.
         let log = folder.appendingPathComponent("prompts.jsonl")
         let make: @MainActor (UUID) -> ChatSession = { id in
             let backend = ScriptedBackend(log: log, tab: id)

@@ -33,6 +33,8 @@ struct ClusterBundles {
         func ready() -> Bool { MainActor.assumeIsolated { MCPServerHub.shared.states[name]?.phase == .ready } }
         return Thread.isMainThread ? ready() : DispatchQueue.main.sync { ready() }
     }
+    /// Private servers that the owner shares inside this cluster (`cantrip cluster share-tools`).
+    var sharedPrivate: () -> [String] = { ClusterHost.shared.withKernel { $0.sharedPrivateServers } ?? [] }
     var skills = SkillsLibrary()
     /// The services as the owner drafted them here (`cantrip cluster service`).
     var servicesFile: URL = (CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser)
@@ -88,14 +90,18 @@ struct ClusterBundles {
     /// are already in the Keychain: they stay there unread, and only their names travel.
     func servers() -> Servers {
         var out = Servers()
-        let privateServers = Set(policy.current().privacyGate.cloudRuns.excludeMCP.map { $0.lowercased() } + ["personal"])
+        // One the owner shares inside the cluster is offered from here, never copied: only its name leaves.
+        let shares = sharedPrivate(), privateServers = TabPin.withheld(policy.current().privacyGate).subtracting(shares).union(ClusterKernel.neverShared)
         let shared = registry().filter { $0.enabled && !$0.servedByHead && $0.connector == nil && !MCPRegistry.isCantripRelayCommand($0.command) }
-        for server in shared { offer(server, privateServers, &out, served: !MCPShared.staysPerDevice(server)) }
+        for server in shared {
+            let served = !MCPShared.staysPerDevice(server)
+            offer(server, served ? privateServers : privateServers.union(shares), &out, served: served)
+        }
         guard let object = (try? Data(contentsOf: mcpFile)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
               let all = (object["mcpServers"] ?? object["servers"]) as? [String: [String: Any]] else { return out }
         let known = Set(shared.map(\.name))
         let imported = MCPRegistry.parse(all.filter { !known.contains($0.key) }, source: "cluster")
-        for server in imported.servers where offer(server, privateServers, &out) {
+        for server in imported.servers where offer(server, privateServers.union(shares), &out) {
             for key in server.secretEnv { out.credentials[Self.secretName(server: server.name, key: key)] = imported.secrets[MCPSecrets.envAccount(server.name, key)] }
             for name in server.secretHeaders { out.credentials[Self.secretName(server: server.name, key: name)] = imported.secrets[MCPSecrets.headerAccount(server.name, name)] }
         }

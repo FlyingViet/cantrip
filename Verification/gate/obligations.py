@@ -1411,6 +1411,17 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "per-device servers, and none of them runs; a secret the server says is never in what the other device "
               "receives, also after it changed under an open session; what any project denies is refused; both devices share one "
               "process, and a main device that can't be reached is a clear error"),
+        suite("suite-cluster-home-copy", ["ClusterHomeCopyXCTests"],
+              "Home's copy on databases and folders of their own: a sealed object opens only with its key, number, log and "
+              "what it replaces; the newest whole copy that a main device signed is opened and a forged one refused; what "
+              "only the new main device had is kept; a removed device gets no further key; only the home network and "
+              "Tailscale count as the own network; with the copy off nothing is watched, kept or said; bitwarden and forms "
+              "are never shared"),
+        suite("suite-cluster-home-copy-two-devices", ["ClusterHomeCopyTwoDevicesXCTests"],
+              "two hosts as two processes and the real Linux member with the storage role: a message to Home and a memory "
+              "note are on the second host, and on the new main device after a takeover and after a kill; one device takes "
+              "messages for Home at a time; the storage member can read nothing of its copy; a peer outside the cluster and "
+              "a public address are refused; with the copy off the new main device has neither"),
         suite("suite-mcp-shared-process", ["MCPSharedProcessXCTests"],
               "one process per local tool server for every session on a cluster's main device, each answer to the session "
               "that asked; a single device, a private server and one tied to a device keep a process per session"),

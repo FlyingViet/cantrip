@@ -291,6 +291,7 @@ final class ClusterHost: @unchecked Sendable {
                 body["coordinatorEpoch"] = k.coordinatorEpoch
                 body["successors"] = k.successors().compactMap { g in k.device(g.deviceId).flatMap { d in Succession.address(d).map { ["id": d.id, "key": d.publicKey, "name": d.name, "address": $0] } } }
                 body["standby"] = k.standbyId == device.id
+                if HomeCopyFeed.mayKeep(me) { body["home"] = k.homeCopy }
                 if let store = voting.heard(device.id, json["store"], k) { body["store"] = store }
                 if k.deposedId == device.id { try k.heardDeposed() }
                 if try k.takeProbeRequest(device.id) { body["probe"] = true }

@@ -170,7 +170,7 @@ Each setting says where it applies:
 | All devices | Shared: default backends, models, efforts, tiers, smart routing, fallback order. Changed on the coordinator |
 | All devices, signed | Allow actions, the agent policy, tool servers, skills and the list of services. They can make code run, so each change carries your signature and every member checks it before using it |
 | One device | Paths, ports, startup, build queue: kept on that device. Open them from its page (`?device=ID` on `/api/v1/settings`) |
-| Pinned | The memory folder and personal context: they stay on their device |
+| Pinned | The memory folder and personal context: they stay on their device, unless [Home is copied](#homes-data-on-every-main-device) to your other ones |
 
 A change made against an older revision gets `409` with the current values; a status line that
 merely moved on (memory, last seen) doesn't count as a change.
@@ -311,13 +311,15 @@ an answer, the other device gets `[hidden]` in its place.
 |---|---|
 | Most local and remote ones | On the main device, one process each for all agents. `uber` takes one call at a time |
 | Xcode, the agents' browser, `rea`, and any server with `"perSession": true` | On each device, one per session, because they act on that device |
-| Those the Privacy Gate keeps from cloud runs (by default `personal`, `homelab`, `bitwarden` and `forms`), and ones with a credential in their command | On the main device only. Other devices aren't offered them |
+| Those the Privacy Gate keeps from cloud runs (by default `personal`, `homelab`, `bitwarden` and `forms`) | On the main device only. Other devices aren't offered them until you share one inside the cluster with `cantrip cluster share-tools personal,homelab`. `bitwarden` and `forms` can't be shared |
+| Ones with a credential in their command | On the main device only. Other devices aren't offered them |
 | A server the other device has itself under the same name | There. Remove it on that device to use the main device's |
 | Servers from `~/.config/cantrip/mcp.json` | On each device, as described below |
 
 The main device checks each call again with its own switches, tool limits, agent policy and hooks, and logs which
 device and tab made it. It can't tell which project a call is for, so a tool that any project's rules deny or ask about is refused. A tool that asks for approval each time can't be used from another device: the agent is
-told to do that step in a tab on the main device. A private or pinned tab can't call the main device.
+told to do that step in a tab on the main device. A pinned tab can call only the private servers you shared; a Private tab
+can't call the main device at all. A tab that used a shared private server is pinned to its device from then on, as it would be on the main one.
 
 If the main device can't be reached, the agent gets an error, never an empty result: "notes runs on the main device
 (NAME), which can't be reached right now, so nothing was called. Try again when it is back." If the
@@ -364,7 +366,8 @@ cantrip cluster promote             # on desk-b, when the main device is lost
 ```
 
 - The copy holds the cluster's records (devices, settings, holds, services) and the conversations of tabs
-  that may run on another device. Private tabs never leave, and secrets that weren't shared with desk-b can't be opened there.
+  that may run on another device. Home's own conversation, tasks and memory are in it only with
+  [`home-copy`](#homes-data-on-every-main-device). Private tabs never leave, and secrets that weren't shared with desk-b can't be opened there.
 - `promote` is only for a console with its owner there, never for an agent. First make sure the old main
   device is off or can't be reached.
 - Or use your iPhone or iPad, if it approves devices for the cluster: open Cantrip Agent while the main device is
@@ -420,6 +423,110 @@ cantrip cluster voters add desk-b witness      # on the main device
 In a container (`Witness/Dockerfile`), set `CANTRIP_WITNESS_ADDRESS` to the host's address and port 7788,
 because the other voters can't reach the container's own, and `CANTRIP_JOIN_ADDRESS` to the main device.
 `Scripts/cluster-store --witness` builds it for Linux, macOS and Windows.
+
+## Home's data on every main device
+
+Without this, a new main device has the cluster's records and the tabs that may move, but not Home: its conversation,
+its tasks and lists, and the memory stay on the device that is gone. With it, every device that could become the main one keeps
+its own copy of them, so a takeover loses nothing and no single box is their only home. It is off until you turn it on,
+and a single device never has it.
+
+### What "private" means here
+
+The owner's rule, in their words: *"when i say private data stays on device, i want it to mean to my local network just not
+the public internet"*. So private data may be copied between the devices of your own cluster, over the home network or
+Tailscale's encrypted device-to-device link. It never goes to a cloud store, to a public address, or to anything that isn't
+a member of the cluster. In practice:
+
+- Only devices you admitted can ask, each with a signature of its own key. Everybody else gets `401`, and a client's
+  sign-in token doesn't count.
+- A request that came in through a public address (Tailscale Funnel, or a proxy that names one) gets `403`, also from a member,
+  and a device neither fetches the copy from nor sends a tab's words to an address outside the home network and Tailscale. The
+  private tool servers you share follow the same rule.
+- What your AI models see doesn't change: a cloud model gets what it got before.
+
+### What is copied
+
+| Copied | Not copied |
+|---|---|
+| All conversations but Private ones: Home, Familiar, agents, tabs, and what is queued in them | Private tabs and Private Local |
+| Home's tasks, records, artifacts, handoffs, runs, and the lists in its folder: rules, agents, spaces, scheduled steps | Files of the runs themselves, thumbnails, screenshots, the firewall's list, event triggers, the run journal |
+| The memory folder with its notes and session logs | Files over 200 MB; `home-copy` lists them |
+| | Sign-ins, tokens, keys and `cantrip-secrets`. They are in the Keychain, which isn't read. Something you typed into a conversation or a note is part of it |
+
+- **One writer.** The main device writes; the others receive. There the memory folder is an ordinary folder that agents can read
+  but not change; what a tab there says goes to the main device for its daily log. Sending Home a message, changing
+  its tasks or its rules on another device answers *"Home is on NAME now"*.
+- **No accepted message is lost.** While another device that can open the copy is connected, a message to Home is answered once
+  that device has it (`"copied": true`). If none answers within 3 seconds the message is still accepted, with `"copied": false`: it is then
+  on this device only until the others are back. A main device that is cut off from the voters takes no messages for Home,
+  because another one may have taken over. **That needs three votes.** With only a standby that you promote by hand, a main
+  device that is cut off can't know that you did: it goes on alone, each answer with `"copied": false`, until it hears the new one. Then it stops. What it
+  took meanwhile isn't merged; it is kept there, and becomes a conversation of its own when that device has Home again. So switch the old one
+  off before you promote, or use voters. Memory notes arrive within about 5 seconds, Home's lists within 3 and the other
+  files in its folder within 15. A note written in the last seconds before a power cut can be missing.
+- **A takeover.** Home stays shut on the new main device until its copy is open there, usually a few seconds. If
+  another device has a newer copy, that one is used. What only the new main device had (messages to a Home of its own, notes, lists)
+  is kept: messages in a conversation named *Home on NAME until …*, the rest in `home-before` in Cantrip's cluster folder.
+  A turn that was running on a device that loses Home is stopped there, and isn't begun again on the new one: ask again. Messages that were
+  queued go on, there only. Every model starts a new session with the conversation as its context. Programs the lost device waited for ended with it.
+- **A storage-only member**, such as a NAS, keeps the same objects sealed (ChaCha20-Poly1305). The key is sealed to
+  each full host and never to it, so it holds no names, text or kinds, only sizes and times. It hands its copy to a
+  new main device that lacks one, which takes it only if a main device signed it, every part opens and none is missing. It isn't needed, and it can't take over. When a device is removed, a new key and a new copy begin.
+- **Space.** The first copy is about as large as Cantrip's database and the memory folder together, on each device, and the main device
+  keeps the same again. When it grows far beyond that, it begins anew.
+
+| Device | What it does |
+|---|---|
+| Mac | Writes the copy as the main device; receives it and opens it at a takeover as another full host |
+| Linux member with the storage role | Keeps it sealed. Without that role, nothing |
+| Windows PC | **Gap:** keeps no copy, and as the main device makes none. If a PC takes over, Home stays shut on the Macs until one of them is the main device again, and their copies stay as they are. Prefer a Mac as standby and as first choice among the voters |
+| Witness | Only votes; it never holds Home |
+
+### Turn it on
+
+Every step is yours to do, at the main device's own console: they ask for Touch ID or your password, and an agent can't
+do them. Below, `desk-a` is the main device now (a Mac mini, say), `desk-b` another always-on Mac (a Mac Studio) and `nas` a
+Linux member with the storage role. Use the names `cantrip cluster status` shows.
+
+1. Update Cantrip on every Mac to a build with this feature, the main one last, and the NAS's
+   [container image](#linux-member-nas) from the same sources. `cantrip cluster status` on `desk-a` shows each one online.
+2. On `desk-a` and `desk-b`, check that there is room: the size of `~/Library/Application Support/Cantrip/state.sqlite`, its `blobs` folder and the memory folder,
+   twice over on `desk-a`, once on `desk-b` and `nas`, and 20 GB free after it on the Macs.
+3. Choose who takes over, if nobody does yet. Three votes are the better choice for Home: they take over by themselves, and never
+   leave two devices with a Home. The NAS can run the [witness](#the-witness) beside the member.
+
+   ```
+   cantrip cluster voters add desk-b witness      # three votes
+   cantrip cluster standby desk-b                 # or: you promote desk-b by hand, with desk-a switched off
+   ```
+
+4. Start the copy, and wait until each device *has everything*:
+
+   ```
+   cantrip cluster home-copy on
+   cantrip cluster home-copy                      # desk-b: has everything · nas: has everything, sealed: it can't read it
+   ```
+
+5. Let tabs on your other devices use the two private tool servers on the main one. They keep running on `desk-a`, with
+   their sign-ins there; `bitwarden` and `forms` stay unshared:
+
+   ```
+   cantrip cluster share-tools personal,homelab
+   ```
+
+   Then choose **Share Changes With All Devices** in Settings › Devices on `desk-a` and confirm it: only then do the others get the two names.
+6. Check it. On `desk-a`, write a line into a note in the memory folder; within about 5 seconds, on `desk-b`,
+   `grep -r "<the line>" "<its memory folder>"` finds it. `ls -l` shows the files there as read-only. On `desk-b`, ask a tab to
+   use `homelab`.
+7. If the NAS isn't listed in step 4, it joined without the storage role. Remove it in Settings › Devices, start its container with
+   `-e CANTRIP_MEMBER_STORAGE=1`, delete `/data/removed` in its volume, and approve its new request.
+
+To go back: `cantrip cluster home-copy off` deletes the copies on the other devices and leaves their memory folder as it is, writable again;
+`cantrip cluster share-tools none`, then **Share Changes With All Devices**, takes the servers back.
+
+What this can't do: a storage-only member that was put back to an older state of itself can offer an old copy, and the new main device
+can't tell if nobody else has a newer one.
 
 ## Services that follow health
 
@@ -491,7 +598,10 @@ signed approval, reports a probe (OS, architecture, CPU, RAM, disk, Docker, its 
 `/health`, follows cordon, drain and remove, and receives only secrets scoped to it.
 While the coordinator restarts it keeps running and asks again every two seconds.
 
-It is a **linux-member**: executor and storage roles only. Private data, signing, notarization,
+With the storage role (`CANTRIP_MEMBER_STORAGE=1`) it keeps [Home's copy](#homes-data-on-every-main-device), sealed, once you
+turn that on. It needs room for it in its volume and can't read it.
+
+It is a **linux-member**: executor and storage roles only. Private data it could read, signing, notarization,
 TestFlight, the simulator, Xcode, GUI sessions and AI sessions never go to it; the registry
 strips those capabilities and placement refuses them.
 
@@ -544,6 +654,8 @@ phone Apple vouches for, a main device with no cluster yet and a new device whos
 
 `ClusterTwoDevicesXCTests` starts two Mac hosts as two processes, each with its own home, and moves test
 tabs between them with scripted replies. `ClusterServicesTwoDevicesXCTests` does the same with services.
+`ClusterHomeCopyTwoDevicesXCTests` adds the real Linux member with the storage role, kills the main device and looks for Home's
+conversation and memory on the new one; it needs Node.js and `npm ci` in `Clients/CantripGatewayMac/windows`.
 `ClusterVotersTwoDevicesXCTests` adds a real witness and loses the main device; it needs
 `eval "$(Scripts/cluster-store --env)"` first. `Scripts/cluster-kill-lab` kills the main device of a throwaway
 cluster 20 times while it writes and measures how long each takeover takes; its third layout, a pair, promotes the standby by hand after each kill. With `CANTRIP_KILL_LAB_CLIENTS=<folder>` a
@@ -564,6 +676,7 @@ checkout against the previous release, both ways.
   installed. A phone that can't prove itself is told so and uses the device's own screen.
 - A Tailscale subnet router or a VPN that rewrites addresses can make a distant device look local. The code
   and your approval still protect the new device.
+- A Windows host keeps no copy of [Home's data](#homes-data-on-every-main-device), and makes none as the main device.
 - A Windows host lists a shared tool server that runs over a URL but doesn't install it, and doesn't use the ones that
   run on the main device.
 - The device key is in the Keychain on a Mac, in Windows Credential Manager on a PC and in a

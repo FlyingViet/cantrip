@@ -165,6 +165,24 @@ extension ChatSession {
     /// How many of a tab's newest messages load at launch; older ones load when scrolled to.
     static let restoredMessageCount = 30
 
+    /// Another device's conversation came to this one, in the database. The agents' own sessions stayed there, so the
+    /// next message begins a new one.
+    func loadAgain() {
+        invalidateRouting()
+        resetBackendConversations()
+        streamGeneration += 1
+        (messages, queued, hasOlderArchivedMessagesInSQLite) = ([], [], false)
+        (restoredRun, canResume, isStreaming, statusText) = (nil, false, false, nil)
+        clearCurrentRun()
+        journal = try? makeJournal(id)
+        loadTranscript()
+        restoreDurableState()
+        if messages.last?.role == .user {
+            messages.append(ChatMessage(role: .error, text: "The device that had this message stopped before it answered. Send it again to go on here."))
+            persistTranscript()
+        }
+    }
+
     func loadTranscript() {
         if isLocalPrivate {
             guard FileManager.default.fileExists(atPath: transcriptURL.path) else { return }

@@ -864,6 +864,10 @@ final class ChatSession: ObservableObject {
             tabActionError = privateStorageError
             return
         }
+        if SessionManager.isCantripHomeReserved(self), let why = HomeRole.refusal {
+            tabActionError = why
+            return
+        }
         var prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
         // Restored after: handling one message can start another (an ended wait's notice).
@@ -1523,7 +1527,7 @@ final class ChatSession: ObservableObject {
                       continuing: (runID: UUID, prompt: String)? = nil,
                       replyTo: MessageReplyReference? = nil) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !isStreaming else { return }
+        guard !prompt.isEmpty, !isStreaming, !isHomeElsewhere else { return }
         if !isLocalPrivate, prompt == "/login github" {
             beginRun(prompt: "Sign in to GitHub on the Mac", mode: .shell, backends: ["GitHub device login"],
                      backend: nil, includesAmbientContext: false, queueItemID: queuedItem?.id)

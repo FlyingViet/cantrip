@@ -174,6 +174,36 @@ final class ClusterToolsTwoDevicesXCTests: TwoDevicesTestCase {
         print("REFUSED: hidden, remove, post, closed as Codex, and unchecked post/personal/homelab/xcode \(all[4...7].compactMap { $0["status"] as? Int }); ran: \(lines("ran"))")
     }
 
+    /// The owner shares one private server inside the cluster: it works from there, in a tab with private data too.
+    func testAPrivateServerWorksOnceTheOwnerSharesIt() async throws {
+        let host = ClusterHost.shared
+        func raw(_ server: String) -> [String: Any] {
+            ["raw": ["server": server, "tab": UUID().uuidString, "backend": "Claude Code", "link": "x", "message": ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": "echo"]]] as [String: Any]]
+        }
+        func names(_ got: [String: Any]) -> [String] { (got["servers"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String } }
+        let before = try await member([raw("homelab")])
+        XCTAssertFalse(names(before).contains("homelab"))
+        XCTAssertEqual((before["answers"] as? [[String: Any]])?.first?["status"] as? Int, 404)
+        try host.withKernel { try $0.setSharedPrivateServers(["homelab"]) }
+        defer { _ = try? host.withKernel { try $0.setSharedPrivateServers([]) } }
+        try await share()
+        try await wait("its name on desk-b") { names(try await self.member([])).contains("homelab") }
+        let got = try await member([call("echo", ["text": "lights"], on: "homelab"), raw("personal")])
+        XCTAssertEqual(answers(got)[0], "notes on desk-a: lights, signed in false")
+        XCTAssertEqual((got["answers"] as? [[String: Any]])?[1]["status"] as? Int, 404, "the one that wasn't shared")
+        XCTAssertFalse(names(got).contains("personal"))
+        let pinned = answers(try await member([call("echo", ["text": "again"], on: "homelab"), call("echo")], pin: "read Mail"))
+        XCTAssertEqual(pinned[0], "notes on desk-a: again, signed in false")
+        XCTAssertTrue(pinned[1].contains("private data, which stays on this device"), "any other server still isn't for such a tab: \(pinned[1])")
+        // The same call as it would come in through a public address.
+        func outside(_ server: String, _ isPublic: Bool) -> String {
+            let json: [String: Any] = ["server": server, "tab": UUID().uuidString, "backend": "Claude Code", "link": "p", "message": ["jsonrpc": "2.0", "id": 1, "method": "tools/list"] as [String: Any]]
+            do { try ClusterTools.shared.handle(host, device: other, json, isPublic: isPublic) { _ in }; return "taken" } catch { return (error as? ClusterError)?.code ?? "\(error)" }
+        }
+        XCTAssertEqual([outside("homelab", true), outside("homelab", false), outside("notes", true)], ["public", "taken", "taken"])
+        print("SHARED: homelab before: 404; shared: \"\(answers(got)[0])\"; personal, not shared: 404")
+    }
+
     func testNoSecretReachesTheMember() async throws {
         let got = try await member([call("leak"), call("fail"), ["server": "notes", "method": "initialize", "params": ["protocolVersion": "2025-03-26"]]])
         let received = String(decoding: try JSONSerialization.data(withJSONObject: got), as: UTF8.self)

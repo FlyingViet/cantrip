@@ -49,7 +49,7 @@ enum Consolidator {
     static func runIfDue() {
         dispatchPrecondition(condition: .onQueue(.main))
         let settings = AppSettings.shared
-        guard settings.memoryEnabled, !running else { return }
+        guard settings.memoryEnabled, !running, HomeRole.refusal == nil else { return }
         let defaults = UserDefaults.standard
         guard ConsolidationState.load(from: defaults).isDue(now: Date()) else { return }
         running = true
