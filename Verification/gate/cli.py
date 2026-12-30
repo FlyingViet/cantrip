@@ -37,7 +37,7 @@ def evaluate(root: Path, payloads: Dict[str, dict], manifest: Optional[Dict[str,
     manifest = fingerprint.manifest(root) if manifest is None else manifest
     tlc, swift = payloads.get("tlc"), payloads.get("swift-host")
     ran = checks.Run(root, swift, payloads.get("make-check"), payloads.get("host-fast"), payloads.get("witness"),
-                     payloads.get("mail-refresh"))
+                     payloads.get("mail-refresh"), payloads.get("no-cluster-build"))
     results: List[Result] = []
     results += obligations.model_checked(tlc)
     results += obligations.trace_conformance(swift)

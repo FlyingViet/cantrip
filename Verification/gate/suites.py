@@ -211,6 +211,42 @@ def run_mail_refresh(root: Path, work: Path) -> dict:
             "artifacts": {"accepted_breaks": accepted}, "log_tail": "" if code == 0 else _tail(log, 40)}
 
 
+# ClusterBundles.swift as it was until 2026-12-30: a name of the cluster's module outside `#if`.
+NO_CLUSTER_FILE = "Sources/Cantrip/Cluster/ClusterBundles.swift"
+NO_CLUSTER_BREAK = ("""        #if canImport(CantripCluster)
+        ClusterHost.shared.withKernel { $0.sharedPrivateServers } ?? []
+        #else
+        []
+        #endif
+""", "        ClusterHost.shared.withKernel { $0.sharedPrivateServers } ?? []\n")
+
+
+def run_no_cluster_build(root: Path, work: Path) -> dict:
+    """The host's sources typecheck the way `make test-session-tabs` compiles them: by swiftc, without the CantripCluster module."""
+    log, control_log = work / "no-cluster-build.log", work / "no-cluster-control.log"
+    files = sorted(str(p.relative_to(root)) for p in (root / "Sources/Cantrip").rglob("*.swift") if p.name != "main.swift")
+    source, broken = (root / NO_CLUSTER_FILE).read_text(), work / "ClusterBundles.swift"
+    broken.write_text(source.replace(*NO_CLUSTER_BREAK))
+
+    def control() -> bool:
+        # Only the broken copy's own code is checked, so this takes seconds.
+        sdk = subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
+        code = _run(["xcrun", "swiftc", "-frontend", "-typecheck", "-parse-as-library", "-sdk", sdk,
+                     "-target", f"{os.uname().machine}-apple-macosx14.0",
+                     "-primary-file", str(broken), *(f for f in files if f != NO_CLUSTER_FILE)], root, control_log, timeout=900)
+        return (broken.read_text() != source and code != 0
+                and "has no member 'withKernel'" in control_log.read_text(errors="replace"))
+
+    with ThreadPoolExecutor(1) as pool:
+        caught = pool.submit(control)
+        code = _run(["xcrun", "swiftc", "-typecheck", "-parse-as-library", "-j", "4", *files], root, log, timeout=1800)
+    errors = re.findall(r"^\S+\.swift:\d+:\d+: error: .*$", log.read_text(errors="replace"), re.M)
+    return {"passed": code == 0, "exit": code,
+            "detail": f"{len(files)} files typecheck without the CantripCluster module" if code == 0
+            else "; ".join(dict.fromkeys(errors)) or f"swiftc exit {code}",
+            "artifacts": {"control_caught": caught.result()}, "log_tail": "" if code == 0 else _tail(log, 40)}
+
+
 def _shell_suite(command: str, timeout: int = 5400):
     def run(root: Path, work: Path) -> dict:
         log = work / "referenced.log"
@@ -248,6 +284,8 @@ SUITES = [
           ("Witness/", "Scripts/cluster-store", "Tests/Fixtures/cluster/", RUNNER), run_witness),
     Suite("mail-refresh", "mail-refresh on a stand-in Mail (make test-mail-refresh)",
           ("Scripts/mail-refresh", "Tests/MailRefreshTests/", RUNNER), run_mail_refresh),
+    Suite("no-cluster-build", "the host's sources without the cluster's module, as the session tab suite compiles them",
+          ("Sources/Cantrip/", RUNNER), run_no_cluster_build),
     # Referenced suites: simulators and full builds. `--full` runs them; the stamp doesn't need them.
     # Both go through Scripts/cantrip-verify, which leases and releases the simulator.
     Suite("ios-fuzz-and-transcript",

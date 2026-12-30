@@ -1,0 +1,18 @@
+{
+ "id": "session-tab-suites-did-not-compile",
+ "title": "The session tab and child-tab merge suites stopped compiling: ClusterBundles named the cluster's store outside #if canImport(CantripCluster), and only GitHub built the host without that module",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-30: Cantrip CI runs 52719419953 and 52812419468 failed in both jobs with \"value of type 'ClusterHost' has no member 'withKernel'\" and \"cannot find 'ClusterKernel' in scope\". A build without the module now offers no tool server at all; with the module nothing changed, including the servers that are never shared. The gate now compiles the sources that way itself."
+ },
+ "obligations": [
+  "suite-host-compiles-without-cluster",
+  "suite-session-tab-runner"
+ ]
+}

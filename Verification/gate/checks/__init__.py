@@ -24,6 +24,7 @@ class Run:
     host_fast: Optional[dict] = None
     witness: Optional[dict] = None
     mail_refresh: Optional[dict] = None
+    no_cluster_build: Optional[dict] = None
 
     def artifact(self, suite: str, name: str, default=None):
         return ((getattr(self, suite) or {}).get("artifacts") or {}).get(name) or default

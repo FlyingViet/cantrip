@@ -34,7 +34,13 @@ struct ClusterBundles {
         return Thread.isMainThread ? ready() : DispatchQueue.main.sync { ready() }
     }
     /// Private servers that the owner shares inside this cluster (`cantrip cluster share-tools`).
-    var sharedPrivate: () -> [String] = { ClusterHost.shared.withKernel { $0.sharedPrivateServers } ?? [] }
+    var sharedPrivate: () -> [String] = {
+        #if canImport(CantripCluster)
+        ClusterHost.shared.withKernel { $0.sharedPrivateServers } ?? []
+        #else
+        []
+        #endif
+    }
     var skills = SkillsLibrary()
     /// The services as the owner drafted them here (`cantrip cluster service`).
     var servicesFile: URL = (CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser)
@@ -88,7 +94,9 @@ struct ClusterBundles {
 
     /// The shared list, then any local-model server it doesn't have. Credentials of the shared list
     /// are already in the Keychain: they stay there unread, and only their names travel.
+    /// A build without the cluster has no device to offer one to, so it offers none.
     func servers() -> Servers {
+        #if canImport(CantripCluster)
         var out = Servers()
         // One the owner shares inside the cluster is offered from here, never copied: only its name leaves.
         let shares = sharedPrivate(), privateServers = TabPin.withheld(policy.current().privacyGate).subtracting(shares).union(ClusterKernel.neverShared)
@@ -106,6 +114,9 @@ struct ClusterBundles {
             for name in server.secretHeaders { out.credentials[Self.secretName(server: server.name, key: name)] = imported.secrets[MCPSecrets.headerAccount(server.name, name)] }
         }
         return out
+        #else
+        return Servers()
+        #endif
     }
 
     @discardableResult

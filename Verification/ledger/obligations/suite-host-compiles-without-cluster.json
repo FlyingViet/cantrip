@@ -1,0 +1,6 @@
+{
+ "id": "suite-host-compiles-without-cluster",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "every source of the host typechecks with swiftc and without the CantripCluster module, which is how make test-session-tabs and the other standalone suites compile it; ClusterBundles.swift as it was, with the cluster's store named outside #if, is refused"
+}
