@@ -285,7 +285,9 @@ final class OpenApprovalsXCTests: XCTestCase {
         var answers: [String] = []
         let question = ask(.question, "Which color?", in: tab) { answers.append("question \($0.decision.rawValue) \($0.text ?? "")") }
         let permission = ask(.approval, "Run make test?", in: tab) { answers.append("permission \($0.decision.rawValue)") }
-        let done = child(of: tab.id, state: .finished) { $0.keepOpen = ChildTab.keptOpenUnconfirmed; $0.note = $0.keepOpen }
+        // Not one held open for a handoff: none exists here, so Home's next look at its handoffs would close it.
+        let done = child(of: tab.id, state: .failed)
+        manager.childTabs?.handoffsChanged()
         var revisions: [String?] = [quiet.json["revision"] as? String]
         func open() async throws -> Set<String> {
             revisions.append(try await get("actions/open").json["revision"] as? String)
@@ -337,6 +339,7 @@ final class OpenApprovalsXCTests: XCTestCase {
         XCTAssertFalse(waits(.finished, "Waiting: pre-merge check (gates) failed: x. y") { $0.lastGateLabel = GatesApproval.label }, "its approval card is listed instead")
         XCTAssertFalse(waits(.finished, "Waiting: pre-merge check (a) failed: x. y") { $0.checksRunning = "Checking" }, "a retry is under way")
         XCTAssertFalse(waits(.unmerged, "\(ChildTab.leftUnmergedPrefix)its branch."), "the user already chose Leave")
+        XCTAssertTrue(waits(.finished, ChildTab.keptOpenUnconfirmed) { $0.keepOpen = ChildTab.keptOpenUnconfirmed })
         let held = "Nothing to merge; open until its handoff is done"
         XCTAssertFalse(waits(.finished, held) { $0.keepOpen = held })
     }
