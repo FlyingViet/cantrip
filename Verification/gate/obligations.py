@@ -1485,7 +1485,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "lost a tab can't say it acts for it while the new one hears that an action may repeat; a copy is kept only "
               "whole and only from the device that runs the tab, and a private tab on a member still asks before it acts, which ends its copy first, also one still on its way; "
               "waits and scheduled steps of a tab that was taken over or whose device was removed wake nobody, an event number no tab has is refused, a tab can't turn private while its copy is on its way, and one pinned after a take-over still asks about what was done before; "
-              "copies of more tabs than there are cores leave a thread for the heartbeat; and a tab its device never described has "
+              "copies of more tabs than there are cores leave a thread for the heartbeat; a tab that is still opening is never not found; and a tab its device never described has "
               "every value the iPhone, iPad and Mac apps need to read the list"),
         suite("suite-spending-guardrail", ["SpendingGuardrailXCTests"],
               "approval before spending, through the compiled policy: text, searches, paths and git commands with a payment "

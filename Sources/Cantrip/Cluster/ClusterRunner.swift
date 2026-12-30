@@ -278,6 +278,17 @@ final class ClusterRunner: @unchecked Sendable {
         } catch let failure as ClusterWorkspace.Failure { throw Self.error(failure.code, failure.message) }
     }
 
+    enum Presence { case absent, opening, open }
+
+    /// Whether a client's request for a tab can be answered here. It counts as this device's before it is open, and what is
+    /// saved is read once: between two reads it goes from staged to hosted, and would look like neither.
+    @MainActor
+    func presence(_ id: UUID) -> Presence {
+        let s = state, key = id.uuidString
+        guard s.hosted[key] != nil || s.staged[key] != nil else { return .absent }
+        return s.hosted[key] != nil && manager()?.managedSession(id: id) != nil ? .open : .opening
+    }
+
     @MainActor
     private func open(_ id: UUID) throws -> ChatSession {
         guard let session = manager()?.sessions.first(where: { $0.id == id }) else { throw Self.error("no-session", "This tab isn't open on that device.") }

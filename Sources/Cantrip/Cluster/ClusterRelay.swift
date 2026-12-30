@@ -472,11 +472,11 @@ final class ClusterLink: @unchecked Sendable {
         }
         guard let target = call["target"] as? String, let method = call["method"] as? String, let url = URLComponents(string: target),
               url.scheme == nil, url.host == nil, let tab = await Self.tab(of: url.path), !url.path.contains("/.."), let server = await server(), let full = URL(string: "http://127.0.0.1:\(server.port)\(target)"),
-              TabPlacements.isGuest(tab) || runner.state.staged[tab.uuidString] != nil else {
+              case let presence = await runner.presence(tab), presence != .absent else {
             return await send(id, 404, json, Data(#"{"error":"session not found"}"#.utf8))
         }
-        // It arrived and waits to be told to open it: "not found" would make a client drop the tab.
-        guard TabPlacements.isGuest(tab) else { return await send(id, 503, json, Data(#"{"error":"This tab is still opening. Try again in a moment."}"#.utf8)) }
+        // It arrived and isn't open yet: "not found" would make a client drop the tab.
+        guard presence == .open else { return await send(id, 503, json, Data(#"{"error":"This tab is still opening. Try again in a moment."}"#.utf8)) }
         var request = URLRequest(url: full, timeoutInterval: 180)
         request.httpMethod = method
         for (key, value) in call["headers"] as? [String: String] ?? [:] where !Self.withheld.contains(key.lowercased()) { request.setValue(value, forHTTPHeaderField: key) }

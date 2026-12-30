@@ -515,6 +515,30 @@ final class ClusterTabRulesXCTests: XCTestCase {
         return (folder, log, SessionManager(homeSession: session(ChatSession.cantripHomeID), familiarSession: session(ChatSession.familiarID), homeBackgroundSession: session(ChatSession.cantripHomeBackgroundID)), session)
     }
 
+    /// A client that asks for a tab while it opens here is told to try again. "Not found" would make it drop the tab.
+    func testATabThatIsStillOpeningIsNeverMissing() async throws {
+        let (folder, _, manager, session) = try desk(), runner = ClusterRunner(), id = UUID(), key = id.uuidString, move = UUID().uuidString
+        var seen: [ClusterRunner.Presence] = []
+        (runner.folder, runner.manager, runner.makeSession) = ({ folder }, { manager }, session)
+        runner.onAttach = { seen.append(runner.presence($0)) } // It counts as this device's here, and isn't open yet.
+        defer {
+            for t in manager.sessions + [manager.homeSession] { t.cancel() }
+            TabPlacements.setGuests([:]); TabPlacements.setLeft([:]); TabPlacements.setUnconfirmed([])
+            TabDefaults.removeAll(for: id); StateStore.shared.unrevokeSession(id)
+        }
+        let bundle = TabBundle(id: id, fromDevice: "desk-b", fromPath: "/elsewhere", fromCache: "/c", settings: try PropertyListSerialization.data(fromPropertyList: [String: String](), format: .xml, options: 0),
+                               messages: [], events: [], lastSeq: 1, queuePaused: false, outcome: nil, deleted: [], work: nil, stayed: [], backend: "claudeCode", backendInherited: true, attachments: [], checkedAt: 0)
+        try PrivateFile.write(try JSONEncoder().encode(bundle), to: ClusterRunner.file(move, "tab"))
+        seen.append(runner.presence(id))
+        try runner.change { $0.staged[key] = .init(epoch: 2, move: move, restored: nil, stayed: [], trusted: true) }
+        seen.append(runner.presence(id))
+        _ = try await runner.perform("activate", ["id": key, "epoch": 2])
+        seen.append(runner.presence(id))
+        _ = try await runner.perform("retire", ["id": key, "epoch": 3, "device": "main"])
+        seen.append(runner.presence(id))
+        XCTAssertEqual(seen, [.absent, .opening, .opening, .open, .absent])
+    }
+
     /// From the moment a tab's copy is made until the move is over, the Private switch says no: the copy that leaves wouldn't know of it.
     func testATabCannotTurnPrivateWhileItsCopyIsOnItsWay() async throws {
         let (folder, _, manager, session) = try desk(), runner = ClusterRunner(), repository = folder.appendingPathComponent("app")

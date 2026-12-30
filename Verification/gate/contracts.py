@@ -838,6 +838,18 @@ CONTRACTS = [
          "guard let k = current(), k.clusterId != nil else { return nil }", "guard k.clusterId != nil else { return nil }"),
     ),
     Contract(
+        "contract-forwarded-request-asks-presence",
+        "a request forwarded to a tab's device is answered not found only when that device neither runs the tab nor is "
+        "opening it, judged from one reading of what is saved and from the open tabs",
+        [("Sources/Cantrip/Cluster/ClusterRelay.swift",
+          ["case let presence = await runner.presence(tab), presence != .absent else {", "guard presence == .open else { return await send(id, 503"]),
+         ("Sources/Cantrip/Cluster/ClusterRunner.swift",
+          ["func presence(_ id: UUID) -> Presence { let s = state, key = id.uuidString",
+           "manager()?.managedSession(id: id) != nil ? .open : .opening"])],
+        ("Sources/Cantrip/Cluster/ClusterRelay.swift",
+         "guard presence == .open else {", "guard TabPlacements.isGuest(tab) else {"),
+    ),
+    Contract(
         "contract-tests-never-use-the-live-push-key",
         "a test process looks for Apple's push key in its own scratch home, so a throwaway cluster is never given this "
         "Mac's real one, and the test devices write their alerts to a file instead of sending them",
