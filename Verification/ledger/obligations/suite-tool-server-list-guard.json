@@ -1,0 +1,6 @@
+{
+ "id": "suite-tool-server-list-guard",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ToolServerListGuard watches every test of a run that includes MCPSharedProcessXCTests: one that leaves a tool server list in the home all tests share fails by name and the list is removed, so no later test depends on the order"
+}

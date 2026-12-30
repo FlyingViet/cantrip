@@ -116,7 +116,8 @@ def run_swift_host(root: Path, work: Path) -> dict:
     for match in re.finditer(r"Test Case '-\[\w+\.(\w+) (\w+)\]' (passed|failed)", text):
         entry = classes.setdefault(match.group(1), {"passed": 0, "failed": 0})
         entry[match.group(3)] += 1
-    artifacts = {"classes": classes}
+    artifacts = {"classes": classes,
+                 "tool_server_list_guard": printed(text, "tool server list guard: ")}
     missing = []
     for name in TRACE_FILES:
         try:

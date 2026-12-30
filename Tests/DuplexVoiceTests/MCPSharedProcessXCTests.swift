@@ -5,6 +5,8 @@ import XCTest
 /// One process per local tool server for every session of a device in a cluster (`MCPShared`),
 /// through the real relay and real child processes.
 final class MCPSharedProcessXCTests: XCTestCase {
+    /// XCTest makes every test's object before it runs the first one, so this watches the whole run.
+    private let isWatched = ToolServerListGuard.install()
     private var dir: URL!
     private var starts: URL { dir.appendingPathComponent("starts") }
 
@@ -12,10 +14,13 @@ final class MCPSharedProcessXCTests: XCTestCase {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("mcp-shared-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Self.server.write(to: dir.appendingPathComponent("server.py"), atomically: true, encoding: .utf8)
+        // A list of its own, whatever another test left in the home they share.
+        setenv("CANTRIP_MCP_REGISTRY", dir.appendingPathComponent("servers.json").path, 1)
     }
 
     override func tearDown() {
         MCPShared.setClustered(false)
+        unsetenv("CANTRIP_MCP_REGISTRY")
         try? FileManager.default.removeItem(at: dir)
     }
 
@@ -207,6 +212,7 @@ final class MCPSharedProcessXCTests: XCTestCase {
     /// The main device can't take an approval from elsewhere, so nobody is asked for one that won't count.
     func testAnAskForAServerOnTheMainDeviceIsRefusedUpFront() throws {
         let file = MCPRegistry.file
+        XCTAssertEqual(file.deletingLastPathComponent().path, dir.path)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "a test's own home")
         var there = MCPServer(name: "notes", source: "cluster")
         there.servedByHead = true
@@ -221,5 +227,19 @@ final class MCPSharedProcessXCTests: XCTestCase {
         XCTAssertTrue(reason.contains("tab on the main device"), reason)
         guard case .ask = outcome("mine", "post") else { return XCTFail("its own server still asks") }
         guard case .allow = outcome("notes", "read") else { return XCTFail("\(outcome("notes", "read"))") }
+    }
+
+    /// The control of `ToolServerListGuard`: a list left in the shared home fails the test that left it.
+    func testAListLeftInTheSharedHomeIsNamedAndRemoved() throws {
+        XCTAssertTrue(isWatched)
+        let shared = ToolServerListGuard.sharedList
+        ToolServerListGuard.check("nothing left")
+        try MCPRegistry.save(.init(servers: [MCPServer(name: "left", command: "x")]), to: shared)
+        // This test's own list is empty all the same.
+        XCTAssertNil(MCPRegistry.load())
+        XCTExpectFailure("the guard's own failure") { ToolServerListGuard.check("a test that leaves one") }
+        let left = FileManager.default.fileExists(atPath: shared.path)
+        XCTAssertFalse(left)
+        print("tool server list guard: a list left in the shared home is \(left ? "still there" : "refused and removed")")
     }
 }

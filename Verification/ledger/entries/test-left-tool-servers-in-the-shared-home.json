@@ -1,0 +1,18 @@
+{
+ "id": "test-left-tool-servers-in-the-shared-home",
+ "title": "A tool server test failed only in a whole swift test run: an earlier test had saved its own tool server list in the home that every test shares",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "n/a",
+  "evidence": "2026-12-30: Cantrip CI runs 52695730056, 52719419953 and 52812419468 failed in MCPSharedProcessXCTests.testAnAskForAServerOnTheMainDeviceIsRefusedUpFront. With ToolServerListGuard added and the tests unchanged, a whole run named FamiliarAtmosphereXCTests.testConnectValidationZeroExposureSecretsAndPerMascotPermissions, whose three hubs saved to the default list. They now save to a file of the test's own, MCPSharedProcessXCTests reads a list of its own, and the guard fails any test that leaves one in the shared home, by name, and removes it."
+ },
+ "obligations": [
+  "suite-tool-server-list-guard",
+  "suite-mcp-shared-process"
+ ]
+}

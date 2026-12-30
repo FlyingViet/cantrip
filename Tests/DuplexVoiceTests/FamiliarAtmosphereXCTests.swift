@@ -240,6 +240,9 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
 
         let memSecrets = MCPSecrets.Store.memory()
         let hub = MCPServerHub(snapshot: MCPRegistry.Snapshot())
+        // Lists of this test's own: the default is the one in the home that every test shares.
+        let saveList: (MCPRegistry.Snapshot) throws -> Void = { try MCPRegistry.save($0, to: tmpDir.appendingPathComponent("servers.json")) }
+        hub.registrySave = saveList
 
         let secretToken = "sk-test-never-expose-987654"
         let req = FamiliarConnectAddRequest(
@@ -270,6 +273,7 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
         var seededSnap = MCPRegistry.Snapshot()
         seededSnap.importedAt = Date()
         let rollbackHub = MCPServerHub(snapshot: seededSnap)
+        rollbackHub.registrySave = saveList
         var syncedServerSnapshots: [[String]] = []
         rollbackHub.backendSync = { snap in
             syncedServerSnapshots.append(snap.servers.map(\.name))
@@ -299,6 +303,7 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
 
         // Also verify forward-sync failure + failed restoration surfaces restoration errors AND rolls back Keychain secrets.
         let forwardFailHub = MCPServerHub(snapshot: seededSnap)
+        forwardFailHub.registrySave = saveList
         forwardFailHub.backendSync = { _ in throw URLError(.cannotWriteToFile) }
         XCTAssertThrowsError(try FamiliarConnectService.addConnection(rbReq, hub: forwardFailHub, secrets: rollbackSecrets, agentStore: failingAgentStore, resolveDNS: false)) { err in
             XCTAssertTrue(String(describing: err).contains("restoration encountered errors"))
