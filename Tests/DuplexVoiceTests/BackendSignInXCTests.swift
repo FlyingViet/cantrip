@@ -138,8 +138,7 @@ final class BackendSignInXCTests: XCTestCase {
                       "the log this reads is the one the sign-in writes")
         var places = ["replies": replies, "request log": logged.joined(separator: "\n"),
                       "snapshot": "\(monitor.remotePayload())", "alerts": "\(monitor.alerts)"]
-        let homes = [folder!, CantripPaths.xctestHomeDirectory, ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0) }]
-        for home in homes.compactMap({ $0 }) {
+        for home in [folder!] + Self.testHomes(HOME: ProcessInfo.processInfo.environment["HOME"]) {
             let files = FileManager.default.enumerator(at: home, includingPropertiesForKeys: [.isRegularFileKey])
             while let file = files?.nextObject() as? URL {
                 guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
@@ -151,6 +150,23 @@ final class BackendSignInXCTests: XCTestCase {
         for (place, text) in places {
             for secret in Self.secrets where text.contains(secret) { XCTFail("\(secret) is in \(place)") }
         }
+    }
+
+    /// The homes this run may have written to. Never the account's own: GitHub runs the tests with it as
+    /// HOME, and reading every file in it into memory ended the whole test process.
+    private static func testHomes(HOME: String?) -> [URL] {
+        let real = URL(fileURLWithPath: String(cString: getpwuid(getuid()).pointee.pw_dir)).resolvingSymlinksInPath().path
+        return [CantripPaths.xctestHomeDirectory, HOME.map { URL(fileURLWithPath: $0) }].compactMap { $0 }
+            .filter { $0.resolvingSymlinksInPath().path != real }
+    }
+
+    func testTheScanNeverReadsTheAccountsOwnHome() throws {
+        let real = String(cString: getpwuid(getuid()).pointee.pw_dir)
+        let own = try XCTUnwrap(CantripPaths.xctestHomeDirectory)
+        XCTAssertEqual(Self.testHomes(HOME: real), [own])
+        XCTAssertEqual(Self.testHomes(HOME: real + "/"), [own])
+        XCTAssertEqual(Self.testHomes(HOME: nil), [own])
+        XCTAssertEqual(Self.testHomes(HOME: folder.path).map(\.path), [own.path, folder.path], "a home made for the run is read")
     }
 
     // MARK: Done when 3: a wrong code, a cancel and a timeout
