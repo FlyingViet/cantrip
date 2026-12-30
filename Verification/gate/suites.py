@@ -38,7 +38,7 @@ TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.js
                "familiar_approvals.json", "space_publishing.json", "host_command_caller.json", "handoff_proved_later.json", "cluster_join.json", "context_checkpoints.json",
                "turn_contract.json", "model_scoped_limits.json", "reply_checkpoints.json", "backend_contract.json",
                "harmless_commands.json", "spending_commands.json",
-               "message_reads.json", "message_sends.json", "push_scans.json", "firewall_exit_status.json", "firewall_exit_status_blocked.json", "lease_traces.json", "standby_traces.json", "recovery_traces.json")
+               "temporary_folder_sweep.json", "temporary_folder_sweep_blind.json", "message_reads.json", "message_sends.json", "push_scans.json", "firewall_exit_status.json", "firewall_exit_status_blocked.json", "lease_traces.json", "standby_traces.json", "recovery_traces.json")
 
 
 @dataclass
@@ -116,8 +116,7 @@ def run_swift_host(root: Path, work: Path) -> dict:
     for match in re.finditer(r"Test Case '-\[\w+\.(\w+) (\w+)\]' (passed|failed)", text):
         entry = classes.setdefault(match.group(1), {"passed": 0, "failed": 0})
         entry[match.group(3)] += 1
-    artifacts = {"classes": classes,
-                 "temporary_folder_sweep": re.findall(r"^temporary folder sweep.*kept$", text, re.M)}
+    artifacts = {"classes": classes}
     missing = []
     for name in TRACE_FILES:
         try:

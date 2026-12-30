@@ -43,6 +43,15 @@ final class TemporaryFolderSweepXCTests: XCTestCase {
         return (try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), report, lines)
     }
 
+    /// For the verification gate. In a file: a printed line can be missing from a long run's log.
+    private func record(kept: Int, of open: Int, as name: String) throws {
+        guard let path = ProcessInfo.processInfo.environment["CANTRIP_VERIFY_TRACE_DIR"], !path.isEmpty else { return }
+        let directory = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["kept": kept, "open": open], options: [.sortedKeys])
+            .write(to: directory.appendingPathComponent(name), options: .atomic)
+    }
+
     func testOnlyTheTwoKindsGoAfterADay() throws {
         try make("tmp.AbCdEfGh12")
         try make("tmp.Empty00000", file: nil)
@@ -99,7 +108,7 @@ final class TemporaryFolderSweepXCTests: XCTestCase {
         XCTAssertEqual(try sweep(open: { nil }).left.count, 3, "when open files can't be listed, nothing goes")
         let kept = try sweep().left
         XCTAssertEqual(kept, ["tmp.openfile00", "tmp.workingdir"])
-        print("temporary folder sweep: \(kept.count) of 2 open folders kept")
+        try record(kept: kept.count, of: 2, as: "temporary_folder_sweep.json")
         try handle.close()
         sleeper.terminate()
         sleeper.waitUntilExit()
@@ -113,7 +122,7 @@ final class TemporaryFolderSweepXCTests: XCTestCase {
         defer { try? handle.close() }
         let kept = try sweep(open: { [] }).left
         XCTAssertEqual(kept, [])
-        print("temporary folder sweep, not told what is open: \(kept.count) of 1 open folders kept")
+        try record(kept: kept.count, of: 1, as: "temporary_folder_sweep_blind.json")
     }
 
     func testAnOpenTabsFolderAndAnUnreadableOneStay() throws {
