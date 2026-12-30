@@ -347,6 +347,8 @@ final class OpenApprovalsXCTests: XCTestCase {
     func testAHandoffThatWaitsOnTheUserIsListedUntilItsCheckSaysOtherwise() async throws {
         let delegations = CantripHomeDelegations.shared, home = manager.homeSession, tab = ordinaryTab()
         delegations.attach(manager: manager)
+        // Or they go on watching this test's tabs and close a later test's sample child, which no handoff keeps open.
+        addTeardownBlock { @MainActor in delegations.attach(manager: SessionManager()) }
         var handoff = CantripHomeDelegation(id: UUID(), tabID: tab.id, tabTitle: "Sample tab", summary: "Water the plants", prompt: "Water them.\n\nDone when: they are wet.",
                                             createdAt: Date().addingTimeInterval(-60))
         handoff.status = .completed
