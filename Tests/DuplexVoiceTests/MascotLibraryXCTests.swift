@@ -33,28 +33,26 @@ final class MascotLibraryXCTests: XCTestCase {
         return out as Data
     }
 
+    /// Below 49152: macOS gives the ports from there on to outgoing connections, so any program could take
+    /// one between this check and the server's start.
     private func pickFreePort() throws -> UInt16 {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        XCTAssertGreaterThanOrEqual(fd, 0)
-        defer { close(fd) }
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        addr.sin_port = 0
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        for _ in 0..<100 {
+            let port = UInt16.random(in: 20_000..<49_152)
+            let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            defer { Darwin.close(sock) }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            let bound = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
             }
+            if bound == 0 { return port }
         }
-        XCTAssertEqual(bound, 0)
-        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                getsockname(fd, $0, &len)
-            }
-        }
-        return UInt16(bigEndian: addr.sin_port)
+        throw POSIXError(.EADDRINUSE)
     }
 
     func testMascotLibraryProfileGenerationSpriteInstallAndVoicePromptName() throws {

@@ -1088,28 +1088,26 @@ extension SessionTabTests {
         throw DuplexTestError(message: "Did not receive binary audio frame")
     }
 
+    /// Below 49152: macOS gives the ports from there on to outgoing connections, so any program could take
+    /// one between this check and the server's start.
     private static func pickFreePort() throws -> Int {
-        let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard sock >= 0 else { throw DuplexTestError(message: "socket() failed") }
-        defer { Darwin.close(sock) }
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0
-        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        let bindResult = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        for _ in 0..<100 {
+            let port = UInt16.random(in: 20_000..<49_152)
+            let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            defer { Darwin.close(sock) }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            let bound = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
             }
+            if bound == 0 { return Int(port) }
         }
-        guard bindResult == 0 else { throw DuplexTestError(message: "bind() failed") }
-        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.getsockname(sock, $0, &len)
-            }
-        }
-        return Int(UInt16(bigEndian: addr.sin_port))
+        throw DuplexTestError(message: "no free port")
     }
 }
 
