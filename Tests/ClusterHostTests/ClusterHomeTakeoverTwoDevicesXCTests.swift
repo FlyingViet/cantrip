@@ -39,7 +39,8 @@ final class ClusterHomeTakeoverTwoDevicesXCTests: VotersTestCase {
     override func tearDown() async throws {
         if let run = testRun, run.totalFailureCount > 0, Self.shared != nil {
             print("WITNESS:", witnessLog.suffix(3_000))
-            for home in [CantripPaths.appSupport.deletingLastPathComponent().deletingLastPathComponent(), there.appendingPathComponent("cantrip-xctest-home-b")] {
+            let homes = (try? FileManager.default.contentsOfDirectory(at: there, includingPropertiesForKeys: nil)) ?? [] // Its log's folder has its process's number.
+            for home in homes.filter({ $0.lastPathComponent.hasPrefix("cantrip-xctest-home-") }) {
                 print("TAKEOVER LOG:", text(home.appendingPathComponent("Library/Logs/Cantrip.log")).split(separator: "\n").filter { $0.contains("home-copy") || $0.contains("cluster-") }.suffix(40).joined(separator: "\n"))
             }
         }
@@ -68,6 +69,24 @@ final class ClusterHomeTakeoverTwoDevicesXCTests: VotersTestCase {
         }
         let (data, response) = try await URLSession.shared.data(for: r)
         return ((response as! HTTPURLResponse).statusCode, String(decoding: data, as: UTF8.self), (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
+    }
+
+    private func askThere(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> (status: Int, json: [String: Any]) {
+        var r = URLRequest(url: URL(string: "http://127.0.0.1:\(device.port + 1)/api/v1/\(path)")!, timeoutInterval: 60)
+        r.httpMethod = method
+        r.setValue("Bearer \(tokenThere)", forHTTPHeaderField: "authorization")
+        if let body {
+            r.setValue("application/json", forHTTPHeaderField: "content-type")
+            r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: r)
+        return ((response as! HTTPURLResponse).statusCode, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
+    }
+    /// Why desk-b doesn't take the tab, as an app shows it. It lists itself once it knows the tab.
+    private func refusalThere(_ tab: String) async throws -> String? {
+        let all = try await askThere("GET", "sessions/\(tab)/placement").json["devices"] as? [[String: Any]] ?? []
+        guard let own = all.first(where: { $0["id"] as? String == other }) else { return "not listed" }
+        return own["reason"] as? String
     }
 
     /// What a tab on desk-b gets from the shared server.
@@ -119,6 +138,18 @@ final class ClusterHomeTakeoverTwoDevicesXCTests: VotersTestCase {
         print("REHEARSAL 4: share-tools homelab: a tab on desk-b gets \"\(answer)\"")
         try await wait("Home to be idle") { !self.device.manager.homeSession.isStreaming }
 
+        // A tab of desk-a, and a benchmark that is running on desk-b when it takes over.
+        let project = dir.appendingPathComponent("a/projects/waits")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try "x\n".write(to: project.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        for arguments in [["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "first"]] { _ = try ClusterWorkspace.git(project.path, arguments) }
+        let tab = try device.tab(in: project), waits = tab.id.uuidString, benchmark = there.appendingPathComponent("benchmark")
+        tab.submit("What do the notes say?")
+        try await wait("the tab's turn") { !tab.isStreaming && tab.messages.count >= 2 }
+        try await wait("the tab's copy on desk-b", seconds: 60) { FileManager.default.fileExists(atPath: self.theirs.appendingPathComponent("standby/\(waits)/ship.json").path) }
+        XCTAssertEqual(TabMoves.recordedNames(k), ["example-bench"], "the cluster's records name the benchmark")
+        try Data().write(to: benchmark)
+
         // The main device is lost: its network and its vote at once.
         let lost = Date()
         device.server.stop()
@@ -133,6 +164,15 @@ final class ClusterHomeTakeoverTwoDevicesXCTests: VotersTestCase {
         let third = try await home(true, "Remember the word vermilion")
         XCTAssertEqual(third.status, 202, third.text)
         print("REHEARSAL 5: main device lost: Home answers on desk-b after \(Int(took * 1000)) ms with both messages and the memory; a new message there gets \(third.status), copied=\(third.json["copied"] ?? "nil")")
+        // Home went on at once. A tab may go on there only after the benchmark, whose name only the cluster's records had.
+        try await wait("desk-b to refuse the tab") { try await self.refusalThere(waits) == "A benchmark is running on desk-b." }
+        XCTAssertEqual(kernelThere()?.session(waits).deviceId, me, "it stays where it was")
+        try FileManager.default.removeItem(at: benchmark)
+        try await wait("the end of the benchmark") { try await self.refusalThere(waits) == nil }
+        let asked = try await askThere("POST", "sessions/\(waits)/placement", ["deviceID": other])
+        XCTAssertLessThan(asked.status, 300, "\(asked.json)")
+        try await wait("the tab to go on there after the benchmark", seconds: 60) { self.kernelThere()?.session(waits).deviceId == self.other }
+        print("REHEARSAL 5b: Home answered during a benchmark on desk-b; a tab of desk-a was refused there until it ended, then went on")
         answer = try await homelabFromDeskB()
         XCTAssertNotEqual(answer, "homelab on desk-a", "it runs on the lost device")
         print("REHEARSAL 6: homelab while desk-a is gone: \"\(answer)\"")
@@ -147,11 +187,11 @@ final class ClusterHomeTakeoverTwoDevicesXCTests: VotersTestCase {
             let o = HomeCopyObjects(HomeCopyReceiver.folder(self.host))
             return o.meta?.by == self.other && o.report?.whole == true
         }
-        let refused = try await home(false, "Is anybody here?")
-        XCTAssertEqual(refused.status, 503, refused.text)
+        let shut = try await home(false, "Is anybody here?")
+        XCTAssertEqual(shut.status, 503, shut.text)
         let fourth = try await home(true, "Remember the word saffron")
         XCTAssertEqual(fourth.json["copied"] as? Bool, true, fourth.text)
-        print("REHEARSAL 7: desk-a is back as a member; Home there answers \(refused.status), three voters again, copied=\(fourth.json["copied"] ?? "nil")")
+        print("REHEARSAL 7: desk-a is back as a member; Home there answers \(shut.status), three voters again, copied=\(fourth.json["copied"] ?? "nil")")
 
         // The role returns the same way: desk-b loses power.
         Self.shared!.kill()

@@ -1,0 +1,19 @@
+{
+ "id": "new-main-device-forgets-the-benchmarks",
+ "title": "A device that took over didn't know which programs are benchmarks, so tabs could move into a measured run, and nothing told a run that a takeover had disturbed it",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-31: the names were read only from workers.json, a file of the main device that is gone. They are kept in the cluster's records now, up to date with that file, and a device without names of its own uses those. Home goes on at once by the owner's decision; `cantrip cluster measure` tells a benchmark's script not to start on the main device, and to repeat a run during which the main device changed. ClusterHomeTakeoverTwoDevicesXCTests: Home answers during a benchmark on the device that took over, and a tab is refused until it ends. Negative control seen: without the lookup in the records the tab is not refused and that test fails."
+ },
+ "obligations": [
+  "suite-cluster-home-takeover-two-devices",
+  "suite-cluster-settings",
+  "contract-new-main-device-knows-the-benchmarks"
+ ]
+}

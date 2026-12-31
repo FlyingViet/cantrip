@@ -1,0 +1,32 @@
+{
+ "id": "contract-new-main-device-knows-the-benchmarks",
+ "summary": "a main device without benchmark names of its own takes them from the cluster's records, which the last one kept up to date; a measured run is refused on the main device and repeated after a change of it",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Cluster/TabMoves.swift",
+   "snippets": [
+    "names = Self.recordedNames(k)",
+    "try? k.saveAttachedWorkers(plan, source: \"workers.json\")",
+    "relay.protected = { [names] in names }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Cluster/ClusterCLI.swift",
+   "snippets": [
+    "if let since { return since == token ? (\"undisturbed\", 0)",
+    "return leads ? (\"This is the cluster's main device now: no measured run starts here.\", 3)"
+   ]
+  },
+  {
+   "file": "Tests/ClusterHostTests/ClusterHomeTakeoverTwoDevicesXCTests.swift",
+   "snippets": [
+    "XCTAssertEqual(kernelThere()?.session(waits).deviceId, me, \"it stays where it was\")"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/Cluster/TabMoves.swift",
+  "old": "names = Self.recordedNames(k)",
+  "new": ""
+ }
+}

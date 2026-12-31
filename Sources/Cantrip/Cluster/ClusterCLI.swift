@@ -33,6 +33,8 @@ enum ClusterCLI {
       voters remove <device>.. | off          With fewer than three, one device keeps the records again
       home-copy [on | off]                    Keep Home's conversation, tasks and memory on every main device, sealed on storage-only ones (owner, at a console)
       share-tools [<server>,.. | none]        Let the other devices' tabs use these private tool servers on the main device (owner, at a console)
+      measure [--since <token>]               For a benchmark's script, on the device it runs on. Before a run: a token, or 3 while this is the
+                                              main device. After it, with that token: 4 when the main device changed meanwhile
       snapshot [show <id> | forget <id>]      What this device changed alone, after another one had taken over
       upgrade [--device D]                    Give this Mac's build to the other devices, one at a time (owner, at a console)
       upgrade status | pause | resume | abort How it is going; stop before the next device; go on; end it
@@ -72,9 +74,14 @@ enum ClusterCLI {
     /// Plan for `workers.json` (design 19.6). Gate offload is copied as is: absent or false stays off.
     static func migrationPlan(_ data: Data?) -> [[String: Any]] {
         guard let data, let file = try? JSONDecoder().decode(FleetConfigFile.self, from: data) else { return [] }
-        return file.workers.map { w in
+        return migrationPlan(file)
+    }
+
+    static func migrationPlan(_ file: FleetConfigFile) -> [[String: Any]] {
+        file.workers.map { w in
             var offload: [String: Any] = ["enabled": w.gateOffload?.enabled == true]
-            if let p = w.gateOffload?.protectedProcesses { offload["protectedProcesses"] = p }
+            let names = GateFleetDispatcher.protectedProcesses(for: w) // Whoever coordinates next looks for them too.
+            if !names.isEmpty { offload["protectedProcesses"] = names }
             if let e = w.gateOffload?.exclusiveLeases { offload["exclusiveLeases"] = e }
             if let m = w.gateOffload?.maxProbeSeconds { offload["maxProbeSeconds"] = m }
             return ["id": w.id, "name": w.displayLabel, "kind": "attached-worker", "state": w.isEnabled ? "ready" : "cordoned",
@@ -115,6 +122,11 @@ enum ClusterCLI {
         if sub == "join" { return try join(positional.first, name: flag(rest, "--name")) }
         if sub == "leave" { return try leave() }
         host.settleFiles()
+        if sub == "measure" {
+            let (text, code) = measure(host, ClusterMember.shared.membership, since: flag(rest, "--since"))
+            print(text)
+            return code
+        }
         if sub == "promote" { return try promote(host, to: positional.first) }
         if sub == "snapshot" { return try snapshot(host, positional) }
         guard host.hasCluster, let k = host.openKernel() else {
@@ -307,6 +319,18 @@ enum ClusterCLI {
             return 1
         }
         return 0
+    }
+
+    /// Whether a measured run may start here, or was left alone. Home goes on at once where it lands, so a run that a takeover
+    /// overlapped is measured again, and none starts while the agents work on this device.
+    static func measure(_ host: ClusterHost, _ member: ClusterMember.Membership?, since: String?) -> (String, Int32) {
+        var token = "none", leads = false
+        if host.hasCluster, let k = host.openKernel() {
+            token = "\(k.coordinatorEpoch):\(k.coordinatorId ?? "")"
+            leads = k.devices().contains { $0.tier == .member && $0.state != .removed && $0.id != k.coordinatorId }
+        } else if let m = member { token = "\(m.coordinatorEpoch ?? 1):\(m.coordinatorId)" }
+        if let since { return since == token ? ("undisturbed", 0) : ("The cluster's main device changed during this run: measure it again.", 4) }
+        return leads ? ("This is the cluster's main device now: no measured run starts here.", 3) : (token, 0)
     }
 
     private static func ago(_ at: Int64, _ now: Int64) -> String { now - at < 60_000 ? "\(max(0, now - at) / 1_000) s ago" : "\((now - at) / 60_000) min ago" }

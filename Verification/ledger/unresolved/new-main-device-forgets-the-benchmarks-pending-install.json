@@ -1,0 +1,8 @@
+{
+ "id": "new-main-device-forgets-the-benchmarks-pending-install",
+ "entry": "new-main-device-forgets-the-benchmarks",
+ "kind": "external wait",
+ "summary": "No installed host has it yet, and no real takeover has met a real benchmark.",
+ "evidence": "2026-12-31: proven with two hosts and a real witness in ClusterHomeTakeoverTwoDevicesXCTests only.",
+ "closes_when": "The main device and the one that takes over run a build with this change, and `cantrip cluster measure` answers on the device that runs the benchmarks."
+}

@@ -550,6 +550,17 @@ Linux member with the storage role. Use the names `cantrip cluster status` shows
 To go back: `cantrip cluster home-copy off` deletes the copies on the other devices and leaves their memory folder as it is, writable again;
 `cantrip cluster share-tools none`, then **Share Changes With All Devices**, takes the servers back.
 
+### Benchmarks on the device that takes over
+
+Home goes on at once, also while the new main device runs a benchmark; a tab waits until it ends. Which programs are benchmarks is
+in the cluster's records, so the new main device knows without a `workers.json` of its own. A benchmark's script asks on its own device:
+
+```
+token=$(cantrip cluster measure)          # 3: this is the main device now, don't start
+… the measured run …
+cantrip cluster measure --since "$token"  # 4: the main device changed meanwhile, measure again
+```
+
 What this can't do: a storage-only member that was put back to an older state of itself can offer an old copy, and the new main device
 can't tell if nobody else has a newer one.
 

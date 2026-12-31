@@ -101,12 +101,25 @@ final class TabMoves {
             restorePlaced()
         }
         let config = fleet()
-        let names = Array(Set(config.workers.flatMap(GateFleetDispatcher.protectedProcesses(for:)))).sorted()
-        relay.protected = { names }
-        runner.protected = { names }
+        var names = Array(Set(config.workers.flatMap(GateFleetDispatcher.protectedProcesses(for:)))).sorted()
+        host.withKernel { k in
+            if names.isEmpty { // It took over, and the list is a file of the device that is gone.
+                names = Self.recordedNames(k)
+            } else {
+                let plan = ClusterCLI.migrationPlan(config)
+                if !NSArray(array: plan.sorted { "\($0["id"] ?? "")" < "\($1["id"] ?? "")" }).isEqual(to: k.attachedWorkers()) { try? k.saveAttachedWorkers(plan, source: "workers.json") }
+            }
+        }
+        relay.protected = { [names] in names }
+        runner.protected = { [names] in names }
         showDevices()
         finishStagedHere()
         returnRemoved()
+    }
+
+    /// The benchmarks that the last main device protected, from the cluster's own records.
+    static func recordedNames(_ k: ClusterKernel) -> [String] {
+        Array(Set(k.attachedWorkers().flatMap { ($0["gateOffload"] as? [String: Any])?["protectedProcesses"] as? [String] ?? [] })).sorted()
     }
 
     private func showDevices() {

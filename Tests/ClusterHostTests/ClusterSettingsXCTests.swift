@@ -306,6 +306,25 @@ final class ClusterSettingsXCTests: XCTestCase {
         XCTAssertEqual(member.values["allowActions"], "b:true", "the accepted twin")
     }
 
+    // MARK: Measured runs
+
+    /// What a benchmark's script asks on its own device, before and after a run.
+    func testAMeasuredRunIsRepeatedAfterATakeoverAndNoneStartsOnTheMainDevice() async throws {
+        let alone = ClusterHost(kernelPath: c.dir.appendingPathComponent("alone/kernel.sqlite").path, keyStore: .file(c.dir.appendingPathComponent("alone/device-key.json")), deviceName: { "alone" })
+        XCTAssertEqual(ClusterCLI.measure(alone, nil, since: nil).1, 0, "one device by itself measures as always")
+        XCTAssertEqual(ClusterCLI.measure(alone, nil, since: "none").1, 0)
+        let member = try await c.join(), before = try XCTUnwrap(member.agent.membership)
+        let (token, code) = ClusterCLI.measure(member.host, before, since: nil)
+        XCTAssertEqual(code, 0, "a member measures")
+        XCTAssertEqual(ClusterCLI.measure(member.host, before, since: token).1, 0, "nothing happened meanwhile")
+        XCTAssertEqual(ClusterCLI.measure(c.host, nil, since: nil).1, 3, "none starts on the main device")
+        XCTAssertEqual(ClusterCLI.measure(c.host, nil, since: token).1, 0, "the same main device all along, whoever asks")
+        var after = before
+        after.coordinatorEpoch = (before.coordinatorEpoch ?? 1) + 2 // It was the main device for a while, and is a member again.
+        XCTAssertEqual(ClusterCLI.measure(member.host, after, since: token).1, 4, "back to the same one is still a change")
+        XCTAssertEqual(ClusterCLI.measure(c.host, nil, since: "none").1, 4)
+    }
+
     // MARK: Migration
 
     func testMigrationKeepsOffloadOffAndCredentialsHome() async throws {

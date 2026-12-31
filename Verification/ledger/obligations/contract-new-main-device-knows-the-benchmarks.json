@@ -1,0 +1,6 @@
+{
+ "id": "contract-new-main-device-knows-the-benchmarks",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a main device without benchmark names of its own takes them from the cluster's records, which the last one kept up to date; a measured run is refused on the main device and repeated after a change of it"
+}
