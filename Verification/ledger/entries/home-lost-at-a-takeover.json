@@ -14,6 +14,7 @@
  "obligations": [
   "suite-cluster-home-copy",
   "suite-cluster-home-copy-two-devices",
+  "suite-cluster-home-takeover-two-devices",
   "suite-cluster-tools-two-devices",
   "contract-home-copy-stays-inside",
   "contract-cluster-tools-checked-before-run",

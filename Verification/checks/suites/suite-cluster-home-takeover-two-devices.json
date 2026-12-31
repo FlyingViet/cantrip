@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-home-takeover-two-devices",
+ "classes": [
+  "ClusterHomeTakeoverTwoDevicesXCTests"
+ ],
+ "what": "the owner's whole sequence in one run, with two hosts and a real witness: three votes, Home's copy, shared tool servers, the main device lost, Home answering on the other one by itself within a minute, the lost one back as a member, Home back on it after a kill, and everything switched off again"
+}

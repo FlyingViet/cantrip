@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-home-takeover-two-devices",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterHomeTakeoverTwoDevicesXCTests: voters, home-copy and share-tools together, a takeover each way without anyone's help, and the way back; without the programs Scripts/cluster-store builds the test skips itself and this obligation fails"
+}

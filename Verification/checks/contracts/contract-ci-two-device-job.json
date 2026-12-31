@@ -5,7 +5,7 @@
   {
    "file": ".github/workflows/ci.yml",
    "snippets": [
-    "ClusterTwoDevices|ClusterServicesTwoDevices|ClusterToolsTwoDevices|ClusterHomeCopyTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices|ClusterVotersTwoDevices|ClusterClientsTwoDevices",
+    "ClusterTwoDevices|ClusterServicesTwoDevices|ClusterToolsTwoDevices|ClusterHomeCopyTwoDevices|ClusterHomeTakeoverTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices|ClusterVotersTwoDevices|ClusterClientsTwoDevices",
     "swift test --skip \"$TWO_DEVICE_SUITES\"",
     "swift test --filter \"$TWO_DEVICE_SUITES\""
    ]
