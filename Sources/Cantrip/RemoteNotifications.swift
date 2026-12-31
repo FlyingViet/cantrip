@@ -385,20 +385,21 @@ actor RemoteNotifications {
     }
 
     func enqueueInput(id: UUID, sessionID: UUID, expiresAt: Date, kind: String = "input",
-                      homeRun: Bool = false, topic: String = RemotePushTopic.cantripAgent) {
+                      homeRun: Bool = false, topic: String = RemotePushTopic.cantripAgent,
+                      title: String = "", summary: String = "") {
         enqueueInput(id: id, sessionID: sessionID, expiresAt: expiresAt, kind: kind,
-                     homeRun: homeRun, topics: [topic])
+                     homeRun: homeRun, topics: [topic], title: title, summary: summary)
     }
 
     func enqueueInput(id: UUID, sessionID: UUID, expiresAt: Date, kind: String = "input",
-                      homeRun: Bool = false, topics: [String]) {
+                      homeRun: Bool = false, topics: [String], title: String = "", summary: String = "") {
         guard expiresAt > Date() else { return }
         let uniqueTopics = Array(NSOrderedSet(array: topics.filter { RemotePushTopic.allowed.contains($0) }))
             .compactMap { $0 as? String }
         guard !uniqueTopics.isEmpty else { return }
         pendingInputs.insert(id)
         if kind == "input" || kind == RemoteCompletion.approvalKind { badgeInputs[id] = (sessionID, Date(), uniqueTopics.first!) }
-        enqueue(RemoteCompletion(id: id, sessionID: sessionID, title: "", summary: "",
+        enqueue(RemoteCompletion(id: id, sessionID: sessionID, title: title, summary: summary,
                                  completedAt: Date(), kind: kind, expiresAt: expiresAt,
                                  homeRun: homeRun ? true : nil, topic: uniqueTopics.first),
                 topics: uniqueTopics)
@@ -694,7 +695,8 @@ actor RemoteNotifications {
         } else {
             alert = notice ? ["title": completion.title, "body": completion.summary]
                 : completion.kind == "mcpSignIn"
-                ? ["title": "An MCP sign-in needs your OK", "body": "Open Cantrip Agent to approve it in MCP Servers."]
+                ? ["title": completion.title.isEmpty ? "An MCP sign-in needs your OK" : completion.title,
+                   "body": completion.summary.isEmpty ? "Open Cantrip Agent to approve it in MCP Servers." : completion.summary]
                 : completion.kind == RemoteCompletion.approvalKind
                 ? ["title": "Approval needed", "body": "Open Cantrip Agent to review the card. Nothing runs until you approve it."]
                 : input ? ["title": completion.kind == "macAttention" ? "Cantrip Mac needs attention"

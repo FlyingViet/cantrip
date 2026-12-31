@@ -1,0 +1,17 @@
+{
+ "id": "mcp-sign-in-alert-repeats",
+ "title": "\"An MCP sign-in needs your OK\" came back every ten minutes for the same expired sign-in",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "evidence": "2026-12-31: the 10 tests pass. Alerting on every report fails 8 of them, among them the repeat and restart tests; never forgetting an alert fails the new-expiry, locked-again, other-address and readable-again tests; remembering an invalid_grant that came with a 429 fails the network failure test."
+ },
+ "obligations": [
+  "suite-mcp-sign-in-alert-repeats",
+  "contract-sign-in-alert-once-per-cause"
+ ]
+}

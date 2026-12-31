@@ -528,7 +528,10 @@ extension SessionTabTests {
         } catch let failure as MCPOAuth.Failure {
             precondition(failure.kind == .needsSignIn, "invalid_grant asks to sign in again")
         }
-        fake.lock.withLock { fake.refreshToken = "refresh-2" }
+        // A refused refresh token stays refused; a new sign-in brings another.
+        fake.lock.withLock { fake.refreshToken = "refresh-new" }
+        _ = try await signIns.complete(server: "mobbin", endpoints: endpoints, clientID: client.id, clientSecret: nil,
+                                       redirectURI: "http://127.0.0.1:5555/oauth/callback", code: "the-code", verifier: verifier)
 
         // The loopback redirect.
         let callback = try MCPOAuth.Callback()

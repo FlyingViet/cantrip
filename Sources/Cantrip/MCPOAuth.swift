@@ -11,6 +11,10 @@ enum MCPOAuth {
         enum Kind: String, Codable { case discovery, registration, denied, provider, exchange, needsSignIn, keychain }
         let kind: Kind
         let message: String
+        /// The token endpoint's error code ("invalid_grant").
+        var code: String? = nil
+        /// The sign-in server had trouble of its own; the same request may work later.
+        var isTemporary = false
         var errorDescription: String? { message }
     }
 
@@ -419,10 +423,13 @@ enum MCPOAuth {
         let object = json(data) ?? [:]
         guard response.statusCode == 200, let access = object["access_token"] as? String, !access.isEmpty else {
             let code = object["error"] as? String ?? "HTTP \(response.statusCode)"
-            let signInAgain = ["invalid_grant", "invalid_client", "unauthorized_client"].contains(code)
+            // Whatever it says then, it isn't its last word on the sign-in.
+            let isTemporary = response.statusCode >= 500 || [408, 429].contains(response.statusCode)
+            let signInAgain = !isTemporary && ["invalid_grant", "invalid_client", "unauthorized_client"].contains(code)
             throw Failure(kind: signInAgain ? .needsSignIn : .exchange, message: signInAgain
                 ? "The sign-in expired (\(code)). Connect again in Cantrip."
-                : "The sign-in server refused the token request: \(refusal(in: object) ?? code).")
+                : "The sign-in server refused the token request: \(refusal(in: object) ?? code).",
+                code: code, isTemporary: isTemporary)
         }
         var updated = credential
         updated.accessToken = access
@@ -540,15 +547,19 @@ enum MCPOAuth {
 /// Signs servers in and keeps their tokens fresh. One refresh at a time per server, so a server
 /// that rotates refresh tokens never sees two used at once.
 actor MCPSignIns {
-    static let shared = MCPSignIns()
+    static let shared = MCPSignIns(alerts: MCPSignInAlerts(file: CantripPaths.cache("mcp/sign-in-alerts.json")))
 
     var secrets: MCPSecrets.Store
     var transport: MCPOAuth.Transport
     var now: @Sendable () -> Date
     private var refreshing: [String: Task<MCPOAuth.Credential, Error>] = [:]
+    /// The sign-in the provider refused for good, with its answer.
+    private var refused: [String: (stored: MCPOAuth.Credential, failure: MCPOAuth.Failure)] = [:]
+    nonisolated let alerts: MCPSignInAlerts
 
     init(secrets: MCPSecrets.Store = .keychain, transport: @escaping MCPOAuth.Transport = MCPOAuth.defaultTransport,
-         now: @escaping @Sendable () -> Date = Date.init) {
+         now: @escaping @Sendable () -> Date = Date.init, alerts: MCPSignInAlerts = .init()) {
+        self.alerts = alerts
         self.secrets = secrets
         self.transport = transport
         self.now = now
@@ -571,6 +582,7 @@ actor MCPSignIns {
     func signOut(_ server: String) throws {
         refreshing[server]?.cancel()
         try secrets.delete(MCPSecrets.oauthAccount(server))
+        alerts.forget(server)
         HomeRelayPool.shared.invalidate(server: server)
     }
 
@@ -630,18 +642,43 @@ actor MCPSignIns {
 
     private func refresh(_ server: String, from stored: MCPOAuth.Credential) async throws -> MCPOAuth.Credential {
         if let running = refreshing[server] { return try await running.value }
-        guard let refreshToken = stored.refreshToken else {
-            throw MCPOAuth.Failure(kind: .needsSignIn, message: "\(server)'s sign-in expired. Connect it again in Cantrip.")
-        }
+        if let refusal = refusal(server, stored) { throw refusal }
+        guard let refreshToken = stored.refreshToken else { throw Self.expired(server) }
         let transport = transport, now = now()
         let task = Task { try await MCPOAuth.requestTokens([("grant_type", "refresh_token"), ("refresh_token", refreshToken)],
                                                           credential: stored, now: now, transport: transport) }
         refreshing[server] = task
         defer { refreshing[server] = nil }
-        let fresh = try await task.value
+        let fresh: MCPOAuth.Credential
+        do { fresh = try await task.value } catch let failure as MCPOAuth.Failure where failure.kind == .needsSignIn {
+            refused[server] = (stored, failure)
+            throw failure
+        }
         guard !task.isCancelled, try credential(server) == stored else { throw CancellationError() }
         try store(fresh, for: server)
+        refused[server] = nil
+        alerts.forget(server, [.locked, .unreadable, .expired])
         return fresh
+    }
+
+    private static func expired(_ server: String) -> MCPOAuth.Failure {
+        MCPOAuth.Failure(kind: .needsSignIn, message: "\(server)'s sign-in expired. Connect it again in Cantrip.")
+    }
+
+    /// Why `stored` can't work any more, without asking the provider again: a refresh token it called
+    /// invalid stays invalid (`invalid_grant`), so sending it every ten minutes only repeats the answer.
+    /// Its other refusals are about the client and may be its own trouble, so those are asked again.
+    private func refusal(_ server: String, _ stored: MCPOAuth.Credential) -> MCPOAuth.Failure? {
+        guard let known = refused[server], known.failure.code == "invalid_grant",
+              known.stored.refreshToken == stored.refreshToken, known.stored.clientID == stored.clientID else { return nil }
+        return known.failure
+    }
+
+    /// Why a saved sign-in needs a new Connect, for the list; nil while it works.
+    func problem(_ server: String, with stored: MCPOAuth.Credential) -> MCPOAuth.Failure? {
+        if let known = refused[server], known.stored.refreshToken == stored.refreshToken,
+           known.stored.clientID == stored.clientID { return known.failure }
+        return stored.refreshToken == nil && !stored.isFresh(at: now(), margin: 0) ? Self.expired(server) : nil
     }
 
     /// Step-up: remembers the scopes a server demanded (403 `insufficient_scope`) with the sign-in,
@@ -678,19 +715,26 @@ actor MCPSignIns {
             [("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirectURI), ("code_verifier", verifier)],
             credential: pending, now: now(), transport: transport)
         try store(signedIn, for: server)
+        refused[server] = nil
+        alerts.forget(server)
         return signedIn
     }
 
     /// Refreshes every OAuth server whose token ends within `window`, so sign-ins stay alive
-    /// even when no tab uses them. Returns the servers that now need signing in again.
+    /// even when no tab uses them. Returns the servers that now need you; the network or the sign-in
+    /// server being away for a moment isn't one.
     func refreshExpiring(_ servers: [String], window: TimeInterval = 15 * 60) async -> [String: String] {
         var problems: [String: String] = [:]
         for server in servers {
             do {
                 guard let stored = try credential(server) else { continue }
                 if !stored.isFresh(at: now(), margin: window) { _ = try await refresh(server, from: stored) }
+            } catch let failure as MCPSecrets.Failure {
+                problems[server] = failure.localizedDescription
+            } catch let failure as MCPOAuth.Failure where !failure.isTemporary {
+                problems[server] = failure.localizedDescription
             } catch {
-                problems[server] = error.localizedDescription
+                Log.write("mcp: \(server): couldn't refresh the sign-in yet: \(error.localizedDescription)")
             }
         }
         return problems

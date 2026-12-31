@@ -491,7 +491,7 @@ final class RemoteControlServer {
     }
 
     @MainActor
-    func notifyMCPSignIn(id: UUID) {
+    func notifyMCPSignIn(id: UUID, title: String, body: String) {
         guard !token.isEmpty else { return }
         notificationLifecycleLock.lock()
         let activation = notificationLifecycleTask
@@ -500,7 +500,8 @@ final class RemoteControlServer {
             await activation?.value
             // No tab: clients open their MCP Servers screen for this kind.
             await notifications.enqueueInput(id: id, sessionID: UUID(uuid: UUID_NULL),
-                                            expiresAt: Date().addingTimeInterval(15 * 60), kind: "mcpSignIn")
+                                            expiresAt: Date().addingTimeInterval(15 * 60), kind: "mcpSignIn",
+                                            title: title, summary: body)
         }
     }
 

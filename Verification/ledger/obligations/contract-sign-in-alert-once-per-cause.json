@@ -1,0 +1,6 @@
+{
+ "id": "contract-sign-in-alert-once-per-cause",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a sign-in problem is checked against the alerts already sent before anyone is alerted, and the host keeps those over a restart"
+}

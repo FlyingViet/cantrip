@@ -114,8 +114,7 @@ final class MCPHost {
         Task { await refreshSignIns() }
     }
 
-    func refreshSignIns() async {
-        let hub = MCPServerHub.shared
+    func refreshSignIns(_ hub: MCPServerHub = .shared) async {
         let names = hub.snapshot.servers.filter { $0.oauth && $0.connector?.isManaged != true }.map(\.name)
         guard !names.isEmpty else { return }
         let problems = await hub.signIns.refreshExpiring(names)
@@ -247,15 +246,31 @@ final class MCPHost {
     private func alert(_ name: String, _ phase: MCPServerHub.Phase) {
         let id = alertIDs[name] ?? UUID()
         alertIDs[name] = id
-        remote?.notifyMCPSignIn(id: id)
+        let push = Self.pushText(phase)
+        remote?.notifyMCPSignIn(id: id, title: push.title, body: push.body)
         guard postsMacNotifications else { return }
         MacNotices.post(MacNotice(
             id: id.uuidString,
-            title: phase == .awaitingApproval ? "Approve the \(name) sign-in" : "\(name) needs signing in",
+            title: phase == .awaitingApproval ? "Approve the \(name) sign-in"
+                : phase == .failed ? "\(name)'s saved credential can't be read"
+                : phase == .locked ? "The keychain is locked" : "\(name) needs signing in",
             body: phase == .awaitingApproval
                 ? "Approve it in Cantrip's MCP Servers settings or from Cantrip Agent."
+                : phase == .failed ? "Save it again in Cantrip."
+                : phase == .locked ? "Log in to the Mac so Cantrip can read \(name)'s sign-in."
                 : "Open Cantrip's MCP Servers settings to connect it."
         ))
+    }
+
+    /// The phone's alert says what to do. No server name: the text passes through Apple.
+    static func pushText(_ phase: MCPServerHub.Phase) -> (title: String, body: String) {
+        switch phase {
+        case .needsSignIn: ("A tool server needs connecting again", "Open MCP Servers in Cantrip Agent and tap Connect.")
+        case .locked: ("Your Mac's keychain is locked", "Log in to the Mac so Cantrip can read its tool sign-ins.")
+        case .failed: ("A tool server's credential can't be read", "Open MCP Servers in Cantrip Agent to see which one.")
+        case .needsLogin: ("An MCP sign-in is waiting for you", "Finish logging in on your Mac's browser.")
+        default: ("An MCP sign-in needs your OK", "Open Cantrip Agent to approve it in MCP Servers.")
+        }
     }
 
     /// The alert for `name` is no longer needed (approved, declined, signed in).

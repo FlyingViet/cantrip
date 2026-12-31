@@ -1,0 +1,23 @@
+{
+ "id": "contract-sign-in-alert-once-per-cause",
+ "summary": "a sign-in problem is checked against the alerts already sent before anyone is alerted, and the host keeps those over a restart",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/MCPServerHub.swift",
+   "snippets": [
+    "guard signIns.alerts.isNew(name, .init(message: message)) else { return }\n        onNeedsAttention?(name, state.phase)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/MCPOAuth.swift",
+   "snippets": [
+    "static let shared = MCPSignIns(alerts: MCPSignInAlerts(file: CantripPaths.cache(\"mcp/sign-in-alerts.json\")))"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/MCPServerHub.swift",
+  "old": "guard signIns.alerts.isNew(name, .init(message: message)) else { return }\n",
+  "new": ""
+ }
+}

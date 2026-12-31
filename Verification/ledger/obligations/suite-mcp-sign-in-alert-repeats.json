@@ -1,0 +1,6 @@
+{
+ "id": "suite-mcp-sign-in-alert-repeats",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "MCPSignInAlertXCTests: a dead sign-in alerts once over many refresh rounds, tool calls and a host restart, isn't sent to the provider again and stays shown as needing a sign-in; a new sign-in that expires, more access asked for and a keychain locked again each alert again; a network failure doesn't; negative controls: alerting on every report fails the repeat and restart tests; never forgetting an alert fails the new-expiry, locked-again, other-address and readable-again tests; remembering an invalid_grant that came with a 429 fails the network failure test"
+}

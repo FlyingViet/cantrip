@@ -104,6 +104,7 @@ Named Pipe (never storing pairing tokens in plaintext):
 | Read-only Cantrip Memory vault, shared MCP Servers, Skills library, GitHub Builds, Usage Fallback chain | Usage-limit tracking on this host: it reports no limits (`limited` and `limitedModels` stay empty), so neither whole-backend nor per-model limits (a Fable refusal leaving Opus running) skip a backup before sending. As a remote client of a Mac it shows the Mac's per-model limits. |
 | Encrypted LAN TLS-PSK + Tailscale Serve HTTPS + Fallback HTTPS + Cloudflare Access tokens | |
 | Starts at sign-in; after a lost sign-in session it's back at the next one | The optional job that [restarts a Mac whose login session was lost](headless.md#a-lost-login-session) |
+| The list of shared MCP servers, with whether each signs in with OAuth. As a remote client of a Mac: its sign-in states, Connect and approval | Signing in to an MCP server on this PC, so also refreshing sign-ins, replacing one the keychain won't give back, and alerting once when one expires: this host has no MCP OAuth |
 | `Alt+Space` global shortcut, System Tray, launch at login, verified SHA-512 in-app updates, local `cantrip` CLI | |
 
 For troubleshooting, see [updating and troubleshooting](updating-and-troubleshooting.md).

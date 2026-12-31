@@ -322,8 +322,12 @@ cantrip mcp connect mobbin     # sign in to a remote server
   (seats.aero's "Continue as a free user") is treated the same way: Cantrip
   never offers that option for approval, so log in to the site in the agent
   Chrome and approve the access page that follows (or **Connect** again).
-  Cantrip refreshes sign-ins before they expire and alerts you when one
-  needs connecting again. The client Cantrip registers with each sign-in
+  Cantrip refreshes sign-ins before they expire and alerts you once when one
+  needs connecting again; the same sign-in alerts again only after it worked
+  in between or needs something else. If macOS won't let Cantrip read one
+  server's saved sign-in (an older build signed with another certificate saved
+  it), **Connect** replaces that server's items and goes on to the sign-in
+  page; "locked" appears only when the keychain is. The client Cantrip registers with each sign-in
   server is kept in the keychain too and reused by later sign-ins and retries
   (signing out keeps it); one the server refuses is dropped and registered
   anew. A sign-in server that only accepts apps it already knows (RevenueCat's

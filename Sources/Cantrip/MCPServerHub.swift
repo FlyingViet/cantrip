@@ -284,6 +284,10 @@ final class MCPServerHub: ObservableObject {
                 HomeRelayPool.shared.invalidate(server: name)
             }
         }
+        // Another address or sign-in setting (or none: the server is gone) starts over.
+        for (name, before) in previous where before.oauth != current[name]?.oauth || before.url != current[name]?.url {
+            signIns.alerts.forget(name)
+        }
         var recheck = false
         for name in Set(states.keys).union(flows.keys) {
             let before = previous[name], after = current[name]
@@ -356,6 +360,7 @@ final class MCPServerHub: ObservableObject {
                 if phase == .ready { continue }
                 if phase == .locked || phase == .failed {
                     guard await signIns.canReadCredentials(of: server), self.server(server.name) == server else { continue }
+                    signIns.alerts.forget(server.name)
                 }
                 set(server.name, State(phase: .ready))
                 continue
@@ -363,8 +368,14 @@ final class MCPServerHub: ObservableObject {
             if flows[server.name] != nil || changingConnectors.contains(server.name) { continue }
             do {
                 let credential = try await signIns.credential(server.name)
+                signIns.alerts.forget(server.name, [.locked, .unreadable])
+                var problem: MCPOAuth.Failure?
+                if let credential { problem = await signIns.problem(server.name, with: credential) }
                 guard self.server(server.name) == server, flows[server.name] == nil, !changingConnectors.contains(server.name) else { continue }
-                if let credential {
+                if let problem {
+                    // A saved sign-in the provider refused isn't ready: it needs Connect until there's a new one.
+                    set(server.name, problemState(server.name, problem.message))
+                } else if let credential {
                     set(server.name, State(phase: .ready, expiresAt: credential.expiresAt))
                 } else {
                     set(server.name, State(phase: .needsSignIn, message: "Not signed in."))
@@ -385,13 +396,15 @@ final class MCPServerHub: ObservableObject {
         return State(phase: phase, message: safe)
     }
 
-    /// A relayed call found the sign-in expired or the keychain locked.
+    /// A relayed call or the regular refresh found the sign-in expired or the keychain locked.
+    /// Alerts once for each cause until it's over.
     func reportProblem(_ name: String, _ message: String) {
         guard flows[name] == nil else { return }
         // A server without sign-in can only have a keychain problem (its credential header).
         guard message.contains("keychain") || server(name)?.oauth != false else { return }
         let state = problemState(name, message)
         set(name, state)
+        guard signIns.alerts.isNew(name, .init(message: message)) else { return }
         onNeedsAttention?(name, state.phase)
     }
 

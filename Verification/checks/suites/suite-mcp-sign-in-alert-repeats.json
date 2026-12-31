@@ -1,0 +1,7 @@
+{
+ "id": "suite-mcp-sign-in-alert-repeats",
+ "classes": [
+  "MCPSignInAlertXCTests"
+ ],
+ "what": "a dead sign-in alerts once over many refresh rounds, tool calls and a host restart, isn't sent to the provider again and stays shown as needing a sign-in; a new sign-in that expires, more access asked for and a keychain locked again each alert again; a network failure doesn't"
+}
