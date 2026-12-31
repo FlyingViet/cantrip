@@ -64,7 +64,7 @@ final class ClosedTabUpcomingXCTests: XCTestCase {
 
     @MainActor
     private func waitUntil(_ what: String, _ condition: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(30) // Only ends a hung test: a busy computer took more than 5.
         while !condition(), Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertTrue(condition(), "timed out waiting for \(what)")
     }
