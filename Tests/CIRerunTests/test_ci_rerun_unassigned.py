@@ -209,7 +209,15 @@ class WorkflowTests(unittest.TestCase):
         for name in names:
             self.assertEqual(sum(f"class {name}XCTests:" in s for s in sources), 1, name)
         # Whatever starts a second device runs there.
-        driven = {m for s in sources for m in re.findall(r"class (\w+): TwoDevicesTestCase\b", s)}
+        parents = dict(m for s in sources for m in re.findall(r"^(?:final )?class (\w+): (\w+)", s, re.M))
+        driven, found = {"TwoDevicesTestCase"}, 0
+        while found != len(driven):  # Also through a class in between.
+            found = len(driven)
+            driven |= {c for c, p in parents.items() if p in driven}
+        shared = {c for c in driven if c in parents.values()}
+        self.assertFalse({c for c in shared if c.endswith("XCTests")}, "a suite others inherit from runs twice")
+        driven -= shared
+        self.assertIn("ClusterVotersTwoDevicesXCTests", driven)
         driven.discard("ServiceDemoHost")  # Skips itself: only started by hand.
         self.assertGreaterEqual(len(driven), 2)
         self.assertEqual(driven - {f"{name}XCTests" for name in names}, set())
