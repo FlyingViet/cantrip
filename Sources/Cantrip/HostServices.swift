@@ -150,6 +150,7 @@ final class HostServices {
             self.remoteControlServer?.resolveInputNotification(card.id)
             if postsMacNotifications { MacNotices.remove([card.id.uuidString]) }
         }
+        HomeUpcoming.shared.prepare(manager: manager)
         CantripHomeStore.shared.attach(manager: manager)
         GracefulRestartCoordinator.shared.attach(services: self)
         HomeUpcoming.shared.start(manager: manager)

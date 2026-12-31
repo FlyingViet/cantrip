@@ -1,0 +1,17 @@
+{
+ "id": "cut-handoff-graded-as-finished",
+ "title": "After an unexpected exit, handoffs whose turn had only been cut were graded as finished, Done when not met, seconds before their tabs went on",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-31: three handoffs were graded not met between 1 s after and 9 s before their tabs went on. CutHandoffXCTests 8/8 with the fix. With cards counted as part of a run, exited waits and queued wakes ignored and reopening off, all built together, 6 of the 8 fail: the cut and the waiting handoffs are being checked while they should be open, and the wrongly graded ones stay closed."
+ },
+ "obligations": [
+  "suite-cut-handoff"
+ ]
+}

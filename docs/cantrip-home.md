@@ -73,6 +73,12 @@ one of Cantrip's notices doesn't count as a resume, and a failure nobody resumes
 stays **Failed in tab**. Continue on an older failed run, after the tab has
 already moved on to other work, starts a new run the handoff doesn't follow.
 
+A turn that was only cut isn't graded. When Cantrip quits or restarts mid-turn, or a
+wait the turn ended on is over but hasn't woken the tab yet, the handoff stays
+**Working in tab** until the tab has gone on and really ended. A handoff an older version
+graded in such a moment opens again by itself within three days, once, with
+*Interrupted … · resumed …* on its card. One that really ended keeps its result.
+
 A queued handoff you start in a child tab (**Run in Child Tab**, or auto-fork)
 keeps being tracked there: its card shows it working in the child tab, and
 the result card reports the child's reply, checked against Done when like any

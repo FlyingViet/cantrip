@@ -7,6 +7,7 @@ struct CantripHomeHandoffRunEvent: Codable, Equatable {
     /// Strings, not an enum: a build from before a new kind of event must still decode Home's chat.
     static let failed = "failed"
     static let resumed = "resumed"
+    static let interrupted = "interrupted"
 
     var at: Date
     var event: String
@@ -47,10 +48,17 @@ extension CantripHomeDelegation {
     /// The tab messages that resumed it (`CantripHomeDelegations.span` continues through them).
     var resumeMessageIDs: Set<UUID> { Set((runHistory ?? []).compactMap(\.messageID)) }
 
-    /// A failed handoff whose tab may still pick it up again: Home keeps watching the tab.
+    /// A handoff whose tab may still pick it up again, after a failure or a cut turn that was
+    /// graded: Home keeps watching the tab.
     func awaitsResume(now: Date) -> Bool {
-        guard status == .failed, isAgent != true, tabMessageID != nil, resumes < Self.maximumResumes,
-              let finishedAt else { return false }
+        (status == .failed || isUnproven) && isWatchedForResume(now: now)
+    }
+
+    /// Finished, but its check didn't find Done when met: it may have been graded on a cut turn.
+    var isUnproven: Bool { status == .completed && (doneWhenState == .notMet || doneWhenState == .unchecked) }
+
+    private func isWatchedForResume(now: Date) -> Bool {
+        guard isAgent != true, tabMessageID != nil, resumes < Self.maximumResumes, let finishedAt else { return false }
         return now.timeIntervalSince(finishedAt) <= Self.resumeWindow
     }
 
@@ -69,7 +77,7 @@ extension CantripHomeDelegations {
     /// a message that was already queued behind the run starts its own work.
     static func resumedAfterFailure(_ handoff: CantripHomeDelegation, in messages: [ChatMessage], now: Date,
                                     waitsForAnswer: Bool = true) -> CantripHomeDelegation? {
-        guard handoff.awaitsResume(now: now), let failedAt = handoff.finishedAt,
+        guard handoff.status == .failed, handoff.awaitsResume(now: now), let failedAt = handoff.finishedAt,
               let newest = messages.last?.createdAt, newest > failedAt,
               let span = span(of: handoff, in: messages, waitsForAnswer: waitsForAnswer) else { return nil }
         func isLater(_ message: ChatMessage) -> Bool {
@@ -94,6 +102,59 @@ extension CantripHomeDelegations {
         next.latestStatus = "Resumed after a failure…"
         // Hooks that wait for success were skipped at the failure; the resumed run's outcome decides them.
         if handoff.hooksAwaitSuccess { next.onCompleteFiredAt = nil }
+        return next
+    }
+
+    /// How close to its grade a cut or a wait's end must be to have been what the grade missed.
+    static let cutGradeWindow: TimeInterval = 60
+
+    /// A handoff graded as finished although its turn had only been cut, as running again: Cantrip
+    /// quit mid-turn and resumed it, or the wait its turn ended on had exited and was about to wake
+    /// it. Nil for one that really ended: its last run's end is what was graded, and nothing of its
+    /// own span came after. Each cut reopens it once (the message that went on is in its history).
+    static func reopenedAfterCut(_ handoff: CantripHomeDelegation, in messages: [ChatMessage], endedWaits: [EndedWait] = [],
+                                 now: Date, waitsForAnswer: Bool = true) -> CantripHomeDelegation? {
+        guard handoff.isUnproven, handoff.awaitsResume(now: now), let gradedAt = handoff.finishedAt,
+              let newest = messages.last?.createdAt, newest > gradedAt,
+              let span = span(of: handoff, in: messages, waitsForAnswer: waitsForAnswer),
+              // The work went on after the grade, within this handoff.
+              messages[span.start..<span.end].contains(where: { !$0.isCard && ($0.createdAt ?? .distantPast) > gradedAt })
+        else { return nil }
+        let used = handoff.resumeMessageIDs
+        let runs = Set(messages[span.start..<span.end].compactMap(\.runID))
+        func goesOn(_ index: Int) -> Bool {
+            let message = messages[index]
+            guard message.role == .user, !used.contains(message.id), let at = message.createdAt else { return false }
+            let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text == ChatSession.resumePrompt {
+                return at >= gradedAt.addingTimeInterval(-cutGradeWindow)
+                    // The resumed turn was still going when its handoff was graded.
+                    && !messages[span.start..<span.end].contains {
+                        $0.role == .assistant && $0.runID == message.runID && ($0.completedAt ?? .distantFuture) <= gradedAt
+                    }
+                    && messages[span.start..<index].last(where: { !$0.isCard })?.role == .error
+            }
+            guard text.hasPrefix(HomeUpcoming.waitWakePrefix), at > gradedAt,
+                  at <= gradedAt.addingTimeInterval(cutGradeWindow) else { return false }
+            return HomeUpcoming.wake(text, inTab: handoff.tabID, isFrom: runs, endedWaits: endedWaits)
+        }
+        guard let index = (span.start + 1..<span.end).first(where: goesOn) else { return nil }
+        var next = handoff
+        next.runHistory = (handoff.runHistory ?? []) + [
+            .init(at: gradedAt, event: CantripHomeHandoffRunEvent.interrupted),
+            .init(at: messages[index].createdAt ?? now, event: CantripHomeHandoffRunEvent.resumed, messageID: messages[index].id),
+        ]
+        next.status = .running
+        next.finishedAt = nil
+        next.outcome = nil
+        next.needsInput = nil
+        next.question = nil
+        next.doneWhenState = nil
+        next.doneWhenNote = nil
+        next.doneWhenWaiting = nil
+        next.doneWhenRechecks = nil
+        next.doneWhenCheckedThrough = nil
+        next.latestStatus = "Resumed after an interruption…"
         return next
     }
 

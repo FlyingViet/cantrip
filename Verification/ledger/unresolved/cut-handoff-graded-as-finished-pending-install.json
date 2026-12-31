@@ -1,0 +1,8 @@
+{
+ "id": "cut-handoff-graded-as-finished-pending-install",
+ "entry": "cut-handoff-graded-as-finished",
+ "kind": "external wait",
+ "summary": "No installed host keeps a cut handoff open yet; the three handoffs graded this way on 2026-12-31 should reopen at the first start of a build with this change.",
+ "evidence": "2026-12-31: not in an installed build.",
+ "closes_when": "A host with this change is installed and the three handoffs were reopened, or the log says why one wasn't."
+}

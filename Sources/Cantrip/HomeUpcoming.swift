@@ -89,11 +89,17 @@ final class HomeUpcoming {
     /// Prefix of automated wake-up messages sent when a registered wait ends.
     static let waitWakePrefix = "(Automated: your wait "
 
-    func start(manager: SessionManager) {
+    /// Reads the saved waits and steps without delivering any. Before Home reads its handoffs: one
+    /// whose wait ended while Cantrip was down is still waiting, not finished.
+    func prepare(manager: SessionManager) {
         self.manager = manager
         manager.upcoming = self
         for session in manager.managedSessions { session.upcoming = self }
         records = store.load()
+    }
+
+    func start(manager: SessionManager) {
+        prepare(manager: manager)
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.timerFired() }
@@ -209,7 +215,7 @@ final class HomeUpcoming {
 
     private func noteEnded(_ waits: [RegisteredWait]) {
         let date = now()
-        records.endedWaits = Array((endedWaits + waits.map { EndedWait(id: $0.id, title: $0.title, tabID: $0.tabID, endedAt: date) }).suffix(200))
+        records.endedWaits = Array((endedWaits + waits.map { EndedWait(id: $0.id, title: $0.title, tabID: $0.tabID, runID: $0.runID, endedAt: date) }).suffix(200))
     }
 
     func hasActiveWait(id: UUID) -> Bool {
@@ -233,14 +239,34 @@ final class HomeUpcoming {
         return records.waits.filter { $0.tabID == tabID && $0.movedFrom == nil && Self.isRunning($0) }
     }
 
-    /// Returns the first active tab-owned wait armed by a handoff's span (matched by `runID`, or
+    /// Waits of `tabID` whose end it hasn't been told yet: running, or exited a moment ago and
+    /// still to wake it. Work that depends on the wake counts these, not only running processes.
+    func undeliveredWaits(forTab tabID: UUID) -> [RegisteredWait] {
+        records.waits.filter { $0.tabID == tabID && $0.movedFrom == nil }
+    }
+
+    /// Whether `text` is the wake of a wait one of `runs` in this tab started. A wait whose turn
+    /// isn't known (older records) counts; one another request started doesn't.
+    static func wake(_ text: String, inTab tabID: UUID, isFrom runs: Set<UUID>, endedWaits: [EndedWait]) -> Bool {
+        guard text.hasPrefix(waitWakePrefix) else { return false }
+        let wait = endedWaits.last { $0.tabID == tabID && text.hasPrefix("\(waitWakePrefix)“\($0.title)” ended") }
+        return runs.isEmpty || wait?.runID.map(runs.contains) ?? true
+    }
+
+    /// Returns the first undelivered tab-owned wait armed by a handoff's span (matched by `runID`, or
     /// `createdAt` for legacy waits without a `runID`) along with its user-facing status line.
     static func handoffActiveWaitStatus(
         for target: ChatSession,
         spanRunIDs: Set<UUID>,
         handoffCreatedAt: Date
     ) -> String? {
-        guard let wait = target.queueHoldingActiveWaits.first(where: { wait in
+        guard target.holdsQueueForActiveWaits else { return nil }
+        // Its end was delivered but still waits in the tab's queue (behind a resumed turn, or for
+        // the turn that just ended to settle): the tab goes on with it in a moment.
+        if !target.queuePaused, target.queued.contains(where: {
+            wake($0.text, inTab: target.id, isFrom: spanRunIDs, endedWaits: target.upcomingSource.endedWaits)
+        }) { return "Continuing after a wait…" }
+        guard let wait = target.upcomingSource.undeliveredWaits(forTab: target.id).first(where: { wait in
             if let waitRunID = wait.runID, !spanRunIDs.isEmpty { return spanRunIDs.contains(waitRunID) }
             return wait.createdAt >= handoffCreatedAt.addingTimeInterval(-5)
         }) else { return nil }

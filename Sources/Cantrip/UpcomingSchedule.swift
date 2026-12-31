@@ -94,6 +94,8 @@ struct EndedWait: Codable, Equatable {
     var id: UUID
     var title: String
     var tabID: UUID?
+    /// The turn that started it; nil in records from before it was kept.
+    var runID: UUID?
     var endedAt: Date
 }
 

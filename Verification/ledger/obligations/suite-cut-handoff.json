@@ -1,0 +1,6 @@
+{
+ "id": "suite-cut-handoff",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "CutHandoffXCTests: on real sessions, journal, Upcoming and handoffs, a turn cut by an exit stays open, also with a card under its interruption, and is graded once after it really ends; an ended wait holds its handoff until its wake ran, also across a relaunch and while queued; one that ended is graded at once; one graded on a cut turn before this opens again once, and one that really ended doesn't"
+}

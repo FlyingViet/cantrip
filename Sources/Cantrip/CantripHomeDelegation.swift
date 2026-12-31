@@ -835,6 +835,12 @@ final class CantripHomeDelegations {
             Log.write("home: handoff \(current.id) was resumed in its tab after failing; following the new run")
             current = resumed
         }
+        // Graded while its turn was cut or its wait's end was on its way, and the tab went on: open again.
+        if let tab = manager.sessions.first(where: { $0.id == current.tabID }), let reopened = Self.reopenedAfterCut(
+            current, in: tab.messages, endedWaits: tab.upcomingSource.endedWaits, now: now, waitsForAnswer: waitsForAnswer) {
+            Log.write("home: handoff \(current.id) was graded while its turn was cut; its tab went on, so it's open again")
+            current = reopened
+        }
         guard current.isActive else {
             guard let child = children[current.tabID] else { return current }
             var next = current
@@ -1398,9 +1404,10 @@ final class CantripHomeDelegations {
         }
         let reply = lastReply(in: replies)
         let failure = replies.last { $0.role == .error }?.text
-        // A run that ended on an error failed, even after some reply text.
+        // A run that ended on an error failed, even after some reply text. Cards aren't part of the
+        // run: one posted under "Run interrupted…" hid it, and a cut turn was graded as finished.
         let endedInError = replies.last {
-            $0.role == .error || !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            $0.role == .error || !$0.isCard && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }?.role == .error
         if let reply { next.result = outcome(reply, limit: resultLimit) }
         // The tab's latest outcome applies only when this was its latest run.

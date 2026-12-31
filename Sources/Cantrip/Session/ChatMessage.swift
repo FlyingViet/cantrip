@@ -101,6 +101,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     /// `handoff`: a Home result card posted by Cantrip, never a model turn.
     /// `freshStart`: the Start Fresh divider; turns above it are never sent to the model.
     enum Role: String, Codable { case user, assistant, error, handoff, freshStart }
+    /// A card or divider Cantrip put into the conversation: not part of any turn.
+    var isCard: Bool { role == .handoff || role == .freshStart }
     struct ReasoningMark: Equatable {
         let activities: Int
         let textBytes: Int

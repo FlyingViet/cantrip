@@ -1,0 +1,7 @@
+{
+ "id": "suite-cut-handoff",
+ "classes": [
+  "CutHandoffXCTests"
+ ],
+ "what": "a handoff whose turn was cut by an exit, or whose wait ended without having woken its tab yet, stays open and is graded only once its work ended; handoffs graded that way before open again once"
+}
