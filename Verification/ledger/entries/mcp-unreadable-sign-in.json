@@ -1,0 +1,17 @@
+{
+ "id": "mcp-unreadable-sign-in",
+ "title": "Connect failed with \"The login keychain is locked\" when macOS refused Cantrip one tool server's saved item in an unlocked keychain",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "evidence": "2026-12-31: the 6 tests pass. With every -25293 mapped to locked, Connect opens no consent page; without the read back after an update, the saved registration stays unreadable."
+ },
+ "obligations": [
+  "suite-mcp-unreadable-sign-in",
+  "contract-locked-means-the-keychain-is-locked"
+ ]
+}

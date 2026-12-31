@@ -1,0 +1,6 @@
+{
+ "id": "suite-mcp-unreadable-sign-in",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "MCPSignInRecoveryXCTests: with a real throwaway keychain file and a fake sign-in server, an item another program saved is reported as unreadable with its status number, Connect registers again, reaches the consent page and saves items that can be read, other servers' items stay, and a locked keychain says locked and loses nothing; negative controls: mapping every refusal to locked fails the replace and the Connect test; a save that doesn't read the item back fails both too"
+}

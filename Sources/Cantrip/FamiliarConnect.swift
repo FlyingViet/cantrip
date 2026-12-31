@@ -322,7 +322,9 @@ enum FamiliarConnectService {
 
         var backups: [String: Data?] = [:]
         for account in previousAccounts.union(keptAccounts) {
-            backups[account] = try secrets.read(account)
+            do { backups[account] = try secrets.read(account) }
+            // Nothing readable to roll back to: saving again is what replaces it.
+            catch let failure as MCPSecrets.Failure where failure.isUnreadable { backups[account] = Data?.none }
         }
 
         let previousHubServers = hub.snapshot.servers

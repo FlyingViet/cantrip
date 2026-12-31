@@ -121,18 +121,33 @@ enum MCPSecrets {
     static let service = "Cantrip MCP"
 
     enum Failure: LocalizedError, Equatable {
+        /// The login keychain itself is locked.
         case locked
+        /// The keychain is unlocked, but macOS refuses Cantrip this one item: it was saved by a build
+        /// signed with another certificate, and its access list still names that one.
+        case unreadable(account: String, status: OSStatus)
         case status(OSStatus)
 
         var errorDescription: String? {
             switch self {
             case .locked:
                 return "The login keychain is locked, so Cantrip can't read MCP sign-ins. Unlock it (log in to the Mac) and try again."
+            case .unreadable(let account, let status):
+                let parts = account.split(separator: "/", omittingEmptySubsequences: false)
+                let server = parts.first.map(String.init) ?? account
+                let signIn = parts.count == 2 && ["oauth", "client"].contains(String(parts[1]))
+                return signIn
+                    ? "The saved sign-in for \(server) couldn't be read (keychain error \(status)); the keychain itself is unlocked. "
+                        + "Connect again and Cantrip replaces it."
+                    : "The saved credential for \(server) couldn't be read (keychain error \(status)); the keychain itself is unlocked. "
+                        + "Save it again and Cantrip replaces it."
             case .status(let status):
                 let text = SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)"
                 return "Cantrip couldn't use the keychain for MCP sign-ins: \(text)"
             }
         }
+
+        var isUnreadable: Bool { if case .unreadable = self { true } else { false } }
     }
 
     /// Reads and writes secrets; tests use an in-memory one.
@@ -147,7 +162,18 @@ enum MCPSecrets {
 
         func set(_ value: String, for account: String) throws { try write(account, Data(value.utf8)) }
 
-        static let keychain = Store(read: MCPSecrets.load, write: MCPSecrets.save, delete: MCPSecrets.remove)
+        static let keychain = Store(Keychain())
+
+        init(_ keychain: Keychain) {
+            self.init(read: keychain.load, write: keychain.save, delete: keychain.remove)
+        }
+
+        init(read: @escaping (String) throws -> Data?, write: @escaping (String, Data) throws -> Void,
+             delete: @escaping (String) throws -> Void) {
+            self.read = read
+            self.write = write
+            self.delete = delete
+        }
 
         static func memory() -> Store {
             final class Box: @unchecked Sendable { var items: [String: Data] = [:]; let lock = NSLock() }
@@ -166,28 +192,6 @@ enum MCPSecrets {
     static func clientAccount(_ server: String) -> String { "\(server)/client" }
     static func backupAccount(_ file: String) -> String { "backup/\(file)" }
 
-    private static func query(_ account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: service,
-         kSecAttrAccount as String: account]
-    }
-
-    static func load(_ account: String) throws -> Data? {
-        var query = query(account)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        // Never show a keychain prompt from a background relay: a locked keychain fails visibly.
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        defer { context.invalidate() }
-        query[kSecUseAuthenticationContext as String] = context
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else { throw failure(status) }
-        return result as? Data
-    }
-
     private static func invalidatePool(for account: String) {
         guard !account.hasPrefix("backup/"),
               let slash = account.firstIndex(of: "/"),
@@ -195,27 +199,108 @@ enum MCPSecrets {
         HomeRelayPool.shared.invalidate(server: String(account[..<slash]))
     }
 
-    static func save(_ account: String, _ value: Data) throws {
-        defer { invalidatePool(for: account) }
-        let attributes: [String: Any] = [kSecValueData as String: value,
-                                         kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        let update = SecItemUpdate(query(account) as CFDictionary, attributes as CFDictionary)
-        if update == errSecSuccess { return }
-        guard update == errSecItemNotFound else { throw failure(update) }
-        var item = query(account)
-        for (key, value) in attributes { item[key] = value }
-        let added = SecItemAdd(item as CFDictionary, nil)
-        guard added == errSecSuccess else { throw failure(added) }
-    }
+    /// The items of one service in one keychain. Never shows a keychain prompt: a background relay
+    /// has nobody to answer it, so what macOS refuses fails visibly instead.
+    struct Keychain {
+        var service = MCPSecrets.service
+        /// A keychain file of a test's own; nil is the login keychain.
+        var file: SecKeychain?
 
-    static func remove(_ account: String) throws {
-        defer { invalidatePool(for: account) }
-        let status = SecItemDelete(query(account) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw failure(status) }
-    }
+        private func query(_ account: String, _ context: LAContext? = nil) -> [String: Any] {
+            var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                        kSecAttrService as String: service,
+                                        kSecAttrAccount as String: account]
+            if let file { query[kSecMatchSearchList as String] = [file] as CFArray }
+            if let context { query[kSecUseAuthenticationContext as String] = context }
+            return query
+        }
 
-    private static func failure(_ status: OSStatus) -> Failure {
-        status == errSecInteractionNotAllowed || status == errSecAuthFailed ? .locked : .status(status)
+        private func withoutPrompt<Value>(_ body: (LAContext) throws -> Value) rethrows -> Value {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            defer { context.invalidate() }
+            return try body(context)
+        }
+
+        func load(_ account: String) throws -> Data? {
+            try withoutPrompt { context in
+                var query = query(account, context)
+                query[kSecReturnData as String] = true
+                query[kSecMatchLimit as String] = kSecMatchLimitOne
+                var result: AnyObject?
+                let status = SecItemCopyMatching(query as CFDictionary, &result)
+                if status == errSecItemNotFound { return nil }
+                guard status == errSecSuccess else { throw failure(status, account, "read") }
+                return result as? Data
+            }
+        }
+
+        func save(_ account: String, _ value: Data) throws {
+            defer { MCPSecrets.invalidatePool(for: account) }
+            let attributes: [String: Any] = [kSecValueData as String: value,
+                                             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+            let update = SecItemUpdate(query(account) as CFDictionary, attributes as CFDictionary)
+            if update == errSecSuccess {
+                // macOS updates an item it won't let Cantrip read, and it stays unreadable.
+                do { _ = try load(account); return } catch let failure as Failure where failure.isUnreadable {}
+                try discard(account)
+            } else if update != errSecItemNotFound {
+                let failure = failure(update, account, "update")
+                guard failure.isUnreadable else { throw failure }
+                try discard(account)
+            }
+            var item: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                       kSecAttrService as String: service, kSecAttrAccount as String: account]
+            if let file { item[kSecUseKeychain as String] = file }
+            for (key, value) in attributes { item[key] = value }
+            let added = SecItemAdd(item as CFDictionary, nil)
+            guard added == errSecSuccess else { throw failure(added, account, "add") }
+        }
+
+        func remove(_ account: String) throws {
+            defer { MCPSecrets.invalidatePool(for: account) }
+            let status = SecItemDelete(query(account) as CFDictionary)
+            if status == errSecSuccess || status == errSecItemNotFound { return }
+            guard isUnlocked != false else { throw failure(status, account, "delete") }
+            try discard(account)
+        }
+
+        /// Deletes one item another build saved. macOS refuses that by query (-25244) but not by
+        /// reference, which needs neither the secret nor a prompt.
+        private func discard(_ account: String) throws {
+            try withoutPrompt { context in
+                var query = query(account, context)
+                query[kSecReturnRef as String] = true
+                query[kSecMatchLimit as String] = kSecMatchLimitOne
+                var result: AnyObject?
+                let found = SecItemCopyMatching(query as CFDictionary, &result)
+                if found == errSecItemNotFound { return }
+                guard found == errSecSuccess, let result, CFGetTypeID(result) == SecKeychainItemGetTypeID() else {
+                    throw failure(found, account, "find")
+                }
+                let deleted = SecKeychainItemDelete(result as! SecKeychainItem)
+                guard deleted == errSecSuccess || deleted == errSecItemNotFound else { throw failure(deleted, account, "delete") }
+                Log.write("mcp: \(account): removed the saved item macOS wouldn't let Cantrip read")
+            }
+        }
+
+        /// nil when macOS doesn't say.
+        private var isUnlocked: Bool? {
+            var keychain = file
+            if keychain == nil, SecKeychainCopyDefault(&keychain) != errSecSuccess { return nil }
+            var status: SecKeychainStatus = 0
+            guard SecKeychainGetStatus(keychain, &status) == errSecSuccess else { return nil }
+            return status & kSecUnlockStateStatus != 0
+        }
+
+        /// macOS answers -25293 both for a locked keychain and for one item it refuses, so the
+        /// status alone can't name the cause: the keychain's own lock state does.
+        private func failure(_ status: OSStatus, _ account: String, _ step: String) -> Failure {
+            guard status == errSecInteractionNotAllowed || status == errSecAuthFailed else { return .status(status) }
+            let unlocked = isUnlocked ?? (status == errSecAuthFailed)
+            Log.write("mcp: \(account): keychain \(step) refused, status \(status), keychain \(unlocked ? "unlocked" : "locked")")
+            return unlocked ? .unreadable(account: account, status: status) : .locked
+        }
     }
 }
 

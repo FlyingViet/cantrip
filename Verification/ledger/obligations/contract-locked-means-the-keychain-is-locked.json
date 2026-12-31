@@ -1,0 +1,6 @@
+{
+ "id": "contract-locked-means-the-keychain-is-locked",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "a saved item macOS refuses is called locked only when the keychain is locked, and Connect registers again when only that item can't be read"
+}

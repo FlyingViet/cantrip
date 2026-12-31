@@ -206,6 +206,8 @@ final class MCPServerHub: ObservableObject {
     private var flows: [String: Task<Void, Never>] = [:]
     let signIns: MCPSignIns
     var chrome = AgentChrome()
+    /// Finds where a server signs in; tests replace it.
+    var discoveryTransport: MCPOAuth.Transport = MCPOAuth.defaultTransport
     var openInDefaultBrowser: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Asks a server, without credentials, whether it needs a sign-in; tests replace it.
     var accessProbe: (URL, [String: String]) async -> MCPOAuth.Access = { await MCPOAuth.detectAccess(server: $0, headers: $1) }
@@ -348,8 +350,14 @@ final class MCPServerHub: ObservableObject {
                 continue
             }
             guard server.oauth else {
-                // Sign-in phases belong to OAuth servers; only a keychain problem the relay reported stays.
-                if ![.ready, .locked].contains(states[server.name]?.phase) { set(server.name, State(phase: .ready)) }
+                // Sign-in phases belong to OAuth servers; only a keychain problem the relay reported
+                // stays, until the credentials can be read again.
+                let phase = states[server.name]?.phase
+                if phase == .ready { continue }
+                if phase == .locked || phase == .failed {
+                    guard await signIns.canReadCredentials(of: server), self.server(server.name) == server else { continue }
+                }
+                set(server.name, State(phase: .ready))
                 continue
             }
             if flows[server.name] != nil || changingConnectors.contains(server.name) { continue }
@@ -362,20 +370,29 @@ final class MCPServerHub: ObservableObject {
                     set(server.name, State(phase: .needsSignIn, message: "Not signed in."))
                 }
             } catch {
-                set(server.name, State(phase: .locked, message: error.localizedDescription))
+                guard self.server(server.name) == server, flows[server.name] == nil, !changingConnectors.contains(server.name) else { continue }
+                set(server.name, problemState(server.name, error.localizedDescription))
             }
         }
+    }
+
+    /// What to show for a problem reading `name`'s sign-in or credential. "Locked" only when the
+    /// keychain is; one server's unreadable sign-in needs a new Connect.
+    private func problemState(_ name: String, _ message: String) -> State {
+        let phase: Phase = message == MCPSecrets.Failure.locked.localizedDescription ? .locked
+            : server(name)?.oauth == false ? .failed : .needsSignIn
+        let safe = server(name)?.connector == nil ? message : "Check your Mac Keychain and reconnect this account."
+        return State(phase: phase, message: safe)
     }
 
     /// A relayed call found the sign-in expired or the keychain locked.
     func reportProblem(_ name: String, _ message: String) {
         guard flows[name] == nil else { return }
-        let locked = message.contains("keychain")
         // A server without sign-in can only have a keychain problem (its credential header).
-        guard locked || server(name)?.oauth != false else { return }
-        let safe = server(name)?.connector == nil ? message : "Check your Mac Keychain and reconnect this account."
-        set(name, State(phase: locked ? .locked : .needsSignIn, message: safe))
-        onNeedsAttention?(name, locked ? .locked : .needsSignIn)
+        guard message.contains("keychain") || server(name)?.oauth != false else { return }
+        let state = problemState(name, message)
+        set(name, state)
+        onNeedsAttention?(name, state.phase)
     }
 
     // MARK: - Sign-in
@@ -480,14 +497,26 @@ final class MCPServerHub: ObservableObject {
         await flows[name]?.value
     }
 
+    /// `.keychain` shows as "locked", so only a locked keychain gets it.
+    private static func signInFailure(_ failure: MCPSecrets.Failure) -> MCPOAuth.Failure {
+        MCPOAuth.Failure(kind: failure == .locked ? .keychain : .exchange, message: failure.localizedDescription)
+    }
+
     private func signIn(_ name: String, address: URL) async throws {
         let isConnector = server(name)?.connector != nil
-        var endpoints = try await MCPOAuth.discover(server: address, transport: isConnector ? MCPOAuth.connectorTransport : MCPOAuth.defaultTransport)
+        var endpoints = try await MCPOAuth.discover(server: address, transport: isConnector ? MCPOAuth.connectorTransport : discoveryTransport)
         if isConnector { try endpoints.prepareConnectorConsent() }
         // Step-up: a server that refused a call for missing scope gets those scopes requested too.
         endpoints.scopes = await signIns.scopesForSignIn(name, discovered: endpoints.scopes, connector: isConnector)
         // Listen where the saved registration redirects, so it can be reused.
-        let reusePort = (try? await signIns.registeredClient(name))?.port
+        var reusePort: UInt16?
+        do {
+            reusePort = try await signIns.registeredClient(name)?.port
+        } catch let failure as MCPSecrets.Failure where failure.isUnreadable {
+            set(name, State(phase: .connecting, message: "The saved sign-in for \(name) couldn't be read, so Cantrip is replacing it…"))
+        } catch let failure as MCPSecrets.Failure {
+            throw Self.signInFailure(failure)
+        }
         let callback: MCPOAuth.Callback
         if let reused = try? MCPOAuth.Callback(port: reusePort ?? 0) { callback = reused } else { callback = try MCPOAuth.Callback() }
         defer { callback.cancel() }
@@ -495,7 +524,7 @@ final class MCPServerHub: ObservableObject {
         do {
             client = try await signIns.client(for: name, endpoints: endpoints, redirectURI: callback.redirectURI)
         } catch let failure as MCPSecrets.Failure {
-            throw MCPOAuth.Failure(kind: .keychain, message: failure.localizedDescription)
+            throw Self.signInFailure(failure)
         }
         let verifier = MCPOAuth.randomURLSafe(48), state = MCPOAuth.randomURLSafe(16)
         guard let url = MCPOAuth.authorizeURL(endpoints, clientID: client.clientID, redirectURI: callback.redirectURI,
@@ -512,7 +541,7 @@ final class MCPServerHub: ObservableObject {
             _ = try await signIns.complete(server: name, endpoints: endpoints, clientID: client.clientID, clientSecret: client.clientSecret,
                                            redirectURI: callback.redirectURI, code: code, verifier: verifier)
         } catch let failure as MCPSecrets.Failure {
-            throw MCPOAuth.Failure(kind: .keychain, message: failure.localizedDescription)
+            throw Self.signInFailure(failure)
         } catch let failure as MCPOAuth.Failure where failure.kind == .provider || failure.kind == .needsSignIn {
             // The server refused this client or its code: the next try registers a new one.
             try? await signIns.forgetClient(name)

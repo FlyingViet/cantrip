@@ -1,0 +1,25 @@
+{
+ "id": "contract-locked-means-the-keychain-is-locked",
+ "summary": "a saved item macOS refuses is called locked only when the keychain is locked, and Connect registers again when only that item can't be read",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/MCPRegistry.swift",
+   "snippets": [
+    "SecKeychainGetStatus(keychain, &status)",
+    "return unlocked ? .unreadable(account: account, status: status) : .locked"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/MCPOAuth.swift",
+   "snippets": [
+    "} catch let failure as MCPSecrets.Failure where failure.isUnreadable {",
+    "MCPOAuth.register(endpoints, redirectURI: redirectURI, transport: transport)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/MCPRegistry.swift",
+  "old": "return unlocked ? .unreadable(account: account, status: status) : .locked",
+  "new": "return .locked"
+ }
+}

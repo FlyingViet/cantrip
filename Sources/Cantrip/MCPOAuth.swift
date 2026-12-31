@@ -574,6 +574,13 @@ actor MCPSignIns {
         HomeRelayPool.shared.invalidate(server: server)
     }
 
+    /// Whether every header and environment credential `server` keeps in the keychain can be read.
+    func canReadCredentials(of server: MCPServer) -> Bool {
+        let accounts = server.secretHeaders.map { MCPSecrets.headerAccount(server.name, $0) }
+            + server.secretEnv.map { MCPSecrets.envAccount(server.name, $0) }
+        return accounts.allSatisfy { (try? secrets.read($0)) != nil }
+    }
+
     /// The saved registration, or the one inside a sign-in saved before registrations were kept.
     func registeredClient(_ server: String) throws -> MCPOAuth.RegisteredClient? {
         if let data = try secrets.read(MCPSecrets.clientAccount(server)),
@@ -589,8 +596,14 @@ actor MCPSignIns {
     /// The client to sign in with: the saved one when it's for this sign-in server and redirect,
     /// else a new registration, saved before the sign-in page opens.
     func client(for server: String, endpoints: MCPOAuth.Endpoints, redirectURI: String) async throws -> MCPOAuth.RegisteredClient {
-        if let saved = try registeredClient(server), saved.issuer == endpoints.issuer, saved.redirectURI == redirectURI {
-            return saved
+        do {
+            if let saved = try registeredClient(server), saved.issuer == endpoints.issuer, saved.redirectURI == redirectURI {
+                return saved
+            }
+        } catch let failure as MCPSecrets.Failure where failure.isUnreadable {
+            // Only this server's registration is lost: a new one replaces it below. A locked
+            // keychain still stops here, with everything kept.
+            Log.write("mcp: \(server): the saved registration can't be read; registering again")
         }
         let registered = try await MCPOAuth.register(endpoints, redirectURI: redirectURI, transport: transport)
         let client = MCPOAuth.RegisteredClient(issuer: endpoints.issuer, clientID: registered.id, clientSecret: registered.secret,

@@ -1,0 +1,8 @@
+{
+ "id": "mcp-unreadable-sign-in-pending-install",
+ "entry": "mcp-unreadable-sign-in",
+ "kind": "external wait",
+ "summary": "No installed host has it yet. The live item was saved by a build signed with another certificate; the test's item is saved by another program, which macOS refuses with the same status.",
+ "evidence": "2026-12-31: not in an installed build.",
+ "closes_when": "A host with this change is installed and the tool server whose Connect failed shows ready after one Connect."
+}
