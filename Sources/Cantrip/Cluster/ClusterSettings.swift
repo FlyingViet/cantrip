@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import LocalAuthentication
@@ -95,7 +96,10 @@ enum ClusterSettings {
         host.onServices = { device, said, k in ServiceKeeper.shared.heard(device, said, k) }
         host.onUpgrade = { device, said, k in UpgradeKeeper.shared.heard(device, said, k) }
         GracefulRestartCoordinator.shared.onRestart = { UpgradeAgent.shared.willRestart() }
-        RemoteMaintenance.willRelaunch = { MainActor.assumeIsolated { member.leavesNow(.restart) } }
+        RemoteMaintenance.willRelaunch = { MainActor.assumeIsolated { leavesNow() } }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { leavesNow() } // The Mac restarts or shuts down because someone, or an update, asked for it.
+        }
         host.settleFiles()
         let changed: @Sendable () -> Void = { DispatchQueue.main.async { MainActor.assumeIsolated { refresh(s) } } }
         member.onFollow = {
@@ -164,6 +168,9 @@ enum ClusterSettings {
         RemoteControlServer.activeServer?.syncClusterPush()
         RemoteControlServer.activeServer?.publishMVCCSnapshot()
     }
+
+    /// Whoever would miss this device hears that it restarts: its coordinator, or the member that watches it.
+    static func leavesNow() { membership != nil ? member.leavesNow(.restart) : host.headWatch.leaves(.restart) }
 
     private static func watchSuccession(_ s: AppSettings) {
         guard membership == nil, host.withKernel({ $0.standbyId != nil || $0.isReplicated }) == true else {

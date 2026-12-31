@@ -64,7 +64,7 @@ final class TabMoves {
             return
         }
         ClusterLink.shared.stop()
-        DeviceSleep.shared.stop()
+        ClusterSettings.isCoordinatorSharing() ? DeviceSleep.shared.start() : DeviceSleep.shared.stop()
         runner.adoptHosted(host)
         runner.leaveCluster() // While its outside actions are still refused.
         guard ClusterSettings.isCoordinatorSharing() else {

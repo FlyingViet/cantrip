@@ -123,3 +123,46 @@ extension ClusterKernel {
         return found
     }
 }
+
+/// On one member: whether the main device went quiet, and whether to tell the owner now (docs/cluster.md).
+public struct HeadOutage: Codable, Equatable, Sendable {
+    /// Answering this long ends an outage. Less is the same one, and that is told once an hour at most.
+    public static let backAfterMs: Int64 = 10 * 60_000
+    public static let repeatAfterMs: Int64 = 60 * 60_000
+
+    public private(set) var head = ""
+    public private(set) var heardAt: Int64 = 0
+    public private(set) var toldAt: Int64?
+    private var backSince: Int64?
+    private var away: ClusterOutages.Away?
+
+    public init() {}
+
+    /// It answered. `leaving`: it said that it restarts or sleeps.
+    public mutating func heard(_ id: String, leaving: ClusterOutages.Away?, now: Int64) {
+        if id != head { self = HeadOutage(); head = id }
+        (heardAt, away) = (now, leaving)
+        guard let told = toldAt else { return }
+        let back = backSince ?? now
+        backSince = back
+        if now - told >= Self.repeatAfterMs || now - back >= Self.backAfterMs { (toldAt, backSince) = (nil, nil) }
+    }
+
+    /// It didn't answer. `since`: when this device began to ask without a break. True once per outage.
+    public mutating func missed(since: Int64, now: Int64) -> Bool {
+        let quiet = now - max(heardAt, since)
+        if quiet > ClusterReporting.silentAfterMs { backSince = nil }
+        guard heardAt > 0, toldAt == nil, away != .sleep, quiet >= (away == nil ? ClusterOutages.alertAfterMs : ClusterOutages.restartMs) else { return false }
+        toldAt = now
+        return true
+    }
+
+    /// The owner was told, and it hasn't answered since.
+    public var isOut: Bool { toldAt.map { heardAt < $0 } ?? false }
+
+    public static func title(_ name: String) -> String { "\(name) stopped reporting" }
+
+    public func text(from device: String, now: Int64, zone: TimeZone = .current) -> String {
+        "\(device) last heard from it at \(ClusterReporting.time(heardAt, now: now, zone: zone)). Check that it is on and that Cantrip is running there."
+    }
+}

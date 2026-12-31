@@ -1514,6 +1514,10 @@ it (`Sources/Cantrip/RemoteControlServer.swift:572-576`, `:1033-1037`).
 - **Push follows the coordinator.** The push key becomes a cluster secret sealed
   to coordinator-capable members, and subscriptions live in the kernel, so
   notifications continue after a failover.
+- **When the coordinator itself goes quiet** (macOS). One full member watches it
+  through its own heartbeats and alerts in its place. It gets no key: the answer
+  to its heartbeat carries a provider token that Apple takes for an hour and the
+  registrations to alert, held in memory. A planned restart is in that answer too.
 - **How the alerts are built** (December 2026, both hosts). Where a client's
   alerts go is in its row, so a removed client's go with it. Apple's key is the
   sealed secret `cantrip.apns`, with the list of apps it may alert, readable by

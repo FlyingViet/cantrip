@@ -415,6 +415,17 @@ actor RemoteNotifications {
                                  kind: kind, topic: topic), seen: seen)
     }
 
+    #if canImport(CantripCluster)
+    /// For the member that watches this Mac: the phones that hear its notices, and today's pass for Apple push.
+    func headWatchKit(now: Date = Date()) -> HeadWatchKit? {
+        guard let fingerprint, let config = try? configuration(), let state = try? load(), let pass = try? tokens.issued(for: config, now: now) else { return nil }
+        let to = state.subscribers.filter {
+            $0.fingerprint == fingerprint && $0.registration.effectiveTopic == RemotePushTopic.cantripAgent && $0.updatedAt > now.addingTimeInterval(-90 * 86400)
+        }.map(\.registration)
+        return to.isEmpty ? nil : HeadWatchKit(pass: pass.value, issuedAt: pass.date, fingerprint: fingerprint, registrations: to)
+    }
+    #endif
+
     func resolveInput(_ id: UUID) {
         pendingInputs.remove(id)
         let resolvedTopic = badgeInputs[id]?.topic
@@ -664,9 +675,9 @@ actor RemoteNotifications {
         request.setValue(String(Int((completion.expiresAt ?? completion.completedAt.addingTimeInterval(3600)).timeIntervalSince1970)),
                          forHTTPHeaderField: "apns-expiration")
         let input = completion.isAttention
-        // One-off notices carry their own words: a backend signed out or back, the disk running low,
+        // One-off notices carry their own words: a backend signed out or back, the disk running low, a silent device,
         // or a Familiar proactive suggestion (already redacted when private).
-        let notice = ["backendStatus", "storageLow", "proactiveSuggestion", "muse"].contains(completion.kind ?? "")
+        let notice = ["backendStatus", "storageLow", "proactiveSuggestion", "muse", "clusterDevice"].contains(completion.kind ?? "")
         let alert: [String: String]
         if isFamiliar {
             if notice {

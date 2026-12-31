@@ -153,6 +153,18 @@ on your paired iPhone. The next alert about that device comes only after it has 
 itself raises none unless the device is still away after 15 minutes, and neither does a computer that goes to sleep.
 A main device that restarts, or takes over, doesn't repeat what was already told and gives every device those 5 minutes again.
 
+When the main device itself goes quiet, another Mac in the cluster alerts your iPhone, by the same rules: after 5 minutes without an
+answer, or 15 after a restart or update it announced (a Mac that restarts or shuts down because someone asked for it counts too), and
+never because it went to sleep. It is one alert per outage. A main device that comes and goes is told about once an hour at most, until
+it has answered for 10 minutes. One Mac watches at a time, a full member that reports; Windows and Linux members don't.
+
+That Mac sends the alert straight to Apple. It never gets Apple's key for this: the main device gives it the paired iPhones' addresses
+and a pass that Apple takes for one hour, renews it every half hour, and the Mac keeps both only in memory. With them it could send
+those iPhones any alert of these apps, not only this one, until the pass runs out: one more reason to add only Macs you trust as full
+members. If it restarts during the
+outage, before it has alerted, no alert is sent. The alert says that this Mac can't hear the main device; that is also so when only the
+network between the two is down.
+
 Not yet, and limits:
 
 - The Familiar page in a browser, widgets, Live Activities and the Watch still use the device they were paired with.

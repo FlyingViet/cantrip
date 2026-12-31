@@ -1,0 +1,18 @@
+{
+ "id": "cluster-main-device-quiet-told-nobody",
+ "title": "The main device was down for over three hours and no phone was told: only the main device itself could alert",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-31: the main device was silent from about 05:35 to 08:58 and no phone was told. HeadWatchXCTests 4/4 and ClusterReportingXCTests 5/5 with the fix: one alert for a quiet main device, none for a planned restart of 12 minutes. With the announcement, the one-watcher rule, the recheck before a retry and the memory of having told removed, all built together, all 4 HeadWatch tests fail (88 alerts in an hour instead of 1, 15 for the planned restart instead of 0)."
+ },
+ "obligations": [
+  "suite-head-watch",
+  "suite-cluster-reporting"
+ ]
+}

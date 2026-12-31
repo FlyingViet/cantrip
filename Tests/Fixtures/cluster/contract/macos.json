@@ -27,8 +27,8 @@
           "body" : "{\"changes\":{\"exampleSlots\":3}}",
           "device_id" : "desk-b",
           "expires_at" : 1766300014000,
-          "id" : "fc5333ab-c793-46db-a847-0d3447f78dd3",
-          "result" : "{\"result\":{\"saved\":true},\"id\":\"fc5333ab-c793-46db-a847-0d3447f78dd3\"}"
+          "id" : "bd16e217-cdd5-4cab-99f9-de30c280908b",
+          "result" : "{\"id\":\"bd16e217-cdd5-4cab-99f9-de30c280908b\",\"result\":{\"saved\":true}}"
         }
       ],
       "device_settings" : [
@@ -62,7 +62,7 @@
           "last_seen" : 1766300008000,
           "name" : "desk-b",
           "owner" : 0,
-          "probe" : "{\"freeRamGB\":8,\"os\":\"macOS\",\"arch\":\"arm64\",\"pendingManualSteps\":[],\"totalRamGB\":16,\"build\":\"v1.0.0\"}",
+          "probe" : "{\"arch\":\"arm64\",\"freeRamGB\":8,\"pendingManualSteps\":[],\"os\":\"macOS\",\"totalRamGB\":16,\"build\":\"v1.0.0\"}",
           "protocol" : 1,
           "public_key" : "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
           "roles" : "[\"executor\",\"runner\",\"service\",\"storage\"]",
@@ -79,7 +79,7 @@
       ],
       "holds" : [
         {
-          "id" : "7aa5e582-4875-4bd0-a033-69670aa2b103",
+          "id" : "705f1518-60f3-4b72-92d8-dbf624c38fac",
           "reason" : "A long run",
           "scope" : "device:desk-b",
           "source" : "owner",
@@ -89,12 +89,12 @@
       "join_requests" : [
         {
           "attempts" : 0,
-          "code" : "222727",
+          "code" : "595029",
           "device_id" : "desk-b",
           "expires_at" : 1766300300000,
-          "id" : "86a5b8e7-dde6-4e2e-b454-c2d45d088f7f",
+          "id" : "2a1f72b9-0ca2-4473-8761-6857bfa187a4",
           "name" : "desk-b",
-          "nonce" : "06a6474b-3eb1-42e8-8f01-a98d093d0478",
+          "nonce" : "900e9d93-cf78-456a-b000-647263abc9d9",
           "protocol" : 1,
           "public_key" : "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
           "requested_roles" : "[\"runner\",\"executor\",\"service\",\"storage\"]",
@@ -110,7 +110,7 @@
         },
         {
           "key" : "cluster_id",
-          "value" : "d0092692-569a-4ad2-b987-b0e51b8bb483"
+          "value" : "9e2336f5-5b6c-476d-a775-e05aa377a853"
         },
         {
           "key" : "cluster_name",
@@ -148,7 +148,7 @@
       "used_nonces" : [
         {
           "at" : 1766300001000,
-          "nonce" : "06a6474b-3eb1-42e8-8f01-a98d093d0478"
+          "nonce" : "900e9d93-cf78-456a-b000-647263abc9d9"
         }
       ]
     },
@@ -189,7 +189,7 @@
   "steps" : [
     {
       "at" : 1766300000000,
-      "body" : "{\"deviceId\":\"desk-b\",\"protocol\":1,\"nonce\":\"06a6474b-3eb1-42e8-8f01-a98d093d0478\",\"name\":\"desk-b\",\"tier\":\"member\",\"publicKey\":\"gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4\\/Js5Q=\",\"roles\":[\"runner\",\"executor\",\"service\",\"storage\"]}",
+      "body" : "{\"nonce\":\"900e9d93-cf78-456a-b000-647263abc9d9\",\"protocol\":1,\"publicKey\":\"gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4\\/Js5Q=\",\"tier\":\"member\",\"deviceId\":\"desk-b\",\"name\":\"desk-b\",\"roles\":[\"runner\",\"executor\",\"service\",\"storage\"]}",
       "do" : "exchange",
       "headers" : {
 
@@ -197,10 +197,10 @@
       "method" : "POST",
       "path" : "/cluster/v1/join",
       "reply" : {
-        "clusterId" : "d0092692-569a-4ad2-b987-b0e51b8bb483",
-        "code" : "222727",
+        "clusterId" : "9e2336f5-5b6c-476d-a775-e05aa377a853",
+        "code" : "595029",
         "expiresAt" : 1766300300000,
-        "requestId" : "86a5b8e7-dde6-4e2e-b454-c2d45d088f7f"
+        "requestId" : "2a1f72b9-0ca2-4473-8761-6857bfa187a4"
       },
       "status" : 202
     },
@@ -212,9 +212,9 @@
 
       },
       "method" : "GET",
-      "path" : "/cluster/v1/join/86a5b8e7-dde6-4e2e-b454-c2d45d088f7f",
+      "path" : "/cluster/v1/join/2a1f72b9-0ca2-4473-8761-6857bfa187a4",
       "reply" : {
-        "clusterId" : "d0092692-569a-4ad2-b987-b0e51b8bb483",
+        "clusterId" : "9e2336f5-5b6c-476d-a775-e05aa377a853",
         "clusterName" : "desk-a",
         "coordinator" : "desk-a",
         "coordinatorKey" : "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
@@ -227,18 +227,18 @@
     },
     {
       "approval" : {
-        "code" : "222727",
+        "code" : "595029",
         "expiresAt" : 1766300300000,
-        "nonce" : "06a6474b-3eb1-42e8-8f01-a98d093d0478",
+        "nonce" : "900e9d93-cf78-456a-b000-647263abc9d9",
         "publicKey" : "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
-        "requestId" : "86a5b8e7-dde6-4e2e-b454-c2d45d088f7f",
+        "requestId" : "2a1f72b9-0ca2-4473-8761-6857bfa187a4",
         "roles" : [
           "executor",
           "runner",
           "service",
           "storage"
         ],
-        "signature" : "8T1zGnBuyL381o1BETxOBBqN9IMLxHLQt1iVc6Lvi7cQmuTwdaSfASNRrsPtIxdHwidtlo26QemUDBG0GN70DA==",
+        "signature" : "vs+XvEElUVsPaH/9jsEnlPI1ka/AaLliVQu+o/Wh8f81EaexEy+R+AKxbguYvvu5Tf68Q+qOXEJgbmez9f/HBw==",
         "signerId" : "desk-a",
         "tailnetNode" : "",
         "tier" : "member"
@@ -254,9 +254,9 @@
 
       },
       "method" : "GET",
-      "path" : "/cluster/v1/join/86a5b8e7-dde6-4e2e-b454-c2d45d088f7f",
+      "path" : "/cluster/v1/join/2a1f72b9-0ca2-4473-8761-6857bfa187a4",
       "reply" : {
-        "clusterId" : "d0092692-569a-4ad2-b987-b0e51b8bb483",
+        "clusterId" : "9e2336f5-5b6c-476d-a775-e05aa377a853",
         "clusterName" : "desk-a",
         "coordinator" : "desk-a",
         "coordinatorKey" : "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
@@ -294,12 +294,12 @@
     },
     {
       "at" : 1766300002000,
-      "body" : "{\"settingsRevision\":0,\"settings\":{\"revision\":\"r1\",\"manifest\":{\"pages\":[{\"sections\":[],\"title\":\"Home & tabs\",\"id\":\"home\"}],\"version\":1}},\"probe\":{\"signins\":{\"claude\":\"verified\"},\"details\":{\"os\":\"macOS\",\"freeRamGB\":8,\"arch\":\"arm64\",\"totalRamGB\":16,\"build\":\"v1.0.0\",\"pendingManualSteps\":[]},\"capabilities\":[\"macos\",\"arch:arm64\"],\"protocol\":1},\"clients\":{\"revoked\":[],\"lan\":{}}}",
+      "body" : "{\"settings\":{\"revision\":\"r1\",\"manifest\":{\"version\":1,\"pages\":[{\"title\":\"Home & tabs\",\"id\":\"home\",\"sections\":[]}]}},\"clients\":{\"revoked\":[],\"lan\":{}},\"probe\":{\"details\":{\"build\":\"v1.0.0\",\"totalRamGB\":16,\"arch\":\"arm64\",\"freeRamGB\":8,\"pendingManualSteps\":[],\"os\":\"macOS\"},\"signins\":{\"claude\":\"verified\"},\"capabilities\":[\"macos\",\"arch:arm64\"],\"protocol\":1},\"watches\":true,\"settingsRevision\":0}",
       "do" : "exchange",
       "headers" : {
         "x-cantrip-device" : "desk-b",
-        "x-cantrip-nonce" : "mU/WhuikheWNlBuaAiAwaA==",
-        "x-cantrip-signature" : "0FD9ntXNF6iCDhsMMw3yM11sCOM0MyqstZTkcZs7vLDDjuZryCzb63lTMNnUDa7+Vvi5rprGk4kWhX7GbyeAAA==",
+        "x-cantrip-nonce" : "UcPltk6OUG0yyagiA5Tkgw==",
+        "x-cantrip-signature" : "4e3vi3pCUeWZYbAb6KiuxmNHE+1ZMSolQBKuRpXbghF2dgEYaa+FHh4aLhXBN53CSiD1pTfnP89E/DBN3LyfBg==",
         "x-cantrip-ts" : "1766300002000"
       },
       "method" : "POST",
@@ -394,7 +394,7 @@
     {
       "at" : 1766300004000,
       "do" : "hold",
-      "id" : "7aa5e582-4875-4bd0-a033-69670aa2b103",
+      "id" : "705f1518-60f3-4b72-92d8-dbf624c38fac",
       "reason" : "A long run",
       "scope" : "device:desk-b",
       "source" : "owner"
@@ -404,16 +404,16 @@
       "body" : "{\"changes\":{\"exampleSlots\":3}}",
       "device" : "desk-b",
       "do" : "command",
-      "id" : "fc5333ab-c793-46db-a847-0d3447f78dd3"
+      "id" : "bd16e217-cdd5-4cab-99f9-de30c280908b"
     },
     {
       "at" : 1766300004000,
-      "body" : "{\"settingsRevision\":2}",
+      "body" : "{\"settingsRevision\":2,\"watches\":true}",
       "do" : "exchange",
       "headers" : {
         "x-cantrip-device" : "desk-b",
-        "x-cantrip-nonce" : "uLdrg+XvuXlPNsEgaWhmjQ==",
-        "x-cantrip-signature" : "DgSnyTX/t5Ow/9QypIcEEgbfbybTAuzIjLCBBCIjwSVLLYYIp2s4j6q+vWafGQ6LTvZr8dcv0hJHV4JwgQQMDA==",
+        "x-cantrip-nonce" : "W2sSz6KVq8pbBJVA+EXlgQ==",
+        "x-cantrip-signature" : "2K9GHqpDSqp/4JP/+o7znZFqZE6gry4+zeK3AHtu3Yf5ogTMO4jCarlCM2JudrxnNbKmY0B+qTZ8VOs/ZQGPDg==",
         "x-cantrip-ts" : "1766300004000"
       },
       "method" : "POST",
@@ -431,7 +431,7 @@
             "changes" : {
               "exampleSlots" : 3
             },
-            "id" : "fc5333ab-c793-46db-a847-0d3447f78dd3"
+            "id" : "bd16e217-cdd5-4cab-99f9-de30c280908b"
           }
         ],
         "coordinator" : "desk-a",
@@ -440,7 +440,7 @@
         "epoch" : 2,
         "holds" : [
           {
-            "id" : "7aa5e582-4875-4bd0-a033-69670aa2b103",
+            "id" : "705f1518-60f3-4b72-92d8-dbf624c38fac",
             "reason" : "A long run",
             "scope" : "device:desk-b",
             "source" : "owner"
@@ -504,12 +504,12 @@
     },
     {
       "at" : 1766300004000,
-      "body" : "{\"results\":[{\"result\":{\"saved\":true},\"id\":\"fc5333ab-c793-46db-a847-0d3447f78dd3\"}],\"settingsRevision\":2}",
+      "body" : "{\"settingsRevision\":2,\"watches\":true,\"results\":[{\"result\":{\"saved\":true},\"id\":\"bd16e217-cdd5-4cab-99f9-de30c280908b\"}]}",
       "do" : "exchange",
       "headers" : {
         "x-cantrip-device" : "desk-b",
-        "x-cantrip-nonce" : "6tvX4nvnvRQTLhbXHwB/XA==",
-        "x-cantrip-signature" : "IfCl0B5BS55jlr6Rb/1uNqpTdMA8AEnGk9CqB+wlnlBVTLZzjkufQZsl3epEPq8qpqpDd1jEJao+WdVkacTgCw==",
+        "x-cantrip-nonce" : "yjudSKsYLSo8j0tbWv4vnA==",
+        "x-cantrip-signature" : "3ASYsH8ZDCpzzyU90Yi0ifcpEZZMY5KPOJ+g0OzDRu6MTkaYPSkWZwzko6XrxkG2H5S9WlyIVw4FUaxRrt/SBQ==",
         "x-cantrip-ts" : "1766300004000"
       },
       "method" : "POST",
@@ -531,7 +531,7 @@
         "epoch" : 2,
         "holds" : [
           {
-            "id" : "7aa5e582-4875-4bd0-a033-69670aa2b103",
+            "id" : "705f1518-60f3-4b72-92d8-dbf624c38fac",
             "reason" : "A long run",
             "scope" : "device:desk-b",
             "source" : "owner"
@@ -601,12 +601,12 @@
     },
     {
       "at" : 1766300006000,
-      "body" : "{\"settingsRevision\":2}",
+      "body" : "{\"watches\":true,\"settingsRevision\":2}",
       "do" : "exchange",
       "headers" : {
         "x-cantrip-device" : "desk-b",
-        "x-cantrip-nonce" : "vE91SMwGZBzGTSjc3CPT7A==",
-        "x-cantrip-signature" : "3htUQLDGZE9T8jnvNlerK+DGoKQp2BvEG4rv4MOhy2J/zi0XgTQ7vfJc8t53iXmBmxitr3igvW2agcVou3EKDw==",
+        "x-cantrip-nonce" : "M/baGilVuR9fL14NEeZkmg==",
+        "x-cantrip-signature" : "36JfrPXe82O1+ZpR/AXBr2VW7tRzSKSeOAC1KUStUq40qHUofPsgimg71ksyZSOLr1pCkwBW1Q/dQ6CO7D1GCg==",
         "x-cantrip-ts" : "1766300006000"
       },
       "method" : "POST",
@@ -628,7 +628,7 @@
         "epoch" : 2,
         "holds" : [
           {
-            "id" : "7aa5e582-4875-4bd0-a033-69670aa2b103",
+            "id" : "705f1518-60f3-4b72-92d8-dbf624c38fac",
             "reason" : "A long run",
             "scope" : "device:desk-b",
             "source" : "owner"
@@ -692,12 +692,12 @@
     },
     {
       "at" : 1766300008000,
-      "body" : "{\"settingsRevision\":2}",
+      "body" : "{\"watches\":true,\"settingsRevision\":2}",
       "do" : "exchange",
       "headers" : {
         "x-cantrip-device" : "desk-b",
-        "x-cantrip-nonce" : "GmWc1XVkMvX3p7gWv+/DYA==",
-        "x-cantrip-signature" : "6DNwdBavaWDEM0PAxaZu60OCQnCyLaTBjNVNksp0n471XE0pNLLG6f5x+q5W6VSIo5EL2HQurMxinOORFDgIDw==",
+        "x-cantrip-nonce" : "sW8szn+Z1E/ef+gC1QA92g==",
+        "x-cantrip-signature" : "dW34g344e1uMVz3QablozUCsIJZ1LS8HMgeYRedeTervTIP+JGAdfhKtJq1h0YnwxIhUbVf0mBAI+ZnvMVj+CA==",
         "x-cantrip-ts" : "1766300008000"
       },
       "method" : "POST",
@@ -719,7 +719,7 @@
         "epoch" : 2,
         "holds" : [
           {
-            "id" : "7aa5e582-4875-4bd0-a033-69670aa2b103",
+            "id" : "705f1518-60f3-4b72-92d8-dbf624c38fac",
             "reason" : "A long run",
             "scope" : "device:desk-b",
             "source" : "owner"

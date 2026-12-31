@@ -1,5 +1,6 @@
-import CantripCluster
 import Foundation
+#if canImport(CantripCluster)
+import CantripCluster
 
 /// On the main device: tells the owner once when another device stops reporting (docs/cluster.md).
 /// Windows: `outageWatch.ts`.
@@ -21,12 +22,16 @@ final class OutageWatch: @unchecked Sendable {
             guard coordinates else {
                 timer?.cancel()
                 (timer, listening) = (nil, nil)
+                host.headWatch.stop()
                 return
             }
             guard timer == nil else { return }
             let t = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
             t.schedule(deadline: .now(), repeating: .milliseconds(Int(ClusterListening.everyMs)), leeway: .seconds(2))
-            t.setEventHandler { [weak self] in self?.tick(host, now: Int64(Date().timeIntervalSince1970 * 1000)) }
+            t.setEventHandler { [weak self] in
+                Task { await host.headWatch.refresh() }
+                self?.tick(host, now: Int64(Date().timeIntervalSince1970 * 1000))
+            }
             timer = t
             t.resume()
         }
@@ -49,3 +54,4 @@ final class OutageWatch: @unchecked Sendable {
         tell(ClusterOutages.title(found), ClusterOutages.text(found, now: now))
     }
 }
+#endif

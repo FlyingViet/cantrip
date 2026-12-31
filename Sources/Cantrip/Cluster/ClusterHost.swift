@@ -20,6 +20,8 @@ final class ClusterHost: @unchecked Sendable {
     private let deviceName: () -> String
     /// This device's vote. Idle, without a file or a timer, until an owner wants voters.
     let voting = ClusterVoting()
+    /// The member that alerts when this device goes quiet.
+    let headWatch = HeadWatchOffer()
     /// Paired clients with a key of their own.
     let clients = ClusterClientKeys()
 
@@ -300,6 +302,7 @@ final class ClusterHost: @unchecked Sendable {
                 if let store = voting.heard(device.id, json["store"], k) { body["store"] = store }
                 if k.deposedId == device.id { try k.heardDeposed() }
                 if try k.takeProbeRequest(device.id) { body["probe"] = true }
+                if let watch = headWatch.offer(me, json["watches"], now: now) { body["watch"] = watch }
                 // Settings, approval keys and commands go to full members only.
                 if me.tier == .member {
                     if let services = onServices?(device.id, json["services"] as? [String: Any], k) { body["services"] = services }

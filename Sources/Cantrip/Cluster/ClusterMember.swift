@@ -99,6 +99,8 @@ final class ClusterMember: @unchecked Sendable {
     private var heardAt: UInt64?
     /// The copy of the cluster's records, on the standby.
     private(set) lazy var copy = StandbyCopy(self)
+    /// Tells the owner's phones when the coordinator goes quiet.
+    private(set) lazy var headWatch = HeadWatch(file: { [host] in host.folder.appendingPathComponent("head-watch.json") })
     /// Another device coordinates from now on.
     var onFollow: (@Sendable () -> Void)?
     /// Whether the cluster copies Home to this device, with each answer; true when that is news.
@@ -266,6 +268,7 @@ final class ClusterMember: @unchecked Sendable {
         stop()
         copy.drop()
         host.voting.erase()
+        headWatch.forget()
         local?.services?.stopAllSoon()
         ClusterAdoptable(folder: host.folder).left()
         lock.withLock {
@@ -326,6 +329,7 @@ final class ClusterMember: @unchecked Sendable {
         // A finished command answers right away, not a beat later.
         if outcome == .ok, lock.withLock({ !results.isEmpty }) { outcome = await exchange() }
         if outcome == .ok { lock.withLock { (misses, lostAt) = (0, nil) } } else if outcome == .unreachable, await followNext() { outcome = await exchange() }
+        if outcome == .unreachable, let m = membership { headWatch.unanswered(m.coordinatorName, from: host.ownName, now: clock()) }
         return outcome
     }
 
@@ -373,7 +377,7 @@ final class ClusterMember: @unchecked Sendable {
             wantsProbe = false
             return (due, results)
         }
-        var body: [String: Any] = ["settingsRevision": m.settingsRevision]
+        var body: [String: Any] = ["settingsRevision": m.settingsRevision, "watches": true]
         if !sending.isEmpty { body["results"] = sending }
         if probeNow {
             await retryBundles(&m, local, mark)
@@ -412,6 +416,7 @@ final class ClusterMember: @unchecked Sendable {
             heardAt = host.clients.ticks()
             results.removeFirst(min(sending.count, results.count))
         }
+        headWatch.answered(m.coordinatorId, offer: reply.json["watch"] as? [String: Any], now: clock())
         let before = m
         m.epoch = reply.json["epoch"] as? Int ?? m.epoch
         m.state = reply.json["state"] as? String ?? m.state

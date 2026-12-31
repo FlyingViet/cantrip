@@ -92,4 +92,45 @@ final class ClusterReportingXCTests: XCTestCase {
         l.tick(now: 4_000_000)
         XCTAssertEqual(l.since, 4_000_000)
     }
+
+    /// The other way round: what a member makes of a main device that doesn't answer.
+    func testAMemberTellsOfAQuietMainDeviceOncePerOutage() {
+        let minute: Int64 = 60_000
+        var s = HeadOutage(), now: Int64 = 1_767_323_045_000, told = 0
+        func pass(_ minutes: Int, answers: Bool, leaving: ClusterOutages.Away? = nil, since: Int64 = 0) {
+            for _ in 0..<minutes * 2 {
+                now += 30_000
+                if answers { s.heard("desk-a", leaving: leaving, now: now) } else if s.missed(since: since, now: now) { told += 1 }
+            }
+        }
+        pass(10, answers: false)
+        XCTAssertEqual(told, 0, "one that never answered isn't an outage")
+        pass(1, answers: true)
+        pass(4, answers: false)
+        XCTAssertEqual(told, 0)
+        pass(200, answers: false)
+        XCTAssertEqual(told, 1, "hours of silence are one alert")
+        XCTAssertTrue(s.isOut)
+        pass(10, answers: true)
+        pass(6, answers: false)
+        XCTAssertEqual(told, 2, "control: the next outage is told")
+        for _ in 0..<4 { pass(2, answers: true); pass(6, answers: false) }
+        XCTAssertEqual(told, 2, "coming and going within the hour is the same outage")
+        pass(11, answers: true, leaving: .restart)
+        pass(14, answers: false)
+        XCTAssertEqual(told, 2, "a planned restart")
+        pass(2, answers: false)
+        XCTAssertEqual(told, 3, "control: one it doesn't come back from")
+        pass(11, answers: true, leaving: .sleep)
+        pass(600, answers: false)
+        XCTAssertEqual(told, 3, "a Mac that said it sleeps")
+        pass(11, answers: true)
+        let woke = now + 100 * minute
+        now = woke
+        pass(4, answers: false, since: woke)
+        XCTAssertEqual(told, 3, "this device slept, so the five minutes start again")
+        pass(2, answers: false, since: woke)
+        XCTAssertEqual(told, 4)
+        XCTAssertEqual(HeadOutage.title("Desk A"), "Desk A stopped reporting")
+    }
 }

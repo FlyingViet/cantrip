@@ -1,0 +1,6 @@
+{
+ "id": "suite-head-watch",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "HeadWatchXCTests: a real member watching a real coordinator on a clock the test moves raises one alert per outage, also with two members, and none for an announced restart unless the main device doesn't come back; an alert Apple didn't take is tried again only while it is true"
+}

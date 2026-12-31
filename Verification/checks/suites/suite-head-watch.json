@@ -1,0 +1,7 @@
+{
+ "id": "suite-head-watch",
+ "classes": [
+  "HeadWatchXCTests"
+ ],
+ "what": "a real coordinator that goes quiet and a real member that watches it, on a clock the test moves and with Apple's end replaced: one alert per outage from one member, also with two members, none for an announced restart unless it doesn't come back, none again after the member restarts or when the main device comes and goes within the hour; an alert Apple didn't take is tried again only while it is true, and the phone's address is written to no file on the member"
+}

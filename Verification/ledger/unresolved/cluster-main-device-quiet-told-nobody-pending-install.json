@@ -1,0 +1,8 @@
+{
+ "id": "cluster-main-device-quiet-told-nobody-pending-install",
+ "entry": "cluster-main-device-quiet-told-nobody",
+ "kind": "external wait",
+ "summary": "No installed host watches the main device yet, and no alert of this kind has reached a real phone.",
+ "evidence": "2026-12-31: not in an installed build; Apple's end is replaced in the tests.",
+ "closes_when": "The main device and one other Mac have a build with this change, and a real outage or a deliberate stop of the main device raised one alert on the phone."
+}

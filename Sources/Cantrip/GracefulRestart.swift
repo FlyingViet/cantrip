@@ -551,8 +551,8 @@ final class GracefulRestartCoordinator {
     }
 
     private func defaultRelaunch() throws {
+        RemoteMaintenance.willRelaunch?() // While the server still answers: the member that watches a main device asks it.
         if HostMode.isHeadless {
-            RemoteMaintenance.willRelaunch?()
             HeadlessHost.restartInPlace(gracefulRestart: true, alreadyCheckpointed: true)
         }
         services?.stop(gracefulRestart: true, alreadyCheckpointed: true)

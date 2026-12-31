@@ -20,22 +20,24 @@ enum APNs {
 /// so a cache each would alternate two tokens on it.
 final class APNsProviderToken: @unchecked Sendable {
     static let shared = APNsProviderToken()
-    /// Under APNs' one-hour limit, with room for clock skew.
-    static let lifetime: TimeInterval = 3000
+    /// Between APNs' limits. Half an hour is left on every token, for a member that has to alert in this Mac's place.
+    static let lifetime: TimeInterval = 1800
 
     private let lock = NSLock()
     private var cached: (keyID: String, keyDigest: Data, value: String, date: Date)?
 
-    func value(for configuration: RemotePushConfiguration, now: Date) throws -> String {
+    func value(for configuration: RemotePushConfiguration, now: Date) throws -> String { try issued(for: configuration, now: now).value }
+
+    func issued(for configuration: RemotePushConfiguration, now: Date) throws -> (value: String, date: Date) {
         let digest = Data(SHA256.hash(data: configuration.key.rawRepresentation))
         return try lock.withLock {
             if let cached, cached.keyID == configuration.keyID, cached.keyDigest == digest,
                now.timeIntervalSince(cached.date) < Self.lifetime {
-                return cached.value
+                return (cached.value, cached.date)
             }
             let value = try configuration.authorization(now: now)
             cached = (configuration.keyID, digest, value, now)
-            return value
+            return (value, now)
         }
     }
 
