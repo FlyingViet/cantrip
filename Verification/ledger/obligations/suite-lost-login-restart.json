@@ -1,0 +1,6 @@
+{
+ "id": "suite-lost-login-restart",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "LostLoginRestartXCTests: the real Scripts/lost-login-restart.sh against simulated macOS commands restarts a Mac once, ten minutes after its login session was lost, and not when the session comes back, automatic login is off, FileVault is on, someone else is logged in, nobody was logged in since boot, or it restarted within six hours"
+}

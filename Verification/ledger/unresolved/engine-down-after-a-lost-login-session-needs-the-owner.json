@@ -1,0 +1,8 @@
+{
+ "id": "engine-down-after-a-lost-login-session-needs-the-owner",
+ "entry": "engine-down-after-a-lost-login-session",
+ "kind": "external wait",
+ "summary": "No Mac has the restart job yet: installing it needs an administrator. Never proven on a real lost session, nor the job under the real launchd.",
+ "evidence": "2026-12-31: tested on simulated macOS commands only.",
+ "closes_when": "The owner ran 'sudo Scripts/lost-login-restart.sh install' on a Mac that logs in by itself, and a lost session there ended in a restart and a running host."
+}

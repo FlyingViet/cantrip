@@ -25,6 +25,34 @@ enum BackgroundEngine {
         set { UserDefaults.standard.set(newValue, forKey: defaultsKey) }
     }
 
+    /// Whether the user turned background mode off, for the crash watcher: after the login session
+    /// ended, macOS' preferences service may not answer, which reads like a setting never made. Then
+    /// the preferences file decides, and one that can't be read isn't a "no".
+    static func isTurnedOff(value: Any?, file: () -> Data?) -> Bool {
+        if let on = value as? Bool { return !on }
+        guard let data = file(), let saved = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else { return false }
+        return saved[defaultsKey] as? Bool != true
+    }
+
+    private static var isTurnedOff: Bool {
+        isTurnedOff(value: UserDefaults.standard.object(forKey: defaultsKey)) {
+            try? Data(contentsOf: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Preferences/\(bundleIdentifier).plist"))
+        }
+    }
+
+    /// This user has no login session: launchd has no `gui` domain for them and someone else, or
+    /// nobody, owns the screen. Both, because either alone can be wrong for a moment.
+    static func sessionEnded(domainFound: Bool, consoleOwner: uid_t?) -> Bool {
+        !domainFound && consoleOwner.map { $0 != getuid() } == true
+    }
+
+    private static var sessionEnded: Bool {
+        let found = (try? ProcessRunner.run("/bin/launchctl", ["print", "gui/\(getuid())"], errorOutput: .merge, timeout: 15))?.succeeded == true
+        var console = stat()
+        return sessionEnded(domainFound: found, consoleOwner: stat("/dev/console", &console) == 0 ? console.st_uid : nil)
+    }
+
     /// Why the app couldn't start the engine last time, for Settings.
     static var lastError: String? {
         get { UserDefaults.standard.string(forKey: errorKey) }
@@ -243,7 +271,7 @@ enum BackgroundEngine {
         return EngineRecovery.Environment(
             host: { HostLock.holder().map { EngineRecovery.Host(pid: $0.pid, mode: $0.mode) } },
             repairs: isEngine && !testHome ? [.reregister, .launchDirectly] : [],
-            shouldRecover: { isEnabled },
+            shouldRecover: { !isTurnedOff },
             perform: { action in
                 switch action {
                 case .reregister:
@@ -259,7 +287,8 @@ enum BackgroundEngine {
             },
             now: { Date().timeIntervalSince1970 },
             sleep: { Thread.sleep(forTimeInterval: $0) },
-            log: { CrashRecovery.appendLog($0) })
+            log: { CrashRecovery.appendLog($0) },
+            sessionEnded: { sessionEnded })
     }
 
     /// Stops the engine and keeps it from starting at login.

@@ -102,6 +102,7 @@ Named Pipe (never storing pairing tokens in plaintext):
 | Home Tasks + 30s scheduler, Upcoming, Artifacts streaming, Views, Autonomy Goals/Decisions/Leases | Letting a project tab publish Spaces (`cantrip space`), the list of tabs that may, and a Space's history. A background run that ends without a reply is failed on both hosts ("The run ended with no reply."); only the Mac tries it once more first, on the next fallback backend, because this host's Usage Fallback chain is a stored setting that nothing runs yet |
 | Read-only Cantrip Memory vault, shared MCP Servers, Skills library, GitHub Builds, Usage Fallback chain | Usage-limit tracking on this host: it reports no limits (`limited` and `limitedModels` stay empty), so neither whole-backend nor per-model limits (a Fable refusal leaving Opus running) skip a backup before sending. As a remote client of a Mac it shows the Mac's per-model limits. |
 | Encrypted LAN TLS-PSK + Tailscale Serve HTTPS + Fallback HTTPS + Cloudflare Access tokens | |
+| Starts at sign-in; after a lost sign-in session it's back at the next one | The optional job that [restarts a Mac whose login session was lost](headless.md#a-lost-login-session) |
 | `Alt+Space` global shortcut, System Tray, launch at login, verified SHA-512 in-app updates, local `cantrip` CLI | |
 
 For troubleshooting, see [updating and troubleshooting](updating-and-troubleshooting.md).

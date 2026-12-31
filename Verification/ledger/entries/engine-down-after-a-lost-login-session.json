@@ -1,0 +1,18 @@
+{
+ "id": "engine-down-after-a-lost-login-session",
+ "title": "macOS restarted its window system, which ended the login session: Cantrip stayed down until someone logged in over three hours later, and its log said the engine was turned off",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-31, system log 05:35:13: 'Logout triggered by windowserver exit', then 'decode item failed, keychain is locked'; host log 05:35:49: 'the background engine is turned off; leaving it stopped' while the setting was on; next host start 08:58:37, after a login. EngineRecoveryXCTests.testALostLoginSessionIsNamedAndNothingIsStartedOutsideIt and testAnUnreadableSettingIsNotTurnedOff, and LostLoginRestartXCTests cover the log and the optional restart."
+ },
+ "obligations": [
+  "suite-engine-recovery",
+  "suite-lost-login-restart"
+ ]
+}

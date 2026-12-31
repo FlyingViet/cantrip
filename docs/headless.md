@@ -44,9 +44,37 @@ messages; both show as chips you can remove. With Settings › Appearance › In
   in place, where macOS refuses to start the item it registered for the older build.
   `~/Library/Logs/Cantrip.log` records each step in lines starting `recovery:`. The engine is left
   stopped when you turned the setting off or the item needs your approval in System Settings.
+- The engine lives in your login session. When that ends without a restart, it stops until someone
+  logs in: [A lost login session](#a-lost-login-session).
 - It needs macOS 26 and the Home window, and it can't be combined with `cantrip daemon start`.
 - The panel in this mode doesn't have the extensions pane, side-by-side council panes or on-screen
   tooltips yet.
+
+## A lost login session
+
+macOS ends your login session when its window system (WindowServer) hangs for 40 seconds, for example
+on a Mac that is out of memory. The Mac stays on at the login window, but nothing of yours runs, and
+Cantrip comes back only at the next login. It can't start earlier: outside a session your Keychain is
+locked, so a host there couldn't read its pairing key or your agents' sign-ins. Automatic login doesn't
+help either, because macOS does it only when the Mac starts. `~/Library/Logs/Cantrip.log` then says
+`recovery: the login session ended`.
+
+On a Mac that logs in by itself (System Settings › Users & Groups › **Automatically log in as**, which
+needs FileVault off), an optional system job can restart it for you. Installing it needs an administrator:
+
+```sh
+sudo Scripts/lost-login-restart.sh install     # in the cloned repo
+Scripts/lost-login-restart.sh status           # whether it's installed, and its last lines
+sudo Scripts/lost-login-restart.sh uninstall   # removes everything it added
+```
+
+It looks once a minute and restarts the Mac when your session has been gone for 10 minutes. Tabs then
+resume as after any restart. It doesn't restart when automatic login is off or FileVault is on, when
+someone else is logged in at the screen, when nobody has logged in since the Mac started, or when it
+did so in the last 6 hours. A log-out by hand counts as lost too, so uninstall it on a Mac you log out
+of. It changes no setting. What it adds: `/Library/LaunchDaemons/com.cantrip.lost-login-restart.plist`,
+the script's copy in `/usr/local/libexec`, `/var/db/com.cantrip.lost-login-restart` and
+`/var/log/com.cantrip.lost-login-restart.log`.
 
 ## Set up
 

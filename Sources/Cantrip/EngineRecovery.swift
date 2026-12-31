@@ -89,6 +89,10 @@ enum EngineRecovery {
         var sleep: (TimeInterval) -> Void
         /// One `recovery: …` line.
         var log: (String) -> Void
+        /// The user's login session is gone (macOS restarted WindowServer, or a log-out). The engine is a
+        /// login agent: nothing here can start it, and outside a session the Keychain is locked, so one
+        /// started anyway couldn't read its pairing key or the agents' sign-ins.
+        var sessionEnded: () -> Bool = { false }
     }
 
     struct Outcome: Equatable {
@@ -119,6 +123,11 @@ enum EngineRecovery {
             let now = environment.now()
             let action = nextAction(hostRunning: host != nil, elapsed: now - start, repairsTried: tried.count,
                                     sinceLastRepair: now - lastRepair, repairs: environment.repairs, policy: policy)
+            if action != .done, action != .wait, environment.sessionEnded() {
+                environment.log("recovery: the login session ended, and \(exited.name) with it; it starts at the next login. "
+                    + "A Mac that logs in by itself can restart for that: docs/headless.md, \"A lost login session\"")
+                return Outcome(host: nil, seconds: now - start, tried: tried)
+            }
             switch action {
             case .done:
                 let how = tried.last.map { " (after \(describe($0)))" } ?? ""

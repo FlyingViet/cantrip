@@ -22,6 +22,7 @@ final class EngineRecoveryXCTests: XCTestCase {
         var registeringWorks = true
         var directLaunchWorks = true
         var enabled = true
+        var sessionEnded = false
         var kickstarts = 0
 
         func tick() {
@@ -62,7 +63,8 @@ final class EngineRecoveryXCTests: XCTestCase {
                 },
                 now: { [self] in clock },
                 sleep: { [self] in clock += $0 },
-                log: { [self] in lines.append($0) })
+                log: { [self] in lines.append($0) },
+                sessionEnded: { [self] in sessionEnded })
         }
     }
 
@@ -147,6 +149,41 @@ final class EngineRecoveryXCTests: XCTestCase {
         XCTAssertNil(outcome.host)
         XCTAssertEqual(launchd.performed, [])
         XCTAssertEqual(launchd.lines, ["recovery: the background engine is turned off; leaving it stopped"])
+    }
+
+    /// 2026-12-31: macOS restarted WindowServer, which ended the login session. The setting couldn't be
+    /// read any more, and the log said the engine had been turned off.
+    func testALostLoginSessionIsNamedAndNothingIsStartedOutsideIt() {
+        let launchd = FakeLaunchd()
+        launchd.respawnAfter = nil
+        launchd.sessionEnded = true
+        let outcome = EngineRecovery.run(exited: exited, environment: launchd.environment(repairs: engineRepairs))
+        XCTAssertNil(outcome.host)
+        XCTAssertEqual(launchd.performed, [])
+        XCTAssertEqual(launchd.lines.count, 1)
+        XCTAssertTrue(launchd.lines[0].hasPrefix("recovery: the login session ended, and the background engine with it; it starts at the next login."))
+
+        let back = FakeLaunchd() // Logged in again at once: launchd starts it, whatever happened before.
+        back.sessionEnded = true
+        XCTAssertEqual(EngineRecovery.run(exited: exited, environment: back.environment(repairs: engineRepairs)).host?.pid, 9001)
+
+        XCTAssertTrue(BackgroundEngine.sessionEnded(domainFound: false, consoleOwner: 0))
+        XCTAssertFalse(BackgroundEngine.sessionEnded(domainFound: true, consoleOwner: 0), "another user is at the screen")
+        XCTAssertFalse(BackgroundEngine.sessionEnded(domainFound: false, consoleOwner: getuid()))
+        XCTAssertFalse(BackgroundEngine.sessionEnded(domainFound: false, consoleOwner: nil))
+    }
+
+    func testAnUnreadableSettingIsNotTurnedOff() throws {
+        func file(_ values: [String: Any]) throws -> Data {
+            try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+        }
+        XCTAssertFalse(BackgroundEngine.isTurnedOff(value: true) { nil })
+        XCTAssertTrue(BackgroundEngine.isTurnedOff(value: false) { nil })
+        let on = try file([BackgroundEngine.defaultsKey: true]), off = try file([BackgroundEngine.defaultsKey: false]), never = try file(["other": 1])
+        XCTAssertFalse(BackgroundEngine.isTurnedOff(value: nil) { on }, "no answer, but the file says it's on")
+        XCTAssertTrue(BackgroundEngine.isTurnedOff(value: nil) { off })
+        XCTAssertTrue(BackgroundEngine.isTurnedOff(value: nil) { never })
+        XCTAssertFalse(BackgroundEngine.isTurnedOff(value: nil) { nil })
     }
 
     /// `cantrip daemon`: a plain launchd plist with no launch constraint. Its return is confirmed

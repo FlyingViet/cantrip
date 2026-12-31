@@ -1,0 +1,7 @@
+{
+ "id": "suite-lost-login-restart",
+ "classes": [
+  "LostLoginRestartXCTests"
+ ],
+ "what": "the optional restart of a Mac that lost its login session, minute by minute on simulated commands: once after ten minutes, never at a password, for someone else at the screen, without an earlier login since boot, or twice in six hours"
+}
