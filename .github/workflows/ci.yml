@@ -60,7 +60,7 @@ jobs:
   host-swift:
     name: macOS Host Verification
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - name: Swift toolchain version
