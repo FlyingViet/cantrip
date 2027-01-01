@@ -135,6 +135,125 @@ final class CantripTabDrawerTests: XCTestCase {
         }
     }
 
+    func testDrawerRendersAgeOnOrdinaryRowsAndLaneColoredStackedBadgeWithoutOverflow() throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let fiveMinutesAgo = Date().timeIntervalSince1970 - 300
+
+        func render(_ tabs: [CantripRemoteSession], width: CGFloat, size: DynamicTypeSize) throws -> (UIImage, UIScrollView) {
+            let list = CantripTabList(
+                sessions: tabs, selectedSessionID: nil,
+                onSelect: { _ in }, actions: { _ in EmptyView() }
+            )
+            .environment(\.dynamicTypeSize, size)
+            .environment(\.colorScheme, .light)
+            .background(Color.white)
+            let controller = UIHostingController(rootView: list)
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = .light
+            window.frame = CGRect(x: 0, y: 0, width: width, height: 280)
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            controller.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            let scroll = try XCTUnwrap(scrollView(in: controller.view))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            return (image, scroll)
+        }
+
+        func rgbaBytes(_ image: UIImage) throws -> (Data, Int, Int) {
+            let cg = try XCTUnwrap(image.cgImage)
+            let width = cg.width, height = cg.height
+            var bytes = Data(count: width * height * 4)
+            bytes.withUnsafeMutableBytes { ptr in
+                guard let base = ptr.baseAddress,
+                      let ctx = CGContext(
+                        data: base, width: width, height: height,
+                        bitsPerComponent: 8, bytesPerRow: width * 4,
+                        space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                      ) else { return }
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            return (bytes, width, height)
+        }
+
+        // Ordinary row must render its trailing age timestamp (was hidden when age moved inside `if let stacked`).
+        let plainWithoutAge = CantripRemoteSession(
+            id: "ordinary", title: "Cantrip", workdir: "/tmp", isStreaming: false,
+            canResume: false, councilMode: false, queuedCount: 0, status: nil,
+            messages: nil, supportsImageAttachments: nil, queued: nil
+        )
+        var plainWithAge = plainWithoutAge
+        plainWithAge.lastActivityAt = fiveMinutesAgo
+
+        let (imgNoAge, _) = try render([plainWithoutAge], width: 320, size: .large)
+        let (imgWithAge, _) = try render([plainWithAge], width: 320, size: .large)
+        let (bytesNoAge, w, h) = try rgbaBytes(imgNoAge)
+        let (bytesWithAge, _, _) = try rgbaBytes(imgWithAge)
+        var trailingDiffPixels = 0
+        for y in 0..<min(h, 90) {
+            for x in (w * 2 / 3)..<w {
+                let i = (y * w + x) * 4
+                if abs(Int(bytesNoAge[i]) - Int(bytesWithAge[i])) > 8
+                    || abs(Int(bytesNoAge[i + 1]) - Int(bytesWithAge[i + 1])) > 8
+                    || abs(Int(bytesNoAge[i + 2]) - Int(bytesWithAge[i + 2])) > 8 {
+                    trailingDiffPixels += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(trailingDiffPixels, 10, "Ordinary drawer row must render its trailing CantripTabAgeText timestamp")
+
+        // Stacked child row must render its lane-colored "stacked on <X>" badge (not overridden to .primary)
+        // and lay out cleanly alongside ordinary rows across iPhone/Duo widths and accessibility text sizes.
+        var stackedChild = CantripRemoteSession(
+            id: "stacked", title: "Beta consumer with a longer title", workdir: "/tmp", isStreaming: false,
+            canResume: false, councilMode: false, queuedCount: 0, status: nil,
+            messages: nil, supportsImageAttachments: nil, queued: nil
+        )
+        stackedChild.lastActivityAt = fiveMinutesAgo
+        stackedChild.parentID = "ordinary"
+        stackedChild.child = CantripRemoteChildTab(
+            state: .working, title: "Beta consumer", parentTitle: "Cantrip", statusLine: "Working",
+            branch: "cantrip/child/beta", baseBranch: "main", repoName: "Cantrip",
+            stackedOnID: "alpha", stackedOnTitle: "Alpha parser", stackedOnBranch: "cantrip/child/alpha"
+        )
+        var unstackedChild = stackedChild
+        unstackedChild.child?.stackedOnTitle = nil
+
+        let (imgUnstacked, _) = try render([unstackedChild], width: 320, size: .large)
+        let (imgStacked, _) = try render([stackedChild], width: 320, size: .large)
+        let (bytesUnstacked, sw, sh) = try rgbaBytes(imgUnstacked)
+        let (bytesStacked, _, _) = try rgbaBytes(imgStacked)
+        var addedTealPixels = 0
+        for y in 0..<min(sh, 140) {
+            for x in 0..<sw {
+                let i = (y * sw + x) * 4
+                let r = Int(bytesStacked[i]), g = Int(bytesStacked[i + 1]), b = Int(bytesStacked[i + 2])
+                let wasTeal = (Int(bytesUnstacked[i + 2]) - Int(bytesUnstacked[i]) > 35)
+                    && (Int(bytesUnstacked[i + 1]) - Int(bytesUnstacked[i]) > 25)
+                let isTeal = (b - r > 35) && (g - r > 25)
+                if isTeal && !wasTeal {
+                    addedTealPixels += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(addedTealPixels, 20, "Stacked badge must keep CantripChildTabStyle.lane color instead of .primary")
+
+        for width: CGFloat in [320, 393, 466] {
+            for size: DynamicTypeSize in [.large, .accessibility3] {
+                let (_, scroll) = try render([plainWithAge, stackedChild], width: width, size: size)
+                XCTAssertLessThanOrEqual(scroll.contentSize.width, width + 1, "Drawer rows must not overflow horizontally at \(width)pt / \(size)")
+            }
+        }
+    }
+
     func testHoldToDragDropsUseStableIDsInBothDirectionsWithoutSelecting() {
         let tabs = sessions()
         var moves: [(String, String, Bool)] = []
