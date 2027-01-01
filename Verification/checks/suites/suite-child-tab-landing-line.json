@@ -1,0 +1,7 @@
+{
+ "id": "suite-child-tab-landing-line",
+ "classes": [
+  "ChildTabLandingLineXCTests"
+ ],
+ "what": "the child-tab landing line through the real coordinator: three finished children stack onto fetched origin/main and land with one ship-gate run and one fast-forward push with origin/main tree equal to the tested tree while unpushed private local commits stay untouched; a failing middle child is isolated in prefix order and returns to waiting with its failure text while the other two land; a held child (Makefile approval, unfinished worktree operation, or stacking conflict) is skipped while the rest land and lands automatically once approved; origin/main moving externally during verification rebuilds the stack and re-tests with no force push; path-scoped .cantrip/gates.json ship gates run for every stacked child's files; a single finished child and childTabsLandingLine=false bypass the line; dependsOn wins over finishedAt and git cherry detects rebased landed commits"
+}

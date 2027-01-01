@@ -1,0 +1,6 @@
+{
+ "id": "suite-child-tab-landing-line",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ChildTabLandingLineXCTests: on throwaway repositories with a bare origin.git and no release-train.json, drives the real ChildTabCoordinator, ChildTabStore, TieredGatesEngine, ProtectedFileApproval and ActionBroker; proves three finished children land with one ship-gate run and one fast-forward push (origin/main tree == testedTree == pushedTree, local private host commits untouched, worktrees and branches removed); middle child failure isolates in prefix order to .finished waiting with its diagnostic and heldSignature while the rest land; held children (Makefile approval card, unfinished worktree op, stacking conflict) stay per-child while siblings land and an approved Makefile child lands automatically without re-committing; external origin/main movement during verification rebuilds and re-tests the stack with no force push; path-scoped .cantrip/gates.json ship gates run for all stacked children's files and skip untouched folders; a single finished child and childTabsLandingLine=false land via ChildTabMerge.perform untouched; dependsOn order wins over finishedAt and rebase-safe landed detection uses git cherry"
+}

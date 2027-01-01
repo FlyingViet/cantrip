@@ -298,6 +298,13 @@ struct SettingsView: View {
                 }
             }
             .help("Run in Child Tab stops at these. Auto-fork also waits while the Mac is busy, disk is short or no Simulator is free, and runs one fewer while the Mac is fairly busy.")
+            Toggle("Land finished child tabs together (stack on latest main, test once, fast-forward push)", isOn: $settings.childTabsLandingLine)
+                .font(.caption)
+                .toggleStyle(.checkbox)
+            Text("When two or more finished child tabs push to the same remote branch, Cantrip stacks them in order, runs ship gates once on the top, and pushes together. Turn off to land one at a time.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Toggle("Memory vault — remember procedures that worked (markdown notes, Obsidian-compatible)", isOn: $settings.memoryEnabled)
                 .font(.caption)
                 .toggleStyle(.checkbox)

@@ -5,7 +5,7 @@
   {
    "file": "Sources/Cantrip/CantripHomeDoneWhenLanding.swift",
    "snippets": [
-    "guard ChildTabGit.isAncestor(repo, tip, of: target.trackingRef) else { return nil }",
+    "guard ChildTabGit.isLanded(repo: repo, branch: tip, in: target.trackingRef) else { return nil }",
     "self.applyRecheck(id, through: UUID(), verdict: verdict)"
    ]
   },
@@ -18,7 +18,7 @@
  ],
  "mutation": {
   "file": "Sources/Cantrip/CantripHomeDoneWhenLanding.swift",
-  "old": "            guard ChildTabGit.isAncestor(repo, tip, of: target.trackingRef) else { return nil }\n",
+  "old": "            guard ChildTabGit.isLanded(repo: repo, branch: tip, in: target.trackingRef) else { return nil }\n",
   "new": ""
  }
 }

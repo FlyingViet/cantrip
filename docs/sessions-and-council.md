@@ -484,6 +484,41 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   child is still open, **Open Tab** switches to it; once merged or closed,
   **Open Conversation** expands or hides the full replay inline.
 
+#### Landing line
+
+When two or more finished, non-held child tabs push to the same remote branch
+of a repository (and no trusted `.cantrip/release-train.json` claims them),
+Cantrip lands them together through a landing line instead of one at a time:
+
+1. Eligible children are ordered by `dependsOn` first (explicit child/handoff
+   dependencies win over finish time), then by `finishedAt`.
+2. Per-child holds stay per child: a child waiting for a `.cantrip/gates.json`
+   or `Makefile` approval card, with an unfinished git operation, uncommitted
+   leftovers that can't be committed, or an unchanged failing commit is skipped
+   and keeps its place while the rest land. A child that conflicts while
+   stacking goes to the same conflict card (and parent-tab resolution) as today.
+3. Survivors are stacked in a detached scratch checkout
+   (`~/.cache/Cantrip/landing-line/<repo>/checkout`) on top of the fetched
+   `origin/<base>` — never touching the parent checkout or pushing unpushed
+   local commits.
+4. The repository's ship gate runs once on the top commit, choosing path-scoped
+   `.cantrip/gates.json` gates from the union of all stacked children's files.
+   Nothing reaches the remote untested: Cantrip verifies the pushed tree equals
+   the tested tree and pushes fast-forward only (never force-pushing).
+5. On a gate failure, Cantrip finds the first child that breaks the stack in
+   prefix order (`A`, then `A + B`, …), returns that child to waiting with its
+   failure text and diagnostic, and stacks, tests, and lands the rest.
+6. If `origin/<base>` moves from outside during verification, Cantrip fetches
+   the new tip, rebuilds the stack on top of it, re-tests, and pushes
+   fast-forward.
+
+A single finished child always lands via the existing single-child path
+untouched. Detecting whether a child's work already landed uses `git cherry`
+patch-ID matching in addition to commit ancestry, so rebases do not confuse
+landed checks. To switch the landing line off and return to one-at-a-time
+remote merges, run `cantrip config set childTabsLandingLine false` (or uncheck
+**Land finished child tabs together** in Settings → Child Tabs).
+
 #### Release train
 
 When a repository commits `.cantrip/release-train.json` and this Mac trusts it

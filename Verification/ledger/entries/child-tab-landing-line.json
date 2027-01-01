@@ -1,0 +1,18 @@
+{
+ "id": "child-tab-landing-line",
+ "title": "Multiple finished remote-pushing child tabs of one repository previously merged one at a time, so each push forced waiting siblings to rebase and re-run their ship gates. Finished, non-held children now land through a landing line: stacked in order (dependsOn winning over finish time) on fetched origin/<base>, verified once on the top commit with path-scoped .cantrip/gates.json ship gates from all stacked children's files, fast-forward pushed together only when the pushed tree equals the tested tree, with prefix-order isolation on failure, per-child holds, automatic rebuild when origin/<base> moves, single-child fallback untouched, and a childTabsLandingLine toggle (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2026-12-31: ChildTabLandingLineXCTests 8/8 pass on throwaway repositories with bare origin.git through the real ChildTabCoordinator, ChildTabStore, TieredGatesEngine, ProtectedFileApproval, and ActionBroker. Proves 3-child single-gate/single-push landing with pushedTree == testedTree == origin/main tree and unpushed local commits untouched, prefix-order isolation of a failing middle child, per-child holds (Makefile approval card + auto-land after approval, unfinished worktree op, stacking conflict), external origin/main move rebuilding and re-testing with no force push, union path-scoped ship-gate selection, single-child and childTabsLandingLine=false bypass, dependsOn ordering, and git-cherry rebase-safe landed detection. Negative control: removing the tested-tree equality check before pushCommit fails contract-child-tab-landing-line."
+ },
+ "obligations": [
+  "suite-child-tab-landing-line",
+  "contract-child-tab-landing-line"
+ ]
+}

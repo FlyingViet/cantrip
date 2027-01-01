@@ -17,6 +17,8 @@ final class ChildTabCoordinator {
     let resources = ChildTabResourceLocks()
     /// Release trains: finished children that push to one branch leave together (`ChildTabTrain`).
     let train = ChildTabTrainState()
+    /// Landing line: finished remote children of one repository stack, test once, and push together.
+    let landingLine = ChildTabLandingLineState()
     /// New tabs, by ID (tests substitute scripted backends).
     var makeSession: (UUID) -> ChatSession = { ChatSession(id: $0) }
     var worktreesRoot: URL = CantripPaths.cache("worktrees", isDirectory: true)
@@ -27,12 +29,12 @@ final class ChildTabCoordinator {
     private var parentSubscriptions: [UUID: AnyCancellable] = [:]
     private var parentModeSubscriptions: [UUID: AnyCancellable] = [:]
     private var turnStatus: [UUID: String] = [:]
-    private var pendingMerges: [(id: UUID, option: String?)] = []
-    private var mergeRunning = false
+    var pendingMerges: [(id: UUID, option: String?)] = []
+    var mergeRunning = false
     /// The parent whose checkout the running merge writes to.
-    private var mergingParent: UUID?
+    var mergingParent: UUID?
     /// Tests wait on this.
-    private(set) var mergeTask: Task<Void, Never>?
+    var mergeTask: Task<Void, Never>?
 
     /// Running children's work so far (`ChildTabProgress`), refreshed every `progressInterval`
     /// while any runs, for their parents' digests.
@@ -64,7 +66,7 @@ final class ChildTabCoordinator {
     // MARK: - Checks running
 
     /// The child whose merge attempt runs now (`pumpMerges`): only its gates mark it.
-    private(set) var mergingChild: UUID?
+    var mergingChild: UUID?
 
     /// Picks up children and parents already open (after a relaunch) and their pending merges.
     func attach() {
@@ -550,6 +552,7 @@ final class ChildTabCoordinator {
     // MARK: - Merging
 
     func queueMerge(_ id: UUID, option: String? = nil) {
+        if option == nil, landingLine.active.contains(id) { return }
         if option == nil, let record = store.record(id), isStillKeptOpen(record) { return scheduleWaitingRetry() }
         if let index = pendingMerges.firstIndex(where: { $0.id == id }) {
             pendingMerges[index].option = option ?? pendingMerges[index].option
@@ -576,7 +579,7 @@ final class ChildTabCoordinator {
     /// One merge at a time; each waits until its child isn't running again and, unless it may
     /// merge while its parent works (`mayMergeWhileBusy`), until its parent is idle (a closed
     /// parent counts).
-    private func pumpMerges() {
+    func pumpMerges() {
         guard !mergeRunning else { return }
         guard let index = pendingMerges.firstIndex(where: { entry in
             guard let record = store.record(entry.id) else { return true }
@@ -596,6 +599,8 @@ final class ChildTabCoordinator {
         let retrying = Self.isWaiting(record) && entry.option == nil && !record.resolveRequested
         // A child that pushes leaves with its repository's release train when it has one.
         if !checkingResolution, boardTrain(record, option: entry.option, quietly: retrying) { return pumpMerges() }
+        // Multiple finished remote children for one repository stack on latest target, test once, and push together.
+        if !checkingResolution, startLandingLine(lead: record, option: entry.option, retrying: retrying) { return }
         let before = record
         record.keepOpen = keepOpenReason(record)
         if !retrying {
@@ -764,7 +769,7 @@ final class ChildTabCoordinator {
     /// The owner answered a card about the merge checks: waiting merges run now, those it had failed too.
     func retryAfterGatesApproval() {
         for var record in store.records.values where Self.isWaiting(record) {
-            if record.lastGateLabel == GatesApproval.label, record.heldSignature != nil {
+            if GatesApproval.isApproval(record.lastGateLabel ?? ""), record.heldSignature != nil {
                 record.heldSignature = nil
                 store.upsert(record)
             }
@@ -772,8 +777,8 @@ final class ChildTabCoordinator {
         }
     }
 
-    private func releaseHold(_ parentID: UUID) {
-        guard mergingParent != parentID,
+    func releaseHold(_ parentID: UUID) {
+        guard mergingParent != parentID, !landingLine.activeParents.contains(parentID),
               let parent = manager?.sessions.first(where: { $0.id == parentID }), parent.childMergeHold else { return }
         parent.childMergeHold = false
         parent.resumeQueueAfterChildMerge()
@@ -1933,9 +1938,16 @@ enum ChildTabMerge {
                 record.note = "Cantrip couldn't fetch \(target.name): \(fetchError ?? "no such branch"). Choose Try Again."
                 return record
             }
-            if ChildTabGit.isAncestor(worktree, branch, of: target.trackingRef) {
-                // Already there (pushed before, or by the parent while resolving).
-                return merged(record, commit: ChildTabGit.commit(worktree, branch), repo: repo, branch: branch, landed: true)
+            if ChildTabGit.isLanded(repo: worktree, branch: branch, in: target.trackingRef) {
+                // Already there (pushed before, rebased onto target, or by the parent while resolving).
+                let landedCommit = ChildTabGit.isAncestor(worktree, branch, of: target.trackingRef)
+                    ? ChildTabGit.commit(worktree, branch) : ChildTabGit.commit(worktree, target.trackingRef)
+                return merged(record, commit: landedCommit, repo: repo, branch: branch, landed: true)
+            }
+            if option == nil, record.state == .finished, record.note != nil,
+               let currentTip = ChildTabGit.commit(worktree, branch),
+               record.heldSignature == preMergeCheckSignature(tip: currentTip) {
+                return record
             }
             switch ChildTabGit.rebase(worktree: worktree, onto: target.trackingRef, option: option, parentLabel: target.name) {
             case .rebased:

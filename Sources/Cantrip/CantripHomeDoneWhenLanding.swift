@@ -63,13 +63,15 @@ enum CantripHomeLanding {
            let tip = child.mergeCommit {
             let target = ChildTabGit.RemoteBranch(remote: remote, branch: branch)
             _ = ChildTabGit.fetch(repo, target, timeout: 60)
-            guard ChildTabGit.isAncestor(repo, tip, of: target.trackingRef) else { return nil }
-            return Landed(target: target.name, tip: tip, commits: child.commits ?? [])
+            guard ChildTabGit.isLanded(repo: repo, branch: tip, in: target.trackingRef) else { return nil }
+            let landedTip = ChildTabGit.isAncestor(repo, tip, of: target.trackingRef)
+                ? tip : (ChildTabGit.commit(repo, target.trackingRef) ?? tip)
+            return Landed(target: target.name, tip: landedTip, commits: child.commits ?? [])
         }
         // Merged into the parent's own checkout: on that branch here, not pushed anywhere.
         if child.state == .merged, child.remote == nil, let repo = child.repoRoot, let branch = child.baseBranch,
            let tip = child.mergeCommit {
-            guard ChildTabGit.isAncestor(repo, tip, of: branch) else { return nil }
+            guard ChildTabGit.isLanded(repo: repo, branch: tip, in: branch) else { return nil }
             return Landed(target: "\(branch) in this Mac's checkout (not pushed)", tip: tip, commits: child.commits ?? [])
         }
         // A child with no repository of its own pushes from wherever it worked: the commits its
@@ -89,7 +91,7 @@ enum CantripHomeLanding {
             let target = ChildTabGit.RemoteBranch(remote: "origin", branch: branch)
             _ = ChildTabGit.fetch(repo, target, timeout: 60)
             // Every commit it names that this repository has must be there; one missing means not yet.
-            guard found.allSatisfy({ ChildTabGit.isAncestor(repo, $0, of: target.trackingRef) }) else { return nil }
+            guard found.allSatisfy({ ChildTabGit.isLanded(repo: repo, branch: $0, in: target.trackingRef) }) else { return nil }
             let lines = found.compactMap { ChildTabGit.run(repo, ["log", "-1", "--format=%h %s", $0], timeout: 10)?.output }
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             return Landed(target: target.name, tip: found.last ?? "", commits: lines)

@@ -1,0 +1,6 @@
+{
+ "id": "contract-child-tab-landing-line",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "ChildTabCoordinator routes multi-child remote merges into startLandingLine, and ChildTabLandingLine confirms HEAD, tested-tree equality, and fast-forward ancestry before calling pushCommit"
+}

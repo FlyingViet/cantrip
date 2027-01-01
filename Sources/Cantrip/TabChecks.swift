@@ -47,14 +47,24 @@ extension ChildTabCoordinator {
     /// A gate started on the merging child's tip: the child (and its parent, whose queue it holds)
     /// show "Checks running" now, replacing a retry's previous failure until this attempt ends.
     func gateStarted(_ id: UUID, label: String) {
-        guard mergingChild == id, var record = store.record(id),
-              record.state == .finished || record.state == .merging else { return }
-        let detail = TabChecksState.gateDetail(record, label: label)
-        guard record.checksRunning != detail else { return }
-        record.checksRunning = detail
-        Log.write("child-tabs: \"\(record.title)\" \(detail)")
-        save(record)
-        notifyChecks(record)
+        let targets: [UUID]
+        if landingLine.active.contains(id) {
+            targets = landingLine.active
+        } else if mergingChild == id {
+            targets = [id]
+        } else {
+            return
+        }
+        for targetID in targets {
+            guard var record = store.record(targetID),
+                  record.state == .finished || record.state == .merging else { continue }
+            let detail = TabChecksState.gateDetail(record, label: label)
+            guard record.checksRunning != detail else { continue }
+            record.checksRunning = detail
+            Log.write("child-tabs: \"\(record.title)\" \(detail)")
+            save(record)
+            notifyChecks(record)
+        }
     }
 
     /// The attempt ended: its result (or, for a quiet retry, the unchanged wait) shows again.

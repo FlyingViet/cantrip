@@ -1,0 +1,24 @@
+{
+ "id": "contract-child-tab-landing-line",
+ "summary": "multiple finished remote child tabs enter the landing line from pumpMerges, and nothing pushes until HEAD, tree equality with the tested tree, and fast-forward ancestry are verified",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ChildTabCoordinator.swift",
+   "snippets": [
+    "if !checkingResolution, startLandingLine(lead: record, option: entry.option, retrying: retrying) { return }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/ChildTabLandingLine.swift",
+   "snippets": [
+    "guard head() == ready.head,\n                  ChildTabGit.tree(checkout, ready.head) == ready.tree,\n                  ChildTabGit.isAncestor(checkout, targetTip, of: ready.head) else {",
+    "switch ChildTabGit.pushCommit(worktree: checkout, commit: ready.head, to: target) {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ChildTabLandingLine.swift",
+  "old": "                  ChildTabGit.tree(checkout, ready.head) == ready.tree,\n",
+  "new": ""
+ }
+}

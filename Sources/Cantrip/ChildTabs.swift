@@ -101,6 +101,8 @@ struct ChildTab: Codable, Equatable, Identifiable {
     var mergedWhileParentWorked: Bool?
     /// Its place on a release train, when its repository ships that way (`ChildTabTrain`).
     var train: ChildTabTrainStatus?
+    /// Explicit upstream child-tab (or handoff) IDs that must land ahead of this child in a landing line.
+    var dependsOn: [UUID]?
     let createdAt: Date
     var updatedAt: Date
     var finishedAt: Date?
@@ -642,8 +644,50 @@ enum ChildTabGit {
         return result.output
     }
 
+    /// The tree object ID `ref` names, or nil.
+    static func tree(_ repo: String, _ ref: String) -> String? {
+        guard let result = run(repo, ["rev-parse", "-q", "--verify", ref + "^{tree}"], timeout: 10), result.succeeded,
+              !result.output.isEmpty else { return nil }
+        return result.output
+    }
+
     static func isAncestor(_ repo: String, _ ancestor: String, of descendant: String) -> Bool {
         run(repo, ["merge-base", "--is-ancestor", ancestor, descendant], timeout: 30)?.succeeded == true
+    }
+
+    /// Patch-equivalent commits of `branch` against `onto` from `git cherry`: `inTarget` (`-`) and `missing` (`+`), oldest first.
+    static func cherry(_ repo: String, onto: String, branch: String) -> (inTarget: [String], missing: [String])? {
+        guard let result = run(repo, ["cherry", onto, branch], timeout: 60), result.succeeded else { return nil }
+        var inTarget: [String] = []
+        var missing: [String] = []
+        for line in result.output.split(separator: "\n") {
+            let text = String(line)
+            if text.hasPrefix("- ") {
+                inTarget.append(String(text.dropFirst(2)))
+            } else if text.hasPrefix("+ ") {
+                missing.append(String(text.dropFirst(2)))
+            }
+        }
+        return (inTarget, missing)
+    }
+
+    /// Rebase-safe landed check: true when `branch` is an ancestor of `target`, or every commit in
+    /// `target..branch` already has an equivalent patch on `target` (`git cherry` all `-`).
+    static func isLanded(repo: String, branch: String, in target: String) -> Bool {
+        if isAncestor(repo, branch, of: target) { return true }
+        guard let parsed = cherry(repo, onto: target, branch: branch) else { return false }
+        return !parsed.inTarget.isEmpty && parsed.missing.isEmpty
+    }
+
+    /// Commits of `branch` not yet present on `onto` (oldest first), skipping commits whose patches
+    /// already landed via an earlier rebase (`git cherry` `+` lines).
+    static func unlandedCommits(repo: String, onto: String, branch: String) -> [String] {
+        if let parsed = cherry(repo, onto: onto, branch: branch), !parsed.missing.isEmpty || !parsed.inTarget.isEmpty {
+            return parsed.missing
+        }
+        guard let result = run(repo, ["rev-list", "--reverse", "--no-merges", "\(onto)..\(branch)"], timeout: 30),
+              result.succeeded else { return [] }
+        return result.output.split(separator: "\n").map(String.init)
     }
 
     /// `branch`'s upstream on a remote (not a local one), from git's branch settings.
@@ -1068,7 +1112,12 @@ enum ChildTabGit {
 
     /// Pushes `branch` to `target` as a fast-forward; never forced.
     static func push(worktree: String, branch: String, to target: RemoteBranch) -> PushOutcome {
-        let refspec = "refs/heads/\(branch):refs/heads/\(target.branch)"
+        pushCommit(worktree: worktree, commit: "refs/heads/\(branch)", to: target)
+    }
+
+    /// Pushes `commit` (a ref or commit SHA) to `target` as a fast-forward; never forced.
+    static func pushCommit(worktree: String, commit: String, to target: RemoteBranch) -> PushOutcome {
+        let refspec = "\(commit):refs/heads/\(target.branch)"
         guard let result = run(worktree, ["push", "--porcelain", target.remote, refspec], timeout: 300) else {
             return .failed("git push didn't finish")
         }

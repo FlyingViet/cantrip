@@ -464,6 +464,10 @@ final class AppSettings: ObservableObject {
             d.set(childTabsOverallLimit, forKey: "childTabsOverallLimit")
         }
     }
+    /// Stack finished remote-pushing child tabs of one repository, test once, and push together.
+    @Published var childTabsLandingLine: Bool {
+        didSet { d.set(childTabsLandingLine, forKey: "childTabsLandingLine") }
+    }
     /// Heavy builds on this Mac take turns for a few slots (`BuildQueue`); off by default.
     @Published var buildQueueEnabled: Bool {
         didSet {
@@ -1022,6 +1026,7 @@ final class AppSettings: ObservableObject {
             "museDemo": museDemo,
             "childTabsPerParentLimit": childTabsPerParentLimit,
             "childTabsOverallLimit": childTabsOverallLimit,
+            "childTabsLandingLine": childTabsLandingLine,
             "buildQueueEnabled": buildQueueEnabled,
             "buildQueueSlots": buildQueueSlots,
             ContextCheckpointPolicy.Key.enabled: contextCheckpointsEnabled,
@@ -1183,6 +1188,7 @@ final class AppSettings: ObservableObject {
         bool("museDemo") { self.museDemo = $0 }
         int("childTabsPerParentLimit", 1...ChildTabCapacity.maximumPerParent) { self.childTabsPerParentLimit = $0 }
         int("childTabsOverallLimit", 1...ChildTabCapacity.maximumOverall) { self.childTabsOverallLimit = $0 }
+        bool("childTabsLandingLine") { self.childTabsLandingLine = $0 }
         bool("buildQueueEnabled") { self.buildQueueEnabled = $0 }
         int("buildQueueSlots", 1...BuildQueue.maximumSlots) { self.buildQueueSlots = $0 }
         bool(ContextCheckpointPolicy.Key.enabled) { self.contextCheckpointsEnabled = $0 }
@@ -1463,6 +1469,7 @@ final class AppSettings: ObservableObject {
         let storedOverall = d.integer(forKey: "childTabsOverallLimit")
         childTabsOverallLimit = storedOverall == 0
             ? ChildTabCapacity.defaultOverall : min(max(storedOverall, 1), ChildTabCapacity.maximumOverall)
+        childTabsLandingLine = d.object(forKey: "childTabsLandingLine") == nil ? true : d.bool(forKey: "childTabsLandingLine")
         buildQueueEnabled = d.bool(forKey: "buildQueueEnabled")
         let storedSlots = d.integer(forKey: "buildQueueSlots")
         buildQueueSlots = storedSlots == 0 ? BuildQueue.defaultSlots : min(max(storedSlots, 1), BuildQueue.maximumSlots)
