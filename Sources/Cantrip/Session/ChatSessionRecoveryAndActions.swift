@@ -1119,6 +1119,7 @@ extension ChatSession {
             queued[$0].id == routingItemID || pendingInjections.contains(queued[$0].id)
                 || runsDuringActiveWaits(queued[$0]) || (waiting && isPastWaitHold(queued[$0]))
                 || handoffs.contains(queued[$0].text) || held[queued[$0].id] != nil
+                || queued[$0].text.hasPrefix(CantripHomeDoneWhen.sendBackPrefix)
         })
         return QueueGroupingPolicy.candidateIndices(queued.map(\.text), excluded: excluded)
             .map { queued[$0] }

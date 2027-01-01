@@ -262,6 +262,11 @@ final class ChildTabKeepOpenXCTests: XCTestCase {
             let handoff = try handOff(world) { met }
             await startTurn(world, handoff.prompt)
             world.agent.finish("The change is made.\n\nSummary: Changed.")
+            // Missing proof now sends back to the open child tab before settling as notMet.
+            await waitUntil("the send-back turn") { world.agent.prompts.count == 2 }
+            XCTAssertTrue(world.agent.prompts.last?.hasPrefix(CantripHomeDoneWhen.sendBackPrefix) == true)
+            XCTAssertEqual(current(world, handoff)?.doneWhenSendBacks, 1)
+            world.agent.finish("Still no run output.\n\nSummary: Still missing.")
             await waitUntil("the check") { self.current(world, handoff)?.doneWhenState == .notMet }
             await waitUntil("the reason") { world.record?.statusLine == "Nothing to merge; open because its handoff's Done when isn't confirmed" }
             world.manager.childTabs.queueMerge(world.child.id)
@@ -300,6 +305,11 @@ final class ChildTabKeepOpenXCTests: XCTestCase {
         try "two\n".write(to: world.worktree.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
         try git(["commit", "-q", "-am", "Use less memory"], in: world.worktree)
         world.agent.finish("Committed.\n\nSummary: Less memory.")
+        // Pre-merge check pauses landing and sends back once; once retries settle, it still merges.
+        await waitUntil("the pre-merge send-back") { world.agent.prompts.count == 2 }
+        XCTAssertTrue(world.isOpen, "child stays open during its pre-merge send-back")
+        XCTAssertTrue(world.agent.prompts.last?.hasPrefix(CantripHomeDoneWhen.sendBackPrefix) == true)
+        world.agent.finish("Still no run output.\n\nSummary: Less memory.")
         await waitUntil("the merge") { !world.isOpen }
         XCTAssertEqual(world.record?.state, .merged)
         XCTAssertNil(world.record?.keepOpen)

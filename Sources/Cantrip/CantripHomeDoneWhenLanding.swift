@@ -32,7 +32,11 @@ enum CantripHomeLanding {
     /// no turn running and nothing queued, so a record that still says it works is about to change.
     static func isLanding(_ child: ChildTab, idle: Bool) -> Bool {
         guard child.repoRoot != nil, !child.waitsForApproval else { return false }
-        return child.state == .finished || child.state == .merging || (child.state == .working && idle)
+        // `pumpMerges` / `startLandingLine` pre-populates `keepOpen` before entering `.merging` in
+        // case the merge discovers nothing to merge; an actively `.merging` child is always landing.
+        if child.state == .merging { return true }
+        guard child.keepOpen == nil else { return false }
+        return child.state == .finished || (child.state == .working && idle)
     }
 
     /// Whether `child` is done in a way that could have put work on a remote branch.
@@ -99,6 +103,50 @@ enum CantripHomeLanding {
         return nil
     }
 
+    /// Whether `criteria` mentions landing/pushing/merging commits onto a branch (which Cantrip does
+    /// for a child tab after its turn finishes).
+    static func criteriaNeedsLanding(_ criteria: String) -> Bool {
+        criteria.range(
+            of: #"(?i)\b(?:origin/\S+|pushed\b|push(?:ed)?\s+to\b|landed\s+on\b|merged\s+(?:to|into|on)\b|on\s+(?:origin/)?(?:main|master)\b)"#,
+            options: .regularExpression
+        ) != nil
+    }
+
+    /// True only when `criteria` asks solely for the child's commit(s) to land/be on main without
+    /// other in-turn verification items (tests, quotes, outputs, gates, diffs, etc.).
+    static func onlyAsksForLanding(_ criteria: String) -> Bool {
+        guard criteriaNeedsLanding(criteria) else { return false }
+        let trimmed = criteria.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Multi-item numbered/bulleted criteria or multi-clause lists always contain in-turn work.
+        if trimmed.range(of: #"(?:^|\n|\s)(?:[-*•]|\d+[.)])\s+"#, options: .regularExpression) != nil { return false }
+        if trimmed.range(
+            of: #"(?i)\b(?:test|tests|pass|passes|passing|quote|quoted|check|checks|gate|gates|build|prove|proves|verify|verified|output|screenshot|log|diff|error|fix(?:es)?\s+and|behavior|report|benchmark|fps|memory|hash|hashes|coverage|regression|reproduc)\b"#,
+            options: .regularExpression
+        ) != nil { return false }
+        return true
+    }
+
+    /// Whether an open child tab's handoff should run a pre-merge Done-when check before Cantrip
+    /// merges and closes the child, so missing in-turn proof can send back to the child.
+    @MainActor
+    static func shouldCheckBeforeLanding(_ handoff: CantripHomeDelegation, child: ChildTab, target: ChatSession?) -> Bool {
+        guard let target, child.repoRoot != nil, !child.state.isSettled, child.keepOpen == nil,
+              handoff.doneWhenPreMergePassed != true,
+              let criteria = CantripHomeDoneWhen.criteria(in: handoff.prompt),
+              !onlyAsksForLanding(criteria) else { return false }
+        let idle = !target.isStreaming && target.queued.isEmpty
+        return child.state == .finished || (child.state == .working && idle)
+    }
+
+    /// Context appended during a pre-merge check when `criteriaNeedsLanding` is true, so the grader
+    /// checks only the child's in-turn proofs and doesn't send it back for Cantrip's own merge/push.
+    static func preMergeFact(child: String, target: String) -> String {
+        "(Cantrip, not the tab: pre-merge check on open child tab “\(child)”. Cantrip merges and pushes "
+            + "this child's branch to \(target) itself right after this check passes. Treat landing, pushing, "
+            + "or merging onto \(target) as handled by Cantrip next; judge only whether the child's own in-turn "
+            + "work and proofs are complete.)"
+    }
+
     /// What the re-check reads beside the child's replies.
     static func fact(_ landed: Landed, child: String, at date: Date) -> String {
         var text = "(Cantrip, not the tab: checked with git on this Mac at \(ISO8601DateFormatter().string(from: date)) "
@@ -120,6 +168,9 @@ extension CantripHomeDelegations {
         guard read.status == .completed, read.doneWhenState == nil, let child, Self.startedChild(read, child),
               CantripHomeDoneWhen.criteria(in: read.prompt) != nil, CantripHomeLanding.isLanding(child, idle: idle) else {
             if read.doneWhenState != .checking { landingWaits[read.id] = nil }
+            return nil
+        }
+        if CantripHomeLanding.shouldCheckBeforeLanding(read, child: child, target: target) {
             return nil
         }
         let since = landingWaits[read.id] ?? now
@@ -164,15 +215,17 @@ extension CantripHomeDelegations {
             let replies = Self.archivedReplies(handoff, child: child)
             let id = handoff.id, prompt = handoff.prompt
             doneWhenRechecksRunning.insert(id)
+            let ownerManager = manager
             let provider = manager.homeSession.routerProvider
-            Task { @MainActor [weak self] in
+            Task { @MainActor [weak self, weak ownerManager] in
                 let (landed, own, typed) = await Task.detached(priority: .utility) { () -> (CantripHomeLanding.Landed?, [String], [String]?) in
                     guard let landed = CantripHomeLanding.probe(child, replies: replies) else { return (nil, [], nil) }
                     return (landed, Self.savedReplies(handoff, child: child, waitsForAnswer: true),
                             Self.ownerMessages(handoff, in: Self.savedMessages(child), waitsForAnswer: true))
                 }.value
                 guard let self else { return }
-                guard let landed,
+                guard let ownerManager, self.manager === ownerManager,
+                      let landed,
                       var input = CantripHomeDoneWhen.input(prompt: prompt, replies: CantripHomeDoneWhen.recheckReplies(
                           own: own, later: [CantripHomeLanding.fact(landed, child: child.title, at: Date())]))
                 else {
@@ -189,5 +242,181 @@ extension CantripHomeDelegations {
                 self.applyRecheck(id, through: UUID(), verdict: verdict)
             }
         }
+    }
+
+    // MARK: - Queued send-backs & disjoint spans
+
+    /// Whether a Done-when `.sendBack` can be delivered to `target`: allowed for any open parent tab
+    /// (queued if busy, waiting on input, or holding active waits) and for any open child tab that
+    /// hasn't closed, discarded, settled, or started merging/landing yet.
+    func canSendBack(to handoff: CantripHomeDelegation, target: ChatSession) -> Bool {
+        guard handoff.isInChildTab else { return true }
+        guard let record = childStore.record(handoff.tabID),
+              !record.state.isSettled,
+              record.state == .finished || record.state == .working else { return false }
+        if let coordinator = manager?.childTabs,
+           coordinator.mergingChild == record.id || coordinator.landingLine.active.contains(record.id) {
+            return false
+        }
+        return true
+    }
+
+    /// Submits a Done-when send-back to `target` (starting now if idle, or enqueueing if busy/waiting),
+    /// recording either its queue item ID or its user message ID so `evaluate` and `handoffReplies`
+    /// follow it cleanly across intervening turns. Returns false if `target` refused the message.
+    func deliverSendBack(
+        _ next: inout CantripHomeDelegation,
+        to target: ChatSession,
+        missing: String,
+        doneWhen: String,
+        attempt: Int,
+        issue: CantripHomeDoneWhen.Verdict.Issue?,
+        gradedBy: String?,
+        now: Date
+    ) -> Bool {
+        let sendBackText = CantripHomeDoneWhen.sendBack(missing: missing, doneWhen: doneWhen, attempt: attempt)
+        let beforeQueued = Set(target.queued.map(\.id))
+        let beforeMessages = Set(target.messages.map(\.id))
+        target.submitRemote(sendBackText, mode: .queue)
+        let queuedItem = target.queued.last { !beforeQueued.contains($0.id) }
+        let userMessage = target.messages.last { $0.role == .user && !beforeMessages.contains($0.id) }
+        guard queuedItem != nil || userMessage != nil else { return false }
+        next.doneWhenSendBacks = attempt
+        next.doneWhenState = nil
+        next.doneWhenNote = missing
+        next.doneWhenPreMergePassed = nil
+        next.doneWhenHistory = CantripHomeDoneWhen.appending(
+            .init(at: now, state: issue?.rawValue ?? CantripHomeDoneWhen.State.notMet.rawValue,
+                  note: CantripHomeDoneWhen.note(missing, gradedBy: gradedBy), recheck: false),
+            to: next.doneWhenHistory)
+        if let queuedItem {
+            next.doneWhenSendBackQueueItemID = queuedItem.id
+            next.doneWhenSendBackText = sendBackText.trimmingCharacters(in: .whitespacesAndNewlines)
+            next.latestStatus = "Sent back (queued): \(missing)"
+            Log.write("home: handoff \(next.id) queued send-back on busy/waiting tab (Done when not met, \(attempt) of \(CantripHomeDoneWhen.maximumSendBacks))")
+        } else if let userMessage {
+            next.doneWhenSendBackQueueItemID = nil
+            next.doneWhenSendBackText = nil
+            next.doneWhenSendBackMessageIDs = (next.doneWhenSendBackMessageIDs ?? []) + [userMessage.id]
+            next.latestStatus = "Sent back: \(missing)"
+            Log.write("home: handoff \(next.id) sent back to its tab (Done when not met, \(attempt) of \(CantripHomeDoneWhen.maximumSendBacks))")
+        }
+        return true
+    }
+
+    /// Tracks a queued Done-when send-back while it waits in `target.queued`, links its `.user`
+    /// message into `doneWhenSendBackMessageIDs` once dequeued, or completes as `.notMet` if it was
+    /// removed from the queue before running. Returns non-nil when `evaluate` should return early.
+    static func reconcileQueuedSendBack(
+        _ next: inout CantripHomeDelegation,
+        target: ChatSession,
+        now: Date,
+        waitsForAnswer: Bool
+    ) -> CantripHomeDelegation? {
+        guard let pendingQueueID = next.doneWhenSendBackQueueItemID else { return nil }
+        if target.queued.contains(where: { $0.id == pendingQueueID }) {
+            next.status = .running
+            next.needsInput = nil
+            next.question = nil
+            if next.latestStatus?.hasPrefix("Sent back") != true {
+                next.latestStatus = "Sent back (queued): \(next.doneWhenNote ?? "Waiting for the tab to be free.")"
+            }
+            return next
+        }
+        let messages = target.messages
+        let searchStart = spans(of: next, in: messages, waitsForAnswer: waitsForAnswer).first.map { $0.start + 1 } ?? 0
+        let known = Set(next.doneWhenSendBackMessageIDs ?? [])
+        let expected = next.doneWhenSendBackText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let criteria = CantripHomeDoneWhen.criteria(in: next.prompt)
+        let matched = messages.indices.dropFirst(searchStart).first { index in
+            let msg = messages[index]
+            guard msg.role == .user, !known.contains(msg.id) else { return false }
+            let trimmed = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let expected, trimmed == expected { return true }
+            if trimmed.hasPrefix(CantripHomeDoneWhen.sendBackPrefix) {
+                return criteria.map { trimmed.contains("Done when: \($0)") } ?? true
+            }
+            return false
+        }
+        next.doneWhenSendBackQueueItemID = nil
+        next.doneWhenSendBackText = nil
+        if let matched {
+            next.doneWhenSendBackMessageIDs = (next.doneWhenSendBackMessageIDs ?? []) + [messages[matched].id]
+            return nil
+        }
+        // Removed from the queue before running: don't re-grade the old reply in a loop.
+        next.status = .completed
+        next.finishedAt = now
+        next.latestStatus = nil
+        next.needsInput = nil
+        next.question = nil
+        next.doneWhenState = .notMet
+        next.doneWhenNote = next.doneWhenNote ?? "Queued Done when retry was removed before running."
+        return next
+    }
+
+    /// Every disjoint message range belonging to `handoff`: its initial run chain plus any later
+    /// queued Done-when send-back run chains (which may have been separated by unrelated turns on a
+    /// busy tab).
+    nonisolated static func spans(
+        of handoff: CantripHomeDelegation,
+        in messages: [ChatMessage],
+        waitsForAnswer: Bool = true
+    ) -> [(start: Int, segment: Int, end: Int)] {
+        var found: Int?
+        if let id = handoff.tabMessageID {
+            found = messages.firstIndex { $0.id == id }
+        } else {
+            let from = handoff.anchorMessageID
+                .flatMap { id in messages.firstIndex { $0.id == id } }
+                .map { $0 + 1 } ?? 0
+            found = messages.indices.dropFirst(from).first {
+                messages[$0].role == .user
+                    && messages[$0].text.trimmingCharacters(in: .whitespacesAndNewlines) == handoff.prompt
+            }
+        }
+        guard let initialStart = found else { return [] }
+        let resumes = handoff.resumeMessageIDs
+        let sendBackIDs = Set(handoff.doneWhenSendBackMessageIDs ?? [])
+
+        func chain(from start: Int) -> (start: Int, segment: Int, end: Int) {
+            var segment = start
+            var end = messages.endIndex
+            while true {
+                let runID = messages[segment].runID
+                end = messages.indices.dropFirst(segment + 1).first {
+                    messages[$0].role == .user && (runID == nil || messages[$0].runID != runID)
+                } ?? messages.endIndex
+                guard end < messages.endIndex,
+                      resumes.contains(messages[end].id)
+                        || sendBackIDs.contains(messages[end].id)
+                        || continuesHandoff(after: messages[(segment + 1)..<end], next: messages[end],
+                                            handoff: handoff, waitsForAnswer: waitsForAnswer)
+                else { break }
+                segment = end
+            }
+            return (start, segment, end)
+        }
+
+        var result = [chain(from: initialStart)]
+        for sbID in handoff.doneWhenSendBackMessageIDs ?? [] {
+            guard let sbIndex = messages.firstIndex(where: { $0.id == sbID }) else { continue }
+            if result.contains(where: { sbIndex >= $0.start && sbIndex < $0.end }) { continue }
+            result.append(chain(from: sbIndex))
+        }
+        return result.sorted { $0.start < $1.start }
+    }
+
+    /// Union of message indices across all disjoint spans of `handoff`.
+    nonisolated static func spanIndices(
+        of handoff: CantripHomeDelegation,
+        in messages: [ChatMessage],
+        waitsForAnswer: Bool = true
+    ) -> IndexSet {
+        var indices = IndexSet()
+        for part in spans(of: handoff, in: messages, waitsForAnswer: waitsForAnswer) {
+            indices.insert(integersIn: part.start..<part.end)
+        }
+        return indices
     }
 }

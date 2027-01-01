@@ -51,6 +51,14 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
     var doneWhenNote: String?
     /// Messages already sent back to the tab because Done when wasn't met.
     var doneWhenSendBacks: Int?
+    /// Queue item ID of a Done-when send-back currently waiting in a busy/waiting tab's queue.
+    var doneWhenSendBackQueueItemID: UUID? = nil
+    /// Exact trimmed text of the queued send-back (cleared once linked to `doneWhenSendBackMessageIDs`).
+    var doneWhenSendBackText: String? = nil
+    /// User message IDs of Done-when send-backs that ran in the tab (even after intervening turns).
+    var doneWhenSendBackMessageIDs: [UUID]? = nil
+    /// True once a child tab passed pre-merge Done-when grading and only waits for Cantrip to land its commits.
+    var doneWhenPreMergePassed: Bool? = nil
     /// Not met only because it waits for an install, a scheduled run or the user.
     var doneWhenWaiting: CantripHomeDoneWhen.Waiting?
     /// Checks run again after later turns of the tab (`CantripHomeDoneWhen.maximumRechecks`).
@@ -1060,10 +1068,17 @@ final class CantripHomeDelegations {
     private func startDoneWhenCheck(_ next: CantripHomeDelegation, target: ChatSession?,
                                     child: ChildTab? = nil, waitsForAnswer: Bool) -> CantripHomeDelegation {
         guard next.status == .completed, next.doneWhenState == nil,
-              CantripHomeDoneWhen.criteria(in: next.prompt) != nil else { return next }
+              let criteria = CantripHomeDoneWhen.criteria(in: next.prompt) else { return next }
         let replies = target.map { Self.handoffReplies(next, in: $0.messages, waitsForAnswer: waitsForAnswer) }
             ?? child.map { Self.savedReplies(next, child: $0, waitsForAnswer: waitsForAnswer) } ?? []
-        guard var input = CantripHomeDoneWhen.input(prompt: next.prompt, replies: replies) else {
+        let preMergeLanding = child.map {
+            Self.startedChild(next, $0) && CantripHomeLanding.shouldCheckBeforeLanding(next, child: $0, target: target)
+                && CantripHomeLanding.criteriaNeedsLanding(criteria)
+        } ?? false
+        let checkReplies = preMergeLanding && child != nil
+            ? replies + [CantripHomeLanding.preMergeFact(child: child!.title, target: child!.target)]
+            : replies
+        guard var input = CantripHomeDoneWhen.input(prompt: next.prompt, replies: checkReplies) else {
             var unchecked = next
             unchecked.doneWhenState = .unchecked
             unchecked.doneWhenNote = "No reply could be attributed to this handoff."
@@ -1090,7 +1105,7 @@ final class CantripHomeDelegations {
             let verdict = await CantripHomeDoneWhen.checkWithStopHooks(read, provider: provider, hookContext: hookCtx)
             guard let self else { return }
             self.doneWhenChecks.remove(id)
-            self.applyDoneWhen(id, input: read, verdict: verdict)
+            self.applyDoneWhen(id, input: read, verdict: verdict, preMergeLanding: preMergeLanding)
         }
         return checking
     }
@@ -1216,9 +1231,10 @@ final class CantripHomeDelegations {
     /// a queued request the tab took up right after it isn't read as this one's result.
     nonisolated static func handoffReplies(_ handoff: CantripHomeDelegation, in messages: [ChatMessage],
                                waitsForAnswer: Bool = true) -> [String] {
-        guard handoff.tabMessageID != nil, let span = span(of: handoff, in: messages, waitsForAnswer: waitsForAnswer)
-        else { return [] }
-        return scopedReplies(in: messages, indices: IndexSet(integersIn: span.start..<span.end)).map(\.text)
+        guard handoff.tabMessageID != nil else { return [] }
+        let indices = spanIndices(of: handoff, in: messages, waitsForAnswer: waitsForAnswer)
+        guard !indices.isEmpty else { return [] }
+        return scopedReplies(in: messages, indices: indices).map(\.text)
     }
 
     /// The tab's replies after a finished handoff's span, leaving out other handoffs' runs (`others`
@@ -1231,15 +1247,14 @@ final class CantripHomeDelegations {
         else { return nil }
         var excluded = IndexSet()
         for other in others where other.id != handoff.id && other.tabID == handoff.tabID {
-            guard let range = self.span(of: other, in: messages, waitsForAnswer: waitsForAnswer),
-                  range.start >= span.end else { continue }
-            excluded.insert(integersIn: range.start..<range.end)
+            for part in self.spans(of: other, in: messages, waitsForAnswer: waitsForAnswer) where part.end > span.end {
+                excluded.insert(integersIn: max(part.start, span.end)..<part.end)
+            }
         }
         var included = IndexSet(integersIn: span.end..<messages.endIndex).subtracting(excluded)
         if let checked = handoff.doneWhenHistory?.last?.at {
-            included.formUnion(IndexSet(messages.indices[span.start..<span.end].filter {
-                (messages[$0].createdAt ?? .distantPast) > checked
-            }))
+            let own = spanIndices(of: handoff, in: messages, waitsForAnswer: waitsForAnswer)
+            included.formUnion(IndexSet(own.filter { (messages[$0].createdAt ?? .distantPast) > checked }))
         }
         let later = scopedReplies(in: messages, indices: included).filter {
             !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1249,7 +1264,8 @@ final class CantripHomeDelegations {
     }
 
     private func applyDoneWhen(_ id: UUID, input: CantripHomeDoneWhen.Input,
-                               verdict: Result<CantripHomeDoneWhen.Verdict, Error>, now: Date = Date()) {
+                               verdict: Result<CantripHomeDoneWhen.Verdict, Error>,
+                               preMergeLanding: Bool = false, now: Date = Date()) {
         guard let manager else { return }
         func decide(_ handoff: CantripHomeDelegation) -> CantripHomeDelegation {
             var next = handoff
@@ -1278,6 +1294,8 @@ final class CantripHomeDelegations {
                 next.doneWhenState = state
                 next.doneWhenNote = note
                 next.doneWhenWaiting = waiting
+                next.doneWhenSendBackQueueItemID = nil
+                next.doneWhenSendBackText = nil
                 next.doneWhenHistory = CantripHomeDoneWhen.appending(
                     .init(at: now, state: checkFailed ? CantripHomeDoneWhen.checkFailedState
                               : CantripHomeDoneWhen.label(state, waiting: waiting, issue: issue) ?? state.rawValue,
@@ -1285,28 +1303,26 @@ final class CantripHomeDelegations {
                 recordFinalHandoff(next, now: now)
             }
             switch outcome {
-            case .met: complete(.met, nil)
+            case .met:
+                if preMergeLanding, let child = childStore.record(next.tabID), child.state != .merged {
+                    next.doneWhenPreMergePassed = true
+                    next.doneWhenState = nil
+                    next.status = .running
+                    next.finishedAt = nil
+                    next.latestStatus = "Done in its child tab. Checked against Done when once its commits land on \(child.target)."
+                } else {
+                    complete(.met, nil)
+                }
             case .notMet(let note): complete(.notMet, note)
             case .unchecked(let note): complete(.unchecked, note)
             case .waiting(let waiting, let note): complete(.notMet, note, waiting: waiting)
             case .sendBack(let missing):
-                // A child tab's branch may already be merging, so its gap is reported instead.
-                guard let target, !next.isInChildTab, !target.isStreaming, target.pendingInputs.isEmpty,
-                      !target.hasQueueHoldingActiveWaits else {
+                guard let target, canSendBack(to: next, target: target),
+                      deliverSendBack(&next, to: target, missing: missing, doneWhen: input.doneWhen,
+                                      attempt: sendBacks + 1, issue: issue, gradedBy: gradedBy, now: now) else {
                     complete(.notMet, missing)
                     break
                 }
-                next.doneWhenSendBacks = sendBacks + 1
-                next.doneWhenState = nil
-                next.doneWhenNote = missing
-                next.doneWhenHistory = CantripHomeDoneWhen.appending(
-                    .init(at: now, state: issue?.rawValue ?? CantripHomeDoneWhen.State.notMet.rawValue,
-                          note: CantripHomeDoneWhen.note(missing, gradedBy: gradedBy), recheck: false),
-                    to: next.doneWhenHistory)
-                next.latestStatus = "Sent back: \(missing)"
-                target.submitRemote(CantripHomeDoneWhen.sendBack(missing: missing, doneWhen: input.doneWhen,
-                                                                 attempt: sendBacks + 1), mode: .queue)
-                Log.write("home: handoff \(next.id) sent back to its tab (Done when not met, \(sendBacks + 1) of \(CantripHomeDoneWhen.maximumSendBacks))")
             }
             if let label = CantripHomeDoneWhen.label(next.doneWhenState, waiting: next.doneWhenWaiting) {
                 Log.write("home: handoff \(next.id) Done when \(checkFailed ? CantripHomeDoneWhen.checkFailedState : label)")
@@ -1371,6 +1387,9 @@ final class CantripHomeDelegations {
         if delegation.doneWhenState == .checking { return delegation }
         next.tabTitle = target.title
         let messages = target.messages
+        if let pending = reconcileQueuedSendBack(&next, target: target, now: now, waitsForAnswer: waitsTrailing) {
+            return pending
+        }
         guard let span = span(of: next, in: messages, waitsForAnswer: waitsTrailing) else {
             if next.tabMessageID == nil,
                let item = target.queued.first(where: { $0.id == next.queueItemID || $0.text == next.prompt }) {
@@ -1418,10 +1437,11 @@ final class CantripHomeDelegations {
             }
             : nil
         let interrupted = end == messages.endIndex && endedInError
+        let ownIndices = spanIndices(of: next, in: messages, waitsForAnswer: waitsTrailing)
         let activeWaitStatus = waitsForAnswer && end == messages.endIndex
             ? HomeUpcoming.handoffActiveWaitStatus(
                 for: target,
-                spanRunIDs: Set(messages[span.start..<end].compactMap(\.runID)),
+                spanRunIDs: Set(ownIndices.compactMap { messages[$0].runID }),
                 handoffCreatedAt: delegation.createdAt
             ) : nil
         if outcome == .stopped {
@@ -1466,50 +1486,29 @@ final class CantripHomeDelegations {
     /// the tab ended on carries it into the next. Nil before the prompt reaches the tab.
     nonisolated static func span(of handoff: CantripHomeDelegation, in messages: [ChatMessage],
                      waitsForAnswer: Bool = true) -> (start: Int, segment: Int, end: Int)? {
-        var found: Int?
-        if let id = handoff.tabMessageID {
-            found = messages.firstIndex { $0.id == id }
-        } else {
-            let from = handoff.anchorMessageID
-                .flatMap { id in messages.firstIndex { $0.id == id } }
-                .map { $0 + 1 } ?? 0
-            found = messages.indices.dropFirst(from).first {
-                messages[$0].role == .user
-                    && messages[$0].text.trimmingCharacters(in: .whitespacesAndNewlines) == handoff.prompt
-            }
-        }
-        guard let start = found else { return nil }
-        var segment = start
-        var end = messages.endIndex
-        let resumes = handoff.resumeMessageIDs
-        while true {
-            let runID = messages[segment].runID
-            end = messages.indices.dropFirst(segment + 1).first {
-                messages[$0].role == .user && (runID == nil || messages[$0].runID != runID)
-            } ?? messages.endIndex
-            guard end < messages.endIndex,
-                  resumes.contains(messages[end].id)
-                    || continuesHandoff(after: messages[(segment + 1)..<end], next: messages[end],
-                                        waitsForAnswer: waitsForAnswer)
-            else { break }
-            segment = end
-        }
-        return (start, segment, end)
+        let all = spans(of: handoff, in: messages, waitsForAnswer: waitsForAnswer)
+        guard let first = all.first, let last = all.last else { return nil }
+        return (first.start, last.segment, last.end)
     }
 
     /// A handoff's conversation in its tab after the handed-off prompt: the tab's replies,
     /// questions and the user's answers, without Cantrip's own resume and send-back messages.
     static func conversation(of handoff: CantripHomeDelegation, in messages: [ChatMessage]) -> [ChatMessage] {
-        guard let span = span(of: handoff, in: messages) else { return [] }
-        return messages[(span.start + 1)..<span.end].filter { message in
+        let all = spans(of: handoff, in: messages)
+        guard let first = all.first else { return [] }
+        var indices = IndexSet()
+        for part in all { indices.insert(integersIn: part.start..<part.end) }
+        indices.remove(first.start)
+        return indices.compactMap { index -> ChatMessage? in
+            let message = messages[index]
             let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
             switch message.role {
             case .user:
                 return !text.isEmpty && text != ChatSession.resumePrompt
                     && !text.hasPrefix(CantripHomeDoneWhen.sendBackPrefix)
-                    && !text.hasPrefix(HomeUpcoming.waitWakePrefix)
-            case .assistant, .error: return !text.isEmpty
-            default: return false
+                    && !text.hasPrefix(HomeUpcoming.waitWakePrefix) ? message : nil
+            case .assistant, .error: return !text.isEmpty ? message : nil
+            default: return nil
             }
         }
     }
@@ -1522,13 +1521,21 @@ final class CantripHomeDelegations {
     }
 
     /// Whether the user message `next` continues the same handoff instead of starting new work.
-    private nonisolated static func continuesHandoff(
-        after replies: ArraySlice<ChatMessage>, next: ChatMessage, waitsForAnswer: Bool
+    nonisolated static func continuesHandoff(
+        after replies: ArraySlice<ChatMessage>, next: ChatMessage,
+        handoff: CantripHomeDelegation? = nil, waitsForAnswer: Bool
     ) -> Bool {
         let text = next.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text == ChatSession.resumePrompt || text.hasPrefix(CantripHomeDoneWhen.sendBackPrefix)
+        if text == ChatSession.resumePrompt
             || MainTabGateEngine.isAutoFixPrompt(text)
             || text.hasPrefix(HomeUpcoming.waitWakePrefix) { return true }
+        if text.hasPrefix(CantripHomeDoneWhen.sendBackPrefix) {
+            if let handoff, let criteria = CantripHomeDoneWhen.criteria(in: handoff.prompt) {
+                return text.contains("Done when: \(criteria)")
+                    || (handoff.doneWhenSendBackMessageIDs ?? []).contains(next.id)
+            }
+            return true
+        }
         guard !text.isEmpty, !text.hasPrefix("!"), !text.hasPrefix("/"),
               !text.hasPrefix("(Handed off by"),
               !text.hasPrefix(ChatSession.cantripHomeScheduledTaskPrefix),

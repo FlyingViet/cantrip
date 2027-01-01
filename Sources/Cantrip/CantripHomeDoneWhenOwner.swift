@@ -59,7 +59,7 @@ extension CantripHomeDelegations {
                                           in messages: [ChatMessage], waitsForAnswer: Bool) -> [String]? {
         guard handoff.tabMessageID != nil, let span = span(of: handoff, in: messages, waitsForAnswer: waitsForAnswer)
         else { return nil }
-        var indices = IndexSet(integersIn: span.start..<span.end)
+        var indices = spanIndices(of: handoff, in: messages, waitsForAnswer: waitsForAnswer)
         if let others {
             indices.formUnion(laterIndices(after: span.end, in: messages, of: handoff, others: others,
                                            waitsForAnswer: waitsForAnswer))

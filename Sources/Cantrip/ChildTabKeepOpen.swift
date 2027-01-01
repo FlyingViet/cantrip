@@ -43,11 +43,51 @@ extension ChildTabCoordinator {
         return keepOpenReason(record) == reason
     }
 
-    /// Home's handoffs changed: a child that was open only for one that is met now closes.
+    /// Why a finished repo child pauses landing before merging: its open child tab has an active
+    /// Home handoff whose Done-when check hasn't run/settled yet (so missing in-turn proof can send
+    /// back to the child before Cantrip merges and closes it). Never blocks closed/settled children
+    /// or siblings.
+    func preMergeDoneWhenPauseReason(_ record: ChildTab) -> String? {
+        guard record.state == .finished, record.repoRoot != nil, record.keepOpen == nil, let manager,
+              let childSession = manager.sessions.first(where: { $0.id == record.id }) else { return nil }
+        let delegations = CantripHomeDelegations.shared
+        guard delegations.attachedManager === manager else { return nil }
+        let active = delegations.allHandoffs.first { handoff in
+            handoff.isAgent != true && handoff.isActive && handoff.tabID == record.id
+                && CantripHomeDoneWhen.criteria(in: handoff.prompt) != nil
+        }
+        guard let handoff = active else { return nil }
+        if handoff.doneWhenState == .checking || handoff.doneWhenSendBackQueueItemID != nil {
+            return "Checking Done when before landing"
+        }
+        guard !childSession.isStreaming, childSession.queued.isEmpty else { return nil }
+        if CantripHomeLanding.shouldCheckBeforeLanding(handoff, child: record, target: childSession) {
+            return "Checking Done when before landing"
+        }
+        return nil
+    }
+
+    /// Home's handoffs changed: a child that was open only for one that is met now closes, and a
+    /// child paused for pre-merge Done-when grading resumes landing once its check passes or settles.
     func handoffsChanged() {
         for record in store.records.values where record.state == .finished && record.keepOpen != nil && !isStillKeptOpen(record) {
             let id = record.id
             DispatchQueue.main.async { [weak self] in self?.queueMerge(id) }
+        }
+        for id in Array(preMergeDoneWhenPaused) {
+            guard let record = store.record(id), record.state == .finished else {
+                preMergeDoneWhenPaused.remove(id)
+                continue
+            }
+            if let session = manager?.sessions.first(where: { $0.id == id }),
+               session.isStreaming || !session.queued.isEmpty {
+                preMergeDoneWhenPaused.remove(id)
+                continue
+            }
+            if preMergeDoneWhenPauseReason(record) == nil {
+                preMergeDoneWhenPaused.remove(id)
+                DispatchQueue.main.async { [weak self] in self?.queueMerge(id) }
+            }
         }
     }
 

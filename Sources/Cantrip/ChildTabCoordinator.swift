@@ -32,6 +32,7 @@ final class ChildTabCoordinator {
     private var parentModeSubscriptions: [UUID: AnyCancellable] = [:]
     private var turnStatus: [UUID: String] = [:]
     var pendingMerges: [(id: UUID, option: String?)] = []
+    var preMergeDoneWhenPaused: Set<UUID> = []
     var mergeRunning = false
     /// The parent whose checkout the running merge writes to.
     var mergingParent: UUID?
@@ -523,7 +524,8 @@ final class ChildTabCoordinator {
 
     private func hasMergeWork(for parentID: UUID) -> Bool {
         store.children(of: parentID).contains {
-            $0.state == .finished || ($0.state == .merging && $0.resolveRequested)
+            ($0.state == .finished && preMergeDoneWhenPauseReason($0) == nil)
+                || ($0.state == .merging && $0.resolveRequested)
         }
     }
 
@@ -532,6 +534,11 @@ final class ChildTabCoordinator {
     func queueMerge(_ id: UUID, option: String? = nil) {
         if option == nil, landingLine.active.contains(id) { return }
         if option == nil, let record = store.record(id), isStillKeptOpen(record) { return scheduleWaitingRetry() }
+        if option == nil, let record = store.record(id), preMergeDoneWhenPauseReason(record) != nil {
+            preMergeDoneWhenPaused.insert(id)
+            DispatchQueue.main.async { CantripHomeDelegations.shared.refresh() }
+            return scheduleWaitingRetry()
+        }
         if let index = pendingMerges.firstIndex(where: { $0.id == id }) {
             pendingMerges[index].option = option ?? pendingMerges[index].option
         } else {
@@ -561,8 +568,13 @@ final class ChildTabCoordinator {
         guard !mergeRunning else { return }
         guard let index = pendingMerges.firstIndex(where: { entry in
             guard let record = store.record(entry.id) else { return true }
+            if entry.option == nil, preMergeDoneWhenPauseReason(record) != nil {
+                preMergeDoneWhenPaused.insert(record.id)
+                DispatchQueue.main.async { CantripHomeDelegations.shared.refresh() }
+                return false
+            }
             let parentBusy = self.parent(of: record)?.isStreaming ?? false
-            let childBusy = manager?.sessions.first { $0.id == record.id }?.isStreaming ?? false
+            let childBusy = manager?.sessions.first { $0.id == record.id }.map { $0.isStreaming || !$0.queued.isEmpty } ?? false
             return !(parentBusy && !mayMergeWhileBusy(record, option: entry.option)) && !childBusy
         }) else { return }
         let entry = pendingMerges.remove(at: index)

@@ -237,8 +237,9 @@ extension CantripHomeDelegations {
         guard start < messages.endIndex else { return IndexSet() }
         var included = IndexSet(integersIn: start..<messages.endIndex)
         for other in others where other.id != handoff.id && other.tabID == (tabID ?? handoff.tabID) {
-            guard let range = span(of: other, in: messages, waitsForAnswer: waitsForAnswer), range.start >= start else { continue }
-            included.remove(integersIn: range.start..<range.end)
+            for range in spans(of: other, in: messages, waitsForAnswer: waitsForAnswer) where range.end > start {
+                included.remove(integersIn: max(range.start, start)..<range.end)
+            }
         }
         return included
     }

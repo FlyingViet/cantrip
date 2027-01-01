@@ -1027,7 +1027,8 @@ extension ChildTabCoordinator {
                   pendingOptionByID[candidate.id] == nil,
                   train.expected[candidate.id] == nil,
                   !isStillKeptOpen(candidate),
-                  manager?.sessions.first(where: { $0.id == candidate.id })?.isStreaming != true else { return }
+                  preMergeDoneWhenPauseReason(candidate) == nil,
+                  manager?.sessions.first(where: { $0.id == candidate.id }).map({ !$0.isStreaming && $0.queued.isEmpty }) ?? true else { return }
             if let lowerID = candidate.stackedOnID {
                 let lowerState = store.record(lowerID)?.state
                 let lowerSettled = lowerState == .merged || lowerState == .noChanges
