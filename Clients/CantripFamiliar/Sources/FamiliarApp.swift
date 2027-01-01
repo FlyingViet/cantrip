@@ -5,23 +5,9 @@ struct FamiliarApp: App {
     @UIApplicationDelegateAdaptor(AgentGatewayAppDelegate.self) private var appDelegate
     @ObservedObject private var notifications = CantripNotifications.shared
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var env = HermesEnv()
-    @StateObject private var store = FamiliarStore()
-
-    #if DEBUG
-    @State private var remoteModel = CantripRemoteModel(
-        liveStatus: .shared,
-        savedCopy: .onDevice(),
-        outboxStore: .shared,
-        authorizeSensitiveAction: CantripUITestFixtures.authorizeSensitiveAction
-    )
-    #else
-    @State private var remoteModel = CantripRemoteModel(
-        liveStatus: .shared,
-        savedCopy: .onDevice(),
-        outboxStore: .shared
-    )
-    #endif
+    @StateObject private var env = FamiliarAppServices.shared.env
+    @StateObject private var store = FamiliarAppServices.shared.store
+    @State private var remoteModel = FamiliarAppServices.shared.remoteModel
 
     var body: some Scene {
         WindowGroup {

@@ -40,9 +40,14 @@ struct FamiliarVoiceView: View {
             speakLatestReplyIfNew()
         }
         // Hands are busy while a recipe or a timer is up: the screen stays on for the call.
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            FamiliarAppServices.shared.onYieldPhoneVoice = { cleanupAndClose() }
+        }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            FamiliarAppServices.shared.onYieldPhoneVoice = nil
+            FamiliarAppServices.shared.releaseVoice(for: .phone)
             FamiliarTimers.shared.onChange = {}
             FamiliarTimers.shared.onFinish = { _ in }
             duplex.stop()
@@ -55,6 +60,7 @@ struct FamiliarVoiceView: View {
     }
 
     private func begin() async {
+        FamiliarAppServices.shared.claimVoice(for: .phone)
         configureFallbackCallbacks()
         if store.activeAgentID != nil {
             activateOnDeviceFallback()

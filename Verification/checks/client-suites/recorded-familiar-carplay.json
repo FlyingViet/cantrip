@@ -1,0 +1,9 @@
+{
+ "id": "recorded-familiar-carplay",
+ "what": "Familiar's CarPlay Voice-Based Conversational scene, state machine, audio lifecycle, 3-level stack cap, driving-safe copy and places pins",
+ "needs": {
+  "familiar-tests": [
+   "FamiliarCarPlayTests"
+  ]
+ }
+}

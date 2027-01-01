@@ -1,0 +1,6 @@
+{
+ "id": "contract-familiar-carplay-scene-and-voice",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "CarPlay scene manifest, active voice-based conversation entitlement, voice-first duplex config, off-voice recording pause, deferred askByVoice, cancellation gating, labeled redaction, and 3-level stack ceiling stay wired in Familiar"
+}

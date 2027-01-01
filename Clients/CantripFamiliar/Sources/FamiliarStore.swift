@@ -112,16 +112,33 @@ final class FamiliarStore: ObservableObject {
         loadApprovals()
     }
 
-    func attach(to remote: CantripRemoteModel) {
-        guard self.remote !== remote else { return }
+    var isPolling: Bool {
+        pollTask != nil && !(pollTask?.isCancelled ?? true)
+    }
+
+    func attach(to remote: CantripRemoteModel, startPolling shouldPoll: Bool = true) {
+        if self.remote === remote {
+            if shouldPoll && !isPolling {
+                startPolling()
+            }
+            return
+        }
         self.remote = remote
         loadApprovals()
         // Each transcript change may finish an approved suggestion's reply.
         transcriptObserver = remote.$selectedSession
             .receive(on: RunLoop.main)
             .sink { [weak self] session in self?.resolveApprovals(session: session) }
-        startPolling()
+        if shouldPoll {
+            startPolling()
+        }
     }
+
+    #if DEBUG
+    func setDashboardTasksForTesting(_ tasks: [CantripHomeTask]?) {
+        dashboardTasks = tasks
+    }
+    #endif
 
     func stopPolling() {
         pollTask?.cancel()

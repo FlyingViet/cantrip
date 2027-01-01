@@ -98,6 +98,15 @@ targets:
           - CFBundleURLName: com.itzhoang.cantrip.familiar.links
             CFBundleURLSchemes:
               - cantripfamiliar
+        # Phone window stays SwiftUI-managed; CarPlay Voice-Based Conversational scene is declared here.
+        # Backed by com.apple.developer.carplay-voice-based-conversation in Sources/Familiar.entitlements.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneClassName: CPTemplateApplicationScene
+                UISceneConfigurationName: FamiliarCarPlay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).FamiliarCarPlaySceneDelegate
     dependencies:
       - package: MarkdownUI
       - package: Qwen3TTS

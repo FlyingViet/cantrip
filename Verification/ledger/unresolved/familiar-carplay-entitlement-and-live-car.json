@@ -1,0 +1,8 @@
+{
+ "id": "familiar-carplay-entitlement-and-live-car",
+ "entry": "familiar-carplay-voice",
+ "kind": "external wait",
+ "summary": "Live CarPlay Simulator over USB and real-vehicle audio/template verification on the installed build are pending.",
+ "evidence": "2026-12-31: com.apple.developer.carplay-voice-based-conversation is approved, enabled in Sources/Familiar.entitlements, and verified inside the signed Release IPA + embedded provisioning profile. Unit tests, arm64 stack audit, and Release launch checks pass on iPhone and iPhone Duo simulators without CarPlay Simulator.app.",
+ "closes_when": "The signed CarPlay build is installed on a physical iPhone and passes live voice conversation, mic pause off-root, and template navigation on CarPlay Simulator.app over USB or in a real vehicle."
+}

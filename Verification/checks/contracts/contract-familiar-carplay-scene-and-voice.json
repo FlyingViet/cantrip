@@ -1,0 +1,52 @@
+{
+ "id": "contract-familiar-carplay-scene-and-voice",
+ "summary": "Familiar declares CPTemplateApplicationSceneSessionRoleApplication for FamiliarCarPlaySceneDelegate with UIApplicationSupportsMultipleScenes, enables com.apple.developer.carplay-voice-based-conversation in Familiar.entitlements, keeps CarPlay voice displays off, pauses recording off the voice root, defers askByVoice until root didAppear, gates cancellation before audioEngine.start, redacts labeled codes, and caps stack depth at 3",
+ "clauses": [
+  {
+   "file": "Clients/CantripFamiliar/project.yml",
+   "snippets": [
+    "UIApplicationSupportsMultipleScenes: true",
+    "CPTemplateApplicationSceneSessionRoleApplication:",
+    "UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).FamiliarCarPlaySceneDelegate",
+    "CODE_SIGN_ENTITLEMENTS: Sources/Familiar.entitlements"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/Familiar.entitlements",
+   "snippets": [
+    "com.apple.developer.carplay-voice-based-conversation"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarCarPlayCopy.swift",
+   "snippets": [
+    "redactLabeledCodes(in:",
+    "aggregateDashboardDetail(for:"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarStore.swift",
+   "snippets": [
+    "if shouldPoll && !isPolling {"
+   ]
+  },
+  {
+   "file": "Clients/CantripFamiliar/Sources/FamiliarCarPlayCoordinator.swift",
+   "snippets": [
+    "self.duplex.onScreenEvent = nil",
+    "installCancellationGates(for: generation)",
+    "pendingAutoStartOnRootPresent = (initialState != .unavailable)",
+    "pendingVoicePromptOnRootAppear = cleaned",
+    "guard interface.templates.count < Self.maxTemplateDepth else { return false }",
+    "pauseRecordingForChildTemplate()",
+    "pausedForChildTemplate = true",
+    "voiceDriver.setMuted(true)"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripFamiliar/Sources/FamiliarCarPlayCoordinator.swift",
+  "old": "guard interface.templates.count < Self.maxTemplateDepth else { return false }",
+  "new": "guard interface.templates.count < 99 else { return false }"
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "id": "recorded-familiar-carplay",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "Familiar's CarPlay Voice-Based Conversational scene, state machine, audio teardown, off-voice mic pause, 3-level stack cap and driving-safe copy: a finished pass of familiar-tests for these very client sources"
+}

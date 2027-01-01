@@ -1,0 +1,18 @@
+{
+ "id": "familiar-carplay-voice",
+ "title": "Familiar supports CarPlay Voice-Based Conversational (iOS 26.4+): launches straight into CPVoiceControlTemplate with <=5 states, <=2 action/bar buttons, strict audio teardown, off-voice mic pause, <=3 template depth, verified places pins, and driving-safe copy backed by com.apple.developer.carplay-voice-based-conversation (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2026-12-31: Apple granted com.apple.developer.carplay-voice-based-conversation and it is enabled in Sources/Familiar.entitlements and the regenerated signed profile. FamiliarCarPlayTests runs in familiar-suite on the leased iPhone simulator, proving scene manifest resolution, UIApplicationSupportsMultipleScenes, active entitlements, root CPVoiceControlTemplate bounds, presentation-gated voice startup, post-presentation state transitions, End/background/disconnect/cancelled-start audio teardown, pre-push and templateWillAppear off-voice recording pause, deferred askByVoice, strict 3-level stack ceiling, Guideline 2 & 6 copy/labeled redaction, place pin extraction, light/dark display-ready artwork, and exclusive phone/CarPlay voice handoff. Live CarPlay Simulator.app over USB and real-vehicle testing await physical iPhone + car verification."
+ },
+ "obligations": [
+  "contract-familiar-carplay-scene-and-voice",
+  "recorded-familiar-carplay"
+ ]
+}
