@@ -89,7 +89,8 @@ extension ChatSession {
                     constraints: proposal.constraints ?? [],
                     doneWhen: proposal.doneWhen,
                     provedLater: proposal.provedLater ?? [],
-                    dependsOn: resolvedDep.text
+                    dependsOn: resolvedDep.text,
+                    childTab: proposal.childTab == true
                 )
                 if lintBlocking,
                    let problem = CantripHomeProtocol.promptProblems(brief.core, minimumLength: 40).first {
@@ -197,7 +198,8 @@ extension ChatSession {
     private func childTabNotice(_ handoff: CantripHomeDelegation) -> String {
         switch CantripHomeDelegations.shared.startInChildTab(handoff.id) {
         case .starting(let child):
-            return "Started **\(handoff.summary)** in a new child tab of **\(handoff.tabTitle)**: “\(child.title)” (\(child.id.uuidString))."
+            let stacked = child.stackedOnTitle.map { " (stacked on **\($0)**)" } ?? ""
+            return "Started **\(handoff.summary)** in a new child tab of **\(handoff.tabTitle)**\(stacked): “\(child.title)” (\(child.id.uuidString))."
         case .refused(let reason):
             return "Kept **\(handoff.summary)** queued in **\(handoff.tabTitle)**, not in a child tab: \(reason)"
         case .notQueued(let reason):

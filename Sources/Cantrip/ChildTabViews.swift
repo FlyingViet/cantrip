@@ -48,34 +48,50 @@ struct ChildTabCard: View {
         withAnimation(.easeOut(duration: 0.15)) { expanded = next }
     }
 
+    private var headerPills: some View {
+        HStack(spacing: 6) {
+            Label("Child tab · \(record.title)", systemImage: "arrow.triangle.branch")
+                .foregroundStyle(ChildTabColors.lane)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(ChildTabColors.lane.opacity(0.13), in: Capsule())
+            if let stacked = record.stackedLabel {
+                Text(verbatim: stacked)
+                    .foregroundStyle(ChildTabColors.lane)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(ChildTabColors.lane.opacity(0.09), in: Capsule())
+            }
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.uturn.left")
+                Text(verbatim: firstLine).lineLimit(1).truncationMode(.tail)
+                Image(systemName: "chevron.down")
+                    .rotationEffect(.degrees(expanded ? 180 : 0))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(.quaternary, in: Capsule())
+        }
+        .font(.caption.weight(.semibold))
+        .contentShape(Rectangle())
+    }
+
+    private var headerAccessibilityLabel: String {
+        let stacked = record.stackedLabel.map { ", \($0)" } ?? ""
+        return "Child tab \(record.title)\(stacked): \(firstLine)"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Button {
                 toggleConversation()
             } label: {
-                HStack(spacing: 6) {
-                    Label("Child tab · \(record.title)", systemImage: "arrow.triangle.branch")
-                        .foregroundStyle(ChildTabColors.lane)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(ChildTabColors.lane.opacity(0.13), in: Capsule())
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.uturn.left")
-                        Text(verbatim: firstLine).lineLimit(1).truncationMode(.tail)
-                        Image(systemName: "chevron.down")
-                            .rotationEffect(.degrees(expanded ? 180 : 0))
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(.quaternary, in: Capsule())
-                }
-                .font(.caption.weight(.semibold))
-                .contentShape(Rectangle())
+                headerPills
             }
             .buttonStyle(.plain)
             .help(expanded ? "Hide the full conversation" : "Show the full conversation and generated images")
-            .accessibilityLabel("Child tab \(record.title): \(firstLine)")
+            .accessibilityLabel(headerAccessibilityLabel)
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             .accessibilityHint("Shows the full conversation and generated images")
             if expanded { thread }
@@ -86,6 +102,7 @@ struct ChildTabCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if record.state == .conflict { question }
+            if record.stackedBaseLost == true, !record.state.isSettled { stackedLostQuestion }
             HStack(spacing: 10) {
                 statusChip
                 if isOpen {
@@ -277,8 +294,36 @@ struct ChildTabCard: View {
             .filter { record.actions.contains($0.0) }
     }
 
+    private var stackedLostQuestion: some View {
+        let base = record.target
+        let why = record.stackedBaseLostReason ?? "Its lower child tab didn't land"
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Stacked child needs your choice")
+                .font(.callout.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            Text("\(why). Move **\(record.title)** onto `\(base)` or discard it?")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                if record.actions.contains("moveToBase") {
+                    Button("Move onto \(base)") { action("moveToBase", record) }
+                        .buttonStyle(.borderedProminent)
+                }
+                if record.actions.contains("discard") {
+                    Button("Discard") { action("discard", record) }
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
+        .accessibilityElement(children: .contain)
+    }
+
     /// Run in This Tab Instead while it works; Try Again, Merge Its Work and Discard once it stopped.
     private var extraActions: [(String, String)] {
+        if record.stackedBaseLost == true, !record.state.isSettled { return [] }
         if record.state.isRunning {
             return record.actions.contains("requeue") ? [("requeue", "Run in This Tab Instead")] : []
         }
@@ -325,6 +370,7 @@ struct ChildTabBanner: View {
                 .foregroundStyle(ChildTabColors.lane)
                 .accessibilityHidden(true)
             Text(verbatim: "Child tab of \(record.parentTitle)"
+                 + (record.stackedLabel.map { " · \($0)" } ?? "")
                  + (record.branch.map { " · \($0) → \(record.target)" } ?? "")
                  + " · \(record.statusLine)")
                 .foregroundStyle(.secondary)

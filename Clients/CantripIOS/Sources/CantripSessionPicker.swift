@@ -148,7 +148,8 @@ struct CantripSessionPicker: View {
             : session.isWaitingOnWait ? "\(session.title), Waiting"
             : session.title
         guard let child = session.child, session.isChildTab else { return title }
-        return "\(title), child tab of \(child.parentTitle.isEmpty ? "another tab" : child.parentTitle)"
+        let stacked = CantripChildTabText.stackedLabel(child.stackedOnTitle).map { ", \($0)" } ?? ""
+        return "\(title), child tab of \(child.parentTitle.isEmpty ? "another tab" : child.parentTitle)\(stacked)"
     }
 
     static func menuTitle(for session: CantripRemoteSession) -> String {

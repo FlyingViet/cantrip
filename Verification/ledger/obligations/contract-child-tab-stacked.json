@@ -1,0 +1,6 @@
+{
+ "id": "contract-child-tab-stacked",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "ChildTabCoordinator enforces handleStackMergeHold before merging, and ChildTabStack uses git rebase --onto with rollback on failure and holds upper children with stackedBaseLost when a lower child is lost"
+}

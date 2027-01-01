@@ -1,0 +1,6 @@
+{
+ "id": "suite-child-tab-stacked",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ChildTabStackedXCTests: on throwaway repositories with bare origin.git, proves B starts stacked on unfinished A with A's files while diff/numstat show only B's own changes; lower commits restack B keeping commits and uncommitted work intact; restack conflicts leave B unchanged and report to B's tab; discarding or failing A holds B in WaitingPrompts asking Move onto base or Discard; B never lands before A and both land in order through ChildTabLandingLine; dependsOn without a child tab stays queued; stack depth caps at 3; Home protocol text and schema describe stacked child tabs"
+}

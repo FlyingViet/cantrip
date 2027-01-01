@@ -117,6 +117,10 @@ enum ChildTabLandingLine {
 
         for entry in entries {
             let record = entry.record
+            // 0. Explicit stacked-child relationship (`B` stacked on `A` must always land behind `A`).
+            if let lowerID = record.stackedOnID {
+                addEdge(from: lowerID, to: record.id)
+            }
             // 1. Explicit `ChildTab.dependsOn` UUIDs (child tab IDs or handoff IDs).
             for dep in record.dependsOn ?? [] {
                 if idSet.contains(dep) {
@@ -276,10 +280,33 @@ enum ChildTabLandingLine {
         report.base = initialTargetTip
 
         // 2. Per-child preflight and hold filtering. Held children keep their place while the rest land.
+        let planIDs = Set(ordered.map(\.record.id))
         var surviving: [Candidate] = []
+        var excludedIDs: Set<UUID> = []
         var claimedProtectedPaths: Set<String> = []
         for entry in ordered {
             var record = entry.record
+            if record.stackedBaseLost == true {
+                excludedIDs.insert(record.id)
+                report.heldIDs.append(record.id)
+                recordOutcome(record, from: entry)
+                continue
+            }
+            if let conflicts = record.restackConflictFiles, !conflicts.isEmpty {
+                excludedIDs.insert(record.id)
+                report.heldIDs.append(record.id)
+                recordOutcome(record, from: entry)
+                continue
+            }
+            if let lowerID = record.stackedOnID, excludedIDs.contains(lowerID) {
+                record.state = .finished
+                record.note = "Waiting: stacked on “\(record.stackedOnTitle ?? "lower child")”, which is waiting to land."
+                record.heldSignature = nil
+                excludedIDs.insert(record.id)
+                report.heldIDs.append(record.id)
+                recordOutcome(record, from: entry)
+                continue
+            }
             guard let branch = record.branch, let base = record.baseCommit else {
                 settled[record.id] = ChildTabMerge.nothingToMerge(record)
                 continue
@@ -288,18 +315,23 @@ enum ChildTabLandingLine {
                 record.state = .finished
                 record.note = "Waiting: a git command is running in the child tab's checkout. \(ChildTabMerge.retryNote)"
                 record.heldSignature = nil
+                excludedIDs.insert(record.id)
                 report.heldIDs.append(record.id)
                 recordOutcome(record, from: entry)
                 continue
             }
             if let stopped = ChildTabMerge.remotePreflight(record, repo: repo, branch: branch, base: base) {
                 if stopped.state == .finished || stopped.state == .unmerged {
+                    excludedIDs.insert(record.id)
                     report.heldIDs.append(record.id)
                 }
                 recordOutcome(stopped, from: entry)
                 continue
             }
-            guard let worktree = record.worktree, let origTip = ChildTabGit.commit(worktree, branch) else { continue }
+            guard let worktree = record.worktree, let origTip = ChildTabGit.commit(worktree, branch) else {
+                excludedIDs.insert(record.id)
+                continue
+            }
             record.files = ChildTabGit.numstat(repo: worktree, base: base, branch: branch)
             if ChildTabGit.isLanded(repo: worktree, branch: branch, in: target.trackingRef) {
                 let landedCommit = ChildTabGit.isAncestor(worktree, branch, of: target.trackingRef)
@@ -311,13 +343,18 @@ enum ChildTabLandingLine {
             }
             let failSig = ChildTabMerge.preMergeCheckSignature(tip: origTip)
             if entry.quiet, record.heldSignature == failSig {
+                excludedIDs.insert(record.id)
                 report.heldIDs.append(record.id)
                 unchangedIDs.insert(record.id)
                 continue
             }
             if ChildTabMerge.preMergeCheckEnabled && ChildTabMerge.preMergeCheckOverride == nil {
-                let childBase = ChildTabGit.run(worktree, ["merge-base", initialTargetTip, origTip], timeout: 30)?
-                    .output.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? base
+                // Stacked children check only their own base..tip range so a lower child's approved
+                // protected-file edit doesn't hold the upper child.
+                let childBase = record.stackedOnID != nil
+                    ? base
+                    : (ChildTabGit.run(worktree, ["merge-base", initialTargetTip, origTip], timeout: 30)?
+                        .output.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? base)
                 if let hold = ProtectedFileApproval.hold(in: worktree, base: childBase, tab: record.id) {
                     switch hold {
                     case .deferred(let label, let detail):
@@ -334,6 +371,7 @@ enum ChildTabLandingLine {
                     case .passed, .skipped:
                         break
                     }
+                    excludedIDs.insert(record.id)
                     report.heldIDs.append(record.id)
                     recordOutcome(record, from: entry)
                     continue
@@ -358,6 +396,7 @@ enum ChildTabLandingLine {
                     record.lastGateDiagnostic = detail
                     record.note = "Waiting: pre-merge check (\(GatesApproval.label)) failed: \(detail)."
                     record.heldSignature = failSig
+                    excludedIDs.insert(record.id)
                     report.heldIDs.append(record.id)
                     recordOutcome(record, from: entry)
                     continue
@@ -378,6 +417,7 @@ enum ChildTabLandingLine {
                         record.note = "Waiting: pre-merge check (\(GatesApproval.label)) failed: \(detail)."
                         record.heldSignature = failSig
                     }
+                    excludedIDs.insert(record.id)
                     report.heldIDs.append(record.id)
                     recordOutcome(record, from: entry)
                     continue
@@ -391,6 +431,7 @@ enum ChildTabLandingLine {
                     record.state = .finished
                     record.note = "Waiting: another child in this landing line also changes \(names); this one lands next."
                     record.heldSignature = nil
+                    excludedIDs.insert(record.id)
                     report.heldIDs.append(record.id)
                     arrival.retryImmediately.append(record.id)
                     recordOutcome(record, from: entry)
@@ -469,6 +510,20 @@ enum ChildTabLandingLine {
         func applyCandidate(_ candidate: Candidate, onto stacked: inout [StackedChild], targetTip: String,
                             pendingConflicts: inout [PendingConflict]) {
             guard let before = head() else { return }
+            // Never stack an upper child without its lower child on board (or already landed).
+            if let lowerID = candidate.entry.record.stackedOnID,
+               planIDs.contains(lowerID),
+               !stacked.contains(where: { $0.candidate.entry.record.id == lowerID }),
+               settled[lowerID]?.state != .merged {
+                var r = candidate.entry.record
+                r.state = .finished
+                r.note = "Waiting: stacked on “\(r.stackedOnTitle ?? "lower child")”, which didn't stack cleanly."
+                r.heldSignature = nil
+                surviving.removeAll { $0.entry.record.id == r.id }
+                report.heldIDs.append(r.id)
+                recordOutcome(r, from: candidate.entry)
+                return
+            }
             guard let tip = ChildTabGit.commit(repo, "refs/heads/\(candidate.branch)") else {
                 var r = candidate.entry.record
                 r.state = .unmerged
@@ -491,7 +546,17 @@ enum ChildTabLandingLine {
                 }
                 return
             }
-            let unlanded = ChildTabGit.unlandedCommits(repo: checkout, onto: before, branch: tip)
+            var unlanded = ChildTabGit.unlandedCommits(repo: checkout, onto: before, branch: tip)
+            if let lowerID = candidate.entry.record.stackedOnID,
+               stacked.contains(where: { $0.candidate.entry.record.id == lowerID }),
+               let ownBase = candidate.entry.record.baseCommit,
+               ChildTabGit.isAncestor(checkout, ownBase, of: tip),
+               let ownList = git(["rev-list", "--reverse", "--no-merges", "\(ownBase)..\(tip)"], timeout: 30),
+               ownList.succeeded {
+                let ownSet = Set(ownList.output.split(separator: "\n").map(String.init))
+                let filtered = unlanded.filter { ownSet.contains($0) }
+                if !filtered.isEmpty || ownSet.isEmpty { unlanded = filtered }
+            }
             if unlanded.isEmpty {
                 stacked.append(StackedChild(candidate: candidate, beforeHead: before, head: before, commits: [], files: candidate.entry.record.files))
                 return
@@ -748,6 +813,32 @@ enum ChildTabLandingLine {
                     markFailed(bad, verdict: culpritVerdict)
                     surviving.removeAll { $0.entry.record.id == bad.candidate.entry.record.id }
 
+                    // Any child stacked on `bad` (directly or transitively) cannot land ahead of it:
+                    // hold it waiting on `bad` while unrelated siblings continue and land.
+                    var blockedByBad: Set<UUID> = [bad.candidate.entry.record.id]
+                    var grew = true
+                    while grew {
+                        grew = false
+                        for item in stacked[(badIndex + 1)...] {
+                            let id = item.candidate.entry.record.id
+                            if !blockedByBad.contains(id), let lower = item.candidate.entry.record.stackedOnID,
+                               blockedByBad.contains(lower) {
+                                blockedByBad.insert(id)
+                                grew = true
+                            }
+                        }
+                    }
+                    blockedByBad.remove(bad.candidate.entry.record.id)
+                    for item in stacked[(badIndex + 1)...] where blockedByBad.contains(item.candidate.entry.record.id) {
+                        var r = item.candidate.entry.record
+                        r.state = .finished
+                        r.note = "Waiting: stacked on “\(bad.candidate.entry.record.title)”, which failed pre-merge checks."
+                        r.heldSignature = nil
+                        surviving.removeAll { $0.entry.record.id == r.id }
+                        report.heldIDs.append(r.id)
+                        recordOutcome(r, from: item.candidate.entry)
+                    }
+
                     let keepPrefix = Array(stacked[..<badIndex])
                     let keptIDs = Set(keepPrefix.map(\.candidate.entry.record.id))
                     let droppedID = bad.candidate.entry.record.id
@@ -762,6 +853,7 @@ enum ChildTabLandingLine {
                     // that had only conflicted with the dropped failing child.
                     let retryIDs = Set(stacked[(badIndex + 1)...].map(\.candidate.entry.record.id))
                         .union(pendingConflicts.map(\.candidate.entry.record.id))
+                        .subtracting(blockedByBad)
                     let tailCandidates = roundCandidates.filter {
                         let id = $0.entry.record.id
                         return id != droppedID && !keptIDs.contains(id) && retryIDs.contains(id)
@@ -922,24 +1014,33 @@ extension ChildTabCoordinator {
         var entries: [ChildTabLandingLine.Entry] = [ChildTabLandingLine.Entry(record: lead, quiet: retrying)]
         var seen: Set<UUID> = [lead.id]
 
-        func consider(_ candidate: ChildTab, explicitlyQueued: Bool) {
+        func consider(_ candidate: ChildTab, explicitlyQueued: Bool, allowStackedWaiting: Bool = false) {
             guard !seen.contains(candidate.id),
                   candidate.repoRoot == repo,
                   candidate.remote == remote,
                   candidate.baseBranch == baseBranch,
                   candidate.branch != nil,
+                  candidate.stackedBaseLost != true,
+                  (candidate.restackConflictFiles?.isEmpty ?? true),
                   !candidate.resolveRequested,
                   candidate.state == .finished || candidate.state == .merging,
                   pendingOptionByID[candidate.id] == nil,
                   train.expected[candidate.id] == nil,
                   !isStillKeptOpen(candidate),
                   manager?.sessions.first(where: { $0.id == candidate.id })?.isStreaming != true else { return }
+            if let lowerID = candidate.stackedOnID {
+                let lowerState = store.record(lowerID)?.state
+                let lowerSettled = lowerState == .merged || lowerState == .noChanges
+                if !lowerSettled, !seen.contains(lowerID) { return }
+            }
             let quiet = Self.isWaiting(candidate)
+            let waitingOnStack = allowStackedWaiting && candidate.stackedOnID.map { seen.contains($0) } == true
+                && candidate.note?.hasPrefix("Waiting: stacked on ") == true
             // Don't pull an already-waiting (e.g. approval-held or previously-failed) child that
             // isn't queued for retry into the line just to inflate a single fresh child into a stack.
-            if quiet, !explicitlyQueued { return }
+            if quiet, !explicitlyQueued, !waitingOnStack { return }
             seen.insert(candidate.id)
-            entries.append(ChildTabLandingLine.Entry(record: candidate, quiet: quiet))
+            entries.append(ChildTabLandingLine.Entry(record: candidate, quiet: quiet && !waitingOnStack))
         }
 
         // Pull matching queued siblings first, then any other freshly-finished siblings in the store
@@ -949,6 +1050,16 @@ extension ChildTabCoordinator {
         }
         for candidate in store.records.values {
             consider(candidate, explicitlyQueued: false)
+        }
+        // Pull in finished upper children that were waiting solely for a lower child now in `seen`
+        // (fixed-point so depth-3 stacks A -> B -> C board together in one pass).
+        var added = true
+        while added {
+            let beforeCount = entries.count
+            for candidate in store.records.values where candidate.stackedOnID != nil {
+                consider(candidate, explicitlyQueued: false, allowStackedWaiting: true)
+            }
+            added = entries.count > beforeCount
         }
 
         // A single finished child lands via the existing single-child path untouched.

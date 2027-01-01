@@ -103,9 +103,29 @@ struct ChildTab: Codable, Equatable, Identifiable {
     var train: ChildTabTrainStatus?
     /// Explicit upstream child-tab (or handoff) IDs that must land ahead of this child in a landing line.
     var dependsOn: [UUID]?
+    /// Lower child tab this child is stacked on (nil when branching directly from main/parent branch).
+    var stackedOnID: UUID?
+    /// Lower child tab's title, shown as "stacked on <title>" across clients.
+    var stackedOnTitle: String?
+    /// Lower child tab's git branch name, used to restack when the lower child gets new commits or rebases.
+    var stackedOnBranch: String?
+    /// True when the lower child was discarded or failed for good: holds this child and asks the user
+    /// whether to move it onto the base branch or discard it (never decided silently).
+    var stackedBaseLost: Bool?
+    /// Plain-English description of why the lower child didn't land.
+    var stackedBaseLostReason: String?
+    /// Conflicting paths from a failed automatic restack (the child's branch/worktree stays unchanged).
+    var restackConflictFiles: [String]?
     let createdAt: Date
     var updatedAt: Date
     var finishedAt: Date?
+
+    var isStacked: Bool { stackedOnID != nil }
+    /// Compact client label ("stacked on <lower title>"), or nil when unstacked.
+    var stackedLabel: String? {
+        guard let title = stackedOnTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return nil }
+        return "stacked on \(title)"
+    }
 
     var added: Int { files.reduce(0) { $0 + $1.added } }
     var removed: Int { files.reduce(0) { $0 + $1.removed } }
@@ -120,6 +140,7 @@ struct ChildTab: Codable, Equatable, Identifiable {
 
     /// What the card offers in this state (`POST …/children/{id}/{action}`).
     var actions: [String] {
+        if stackedBaseLost == true, !state.isSettled { return ["moveToBase", "discard", "open"] }
         if checksRunning != nil, state == .finished || state == .merging { return ["open"] }
         switch state {
         case .working, .needsInput: return ["open", "requeue", "discard"]
@@ -143,6 +164,10 @@ struct ChildTab: Codable, Equatable, Identifiable {
     var statusLine: String {
         let base = target
         let pushes = remote != nil
+        if stackedBaseLost == true, !state.isSettled {
+            let why = stackedBaseLostReason ?? "lower child tab didn't land"
+            return "Held · \(why) — move onto \(base) or discard?"
+        }
         if let checksRunning, state == .finished || state == .merging { return checksRunning }
         switch state {
         case .working: return note ?? "Working"
@@ -292,6 +317,14 @@ struct ChildTab: Codable, Equatable, Identifiable {
         result["branch"] = branch
         result["baseBranch"] = targetBranch
         result["remote"] = remote
+        result["stackedOnID"] = stackedOnID?.uuidString
+        result["stackedOnTitle"] = stackedOnTitle
+        result["stackedOnBranch"] = stackedOnBranch
+        if stackedBaseLost == true { result["stackedBaseLost"] = true }
+        result["stackedBaseLostReason"] = stackedBaseLostReason
+        if let restackConflictFiles, !restackConflictFiles.isEmpty {
+            result["restackConflictFiles"] = restackConflictFiles
+        }
         result["mergeCommit"] = mergeCommit.map { String($0.prefix(9)) }
         result["conflictExcerpt"] = conflictExcerpt
         // While gates run, the failure a retry replaces isn't shown.
@@ -332,6 +365,8 @@ enum HomeChildTabRequest: Equatable {
     struct Child: Equatable {
         let id: UUID
         let title: String
+        var stackedOnID: UUID? = nil
+        var stackedOnTitle: String? = nil
     }
     /// Its child tab is being set up (a git worktree), with this ID.
     case starting(Child)
@@ -760,6 +795,47 @@ enum ChildTabGit {
         case .current, .notApplicable: break
         }
         return (base, baseBranch)
+    }
+
+    /// Creates `branch` stacked on another child tab's branch tip (`fromBranch`), checked out in a
+    /// locked worktree at `path`. `baseBranch` stays the repository's landing branch (e.g. `main`),
+    /// while `baseCommit` is `fromBranch`'s current tip so diffs and file counts show only this child's work.
+    static func createStackedWorktree(repo: String, branch: String, path: String,
+                                      fromBranch lowerBranch: String,
+                                      baseBranch: String?) throws -> (baseCommit: String, baseBranch: String?) {
+        guard let lowerTip = commit(repo, "refs/heads/\(lowerBranch)") else {
+            throw ChildTabError.git("Lower child branch \(lowerBranch) isn't available to stack on.")
+        }
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                                withIntermediateDirectories: true)
+        guard let added = run(repo, ["worktree", "add", "-b", branch, path, lowerTip], timeout: 180) else {
+            throw ChildTabError.git("Git didn't finish creating the stacked child tab's worktree.")
+        }
+        guard added.succeeded else {
+            throw ChildTabError.git("Git couldn't create the stacked worktree: \(added.error.prefix(300))")
+        }
+        run(repo, ["worktree", "lock", "--reason", lockReason, path], timeout: 15)
+        switch GitCommitHooks.install(worktree: path) {
+        case .installed(let hook): Log.write("child-tabs: installed the commit-msg privacy check at \(hook)")
+        case .foreignHook(let hook): Log.write("child-tabs: \(hook) isn't Cantrip's, so the commit-msg privacy check isn't installed")
+        case .failed(let reason): Log.write("child-tabs: couldn't install the commit-msg privacy check: \(reason)")
+        case .current, .notApplicable: break
+        }
+        return (lowerTip, baseBranch ?? currentBranch(repo))
+    }
+
+    /// Unified diff of a child's committed changes relative to `base` (shows only the child's own edits).
+    static func diff(repo: String, base: String, branch: String) -> String {
+        guard let result = run(repo, ["--no-optional-locks", "diff", "--no-renames", "\(base)..\(branch)"], timeout: 60),
+              result.succeeded else { return "" }
+        return result.output
+    }
+
+    /// Unified diff of a child's committed and uncommitted tracked changes relative to `base`.
+    static func workingDiff(worktree: String, base: String) -> String {
+        guard let result = run(worktree, ["--no-optional-locks", "diff", "--no-renames", base], timeout: 60),
+              result.succeeded else { return "" }
+        return result.output
     }
 
     enum Leftovers: Equatable {

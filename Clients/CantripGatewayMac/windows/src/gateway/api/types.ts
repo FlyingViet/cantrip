@@ -501,7 +501,7 @@ export type ChildTabState =
   | 'requeued';
 
 /** A card action (`POST /sessions/<parentID>/children/<childID>/<action>`). */
-export type ChildTabAction = 'open' | 'requeue' | 'discard' | 'resolve' | 'keepParent' | 'keepChild' | 'leave' | 'retry' | 'merge';
+export type ChildTabAction = 'open' | 'requeue' | 'discard' | 'resolve' | 'keepParent' | 'keepChild' | 'leave' | 'retry' | 'merge' | 'moveToBase';
 
 /** A child tab's own listing (`parentID` + `child` on a running or merging child). */
 export interface RemoteChildTab {
@@ -515,6 +515,11 @@ export interface RemoteChildTab {
   branch?: string;
   baseBranch?: string;
   repoName?: string;
+  stackedOnID?: UUIDString;
+  stackedOnTitle?: string;
+  stackedOnBranch?: string;
+  stackedBaseLost?: boolean;
+  stackedBaseLostReason?: string;
 }
 
 /** A child tab's card in its parent (`ChildTab.snapshot`), on a message with role `assistant`. */
@@ -537,6 +542,11 @@ export interface RemoteChildResult {
   added: Int;
   removed: Int;
   branch?: string;
+  stackedOnID?: UUIDString;
+  stackedOnTitle?: string;
+  stackedOnBranch?: string;
+  stackedBaseLost?: boolean;
+  stackedBaseLostReason?: string;
   baseBranch?: string;
   repoName?: string;
   /** Short hash. */

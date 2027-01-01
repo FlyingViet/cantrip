@@ -615,6 +615,13 @@ struct MacHomeTabRow: View, Equatable {
                     .foregroundStyle(content.isStreaming ? Color.white : Color.primary.opacity(0.84))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                if let stacked = content.stackedBadge {
+                    Text(verbatim: stacked)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(CantripChildTabStyle.lane)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             CantripTabBackgroundNote(count: content.backgroundTaskCount, compact: true)

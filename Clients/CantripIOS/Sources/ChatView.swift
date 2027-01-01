@@ -1660,6 +1660,7 @@ struct ChatView: View {
                 var childRev = Hasher()
                 childRev.combine(parentID)
                 childRev.combine(child.parentTitle)
+                childRev.combine(child.stackedOnTitle)
                 childRev.combine(child.statusLine)
                 childRev.combine(child.state.rawValue)
                 rows.append(CantripTranscriptRow(

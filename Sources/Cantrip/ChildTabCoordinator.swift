@@ -19,6 +19,8 @@ final class ChildTabCoordinator {
     let train = ChildTabTrainState()
     /// Landing line: finished remote children of one repository stack, test once, and push together.
     let landingLine = ChildTabLandingLineState()
+    /// Stacked child tabs: dependent child tabs branched off an unfinished child's tip (`ChildTabStack`).
+    let stack = ChildTabStackState()
     /// New tabs, by ID (tests substitute scripted backends).
     var makeSession: (UUID) -> ChatSession = { ChatSession(id: $0) }
     var worktreesRoot: URL = CantripPaths.cache("worktrees", isDirectory: true)
@@ -104,6 +106,7 @@ final class ChildTabCoordinator {
         record.state = .stopped
         record.finishedAt = Date()
         save(record)
+        holdDependentsForLostBase(of: record, reason: "was closed before finishing")
         stoppedRunning(record)
     }
 
@@ -136,22 +139,26 @@ final class ChildTabCoordinator {
     }
 
     /// Queued items whose child tab is being set up (git runs off the main actor meanwhile).
-    private var forking: [UUID: UUID] = [:]
+    var forking: [UUID: UUID] = [:]
     /// Queued items Cantrip Home asked to run in a child tab, with the child each one becomes.
-    private var homeRequests: [UUID: HomeChildTabRequest.Child] = [:]
+    var homeRequests: [UUID: HomeChildTabRequest.Child] = [:]
 
     /// Moves queued item `itemID` out of `parent`'s queue into a new child tab and starts it. The
     /// worktree is created off the main actor; the message stays queued until the tab is ready.
     /// `followers`: queued items that depend on this one; they move into the child's queue.
     /// `homeRequest`: the child's ID when `requestChildTab` already checked and counted it.
+    /// `stackOn`: lower child tab ID when this child starts stacked on that child's branch.
     @discardableResult
     func fork(parentID: UUID, itemID: UUID, automatically: Bool = false, followers: [UUID] = [],
-              homeRequest: UUID? = nil) async throws -> ChatSession {
+              homeRequest: UUID? = nil, stackOn: UUID? = nil) async throws -> ChatSession {
         defer {
             if homeRequest != nil {
                 forking[itemID] = nil
                 homeRequests[itemID] = nil
             }
+        }
+        if let lowerID = stackOn, let lowerTask = stack.pendingForkTasks[lowerID] {
+            await lowerTask.value
         }
         guard let manager, let parent = manager.sessions.first(where: { $0.id == parentID }) else {
             throw ChildTabError.unavailable
@@ -163,6 +170,7 @@ final class ChildTabCoordinator {
         guard let item = parent.queued.first(where: { $0.id == itemID }) else {
             throw ChildTabError.notAllowed("This message is no longer queued. It may have started or been removed on another device.")
         }
+        let stackSpec = try prepareForkStackSpec(stackOn: stackOn, parent: parent)
         let plan = parent.queuePlans[itemID]
         let title = homeRequests[itemID]?.title ?? plan?.title.nilIfBlank ?? Self.title(from: item.text)
         let childID = homeRequest ?? UUID()
@@ -181,6 +189,11 @@ final class ChildTabCoordinator {
         forking[itemID] = parentID
         defer { forking[itemID] = nil }
         let created = try await Task.detached(priority: .userInitiated) { () throws -> (root: String, subpath: String, base: (baseCommit: String, baseBranch: String?), remote: String?, landing: String, seeded: [String])? in
+            if let stackSpec {
+                return try Self.createStackedCheckout(spec: stackSpec, branch: branch, path: path,
+                                                      parentWorkdir: parentWorkdir, planRepo: planRepo,
+                                                      activity: activity, worktreesRoot: worktreesRoot)
+            }
             guard let repo = Self.repository(workdir: parentWorkdir, planRepo: planRepo, activity: activity,
                                              worktreesRoot: worktreesRoot) else { return nil }
             // A checkout that isn't a current copy of its upstream: start from the upstream and push there.
@@ -208,6 +221,7 @@ final class ChildTabCoordinator {
             record.baseCommit = created.base.baseCommit
             record.baseBranch = created.base.baseBranch
             record.remote = created.remote
+            applyStackMetadata(stackSpec, to: &record)
             if !created.seeded.isEmpty { record.seededFolders = created.seeded }
             workdir = created.subpath.isEmpty ? path : (path as NSString).appendingPathComponent(created.subpath)
         }
@@ -298,46 +312,6 @@ final class ChildTabCoordinator {
         child.syncSandboxRegistry()
     }
 
-    /// Cantrip Home asks to run queued item `itemID` of `parentID` in a new child tab now, as Run in
-    /// Child Tab does: the same caps and tab checks, made at once so the answer is immediate, plus
-    /// a refusal for a handoff that depends on other work. A refused item stays queued. The child
-    /// is counted toward the caps from now and set up in the background; `onFailure` hears why, if
-    /// setting it up fails (the item then stays queued). `label`: Home's name for the work, the
-    /// child's title when the queue planner hasn't named it yet.
-    func requestChildTab(parentID: UUID, itemID: UUID, label: String? = nil,
-                         onFailure: @escaping @MainActor (String) -> Void = { _ in }) -> HomeChildTabRequest {
-        guard let manager, let parent = manager.sessions.first(where: { $0.id == parentID }) else {
-            return .notQueued("Its tab isn't open.")
-        }
-        if let child = homeRequests[itemID] { return .starting(child) }
-        if let reason = forkUnavailableReason(parent) { return .refused(reason) }
-        guard forking[itemID] == nil else { return .refused("Its child tab is already starting.") }
-        guard let item = parent.queued.first(where: { $0.id == itemID }) else {
-            return .notQueued("It's no longer queued in “\(parent.title)”: it started there or was removed.")
-        }
-        guard !parent.isDeliveringQueued(itemID) else { return .refused("It's starting in “\(parent.title)” now.") }
-        if item.text.contains("\n\n" + CantripHomeHandoffBrief.dependsOnLabel) {
-            return .refused("It depends on other work (dependsOn), so it runs in order in “\(parent.title)”.")
-        }
-        let child = HomeChildTabRequest.Child(
-            id: UUID(), title: parent.queuePlans[itemID]?.title.nilIfBlank ?? label?.nilIfBlank.map(Self.title(from:))
-                ?? Self.title(from: item.text))
-        forking[itemID] = parentID
-        homeRequests[itemID] = child
-        Log.write("child-tabs: Cantrip Home asked to start \"\(child.title)\" from \(parentID.uuidString.prefix(8)) in a child tab")
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.fork(parentID: parentID, itemID: itemID, homeRequest: child.id)
-            } catch {
-                let reason = error.localizedDescription
-                Log.write("child-tabs: Cantrip Home's child tab for \"\(child.title)\" didn't start: \(reason)")
-                onFailure(reason)
-            }
-        }
-        return .starting(child)
-    }
-
     /// A child tab is being set up for queued item `itemID` (the button, auto-fork or Home asked).
     func isForking(_ itemID: UUID) -> Bool { forking[itemID] != nil }
 
@@ -372,6 +346,7 @@ final class ChildTabCoordinator {
         } else {
             lines.append("There's no separate checkout for this tab, so avoid editing files the parent tab may be changing.")
         }
+        if let line = stackBriefLine(for: record) { lines.append(line) }
         if let progress = parent.tabPreview(), !progress.isEmpty {
             lines.append("The parent tab's latest progress: \(progress.prefix(1_500))")
         }
@@ -466,8 +441,11 @@ final class ChildTabCoordinator {
         }
         guard record != store.record(child.id) else { return }
         save(record)
-        if record.state == .finished, previous != .finished { queueMerge(record.id) }
-        if record.state == .noChanges { archive(record) }
+        handleStackStateChange(record, previous: previous)
+        if record.state == .noChanges {
+            archive(record)
+            handleLowerLanded(record)
+        }
         if previous.isRunning, !record.state.isRunning { stoppedRunning(record) }
     }
 
@@ -597,6 +575,10 @@ final class ChildTabCoordinator {
         // Trying a waiting merge again shows nothing (no "Merging" flicker, no card or transcript
         // write) unless its outcome changes: busy parents' held merges are checked every 30 s.
         let retrying = Self.isWaiting(record) && entry.option == nil && !record.resolveRequested
+        // Stacked children never land ahead of their lower child (and hold for user choice if it was lost).
+        if handleStackMergeHold(record, checkingResolution: checkingResolution, option: entry.option) {
+            return pumpMerges()
+        }
         // A child that pushes leaves with its repository's release train when it has one.
         if !checkingResolution, boardTrain(record, option: entry.option, quietly: retrying) { return pumpMerges() }
         // Multiple finished remote children for one repository stack on latest target, test once, and push together.
@@ -666,6 +648,7 @@ final class ChildTabCoordinator {
                   + (record.state == .merged && record.remote != nil ? " on \(record.target)" : "")
                   + (record.note.map { ": \($0.prefix(200))" } ?? ""))
         if record.state.isSettled { archive(record) }
+        if record.state == .merged || record.state == .noChanges { handleLowerLanded(record) }
         if Self.isWaiting(record) {
             scheduleWaitingRetry()
         } else if !store.records.values.contains(where: Self.isWaiting) {
@@ -810,6 +793,7 @@ final class ChildTabCoordinator {
             record.finishedAt = record.finishedAt ?? Date()
             save(record)
             archive(record)
+            holdDependentsForLostBase(of: record, reason: "was discarded")
             if wasRunning { stoppedRunning(record) }
         case "resolve":
             guard let parent = parent(of: record), let repo = record.repoRoot, let branch = record.branch else {
@@ -855,6 +839,7 @@ final class ChildTabCoordinator {
             record.finishedAt = record.finishedAt ?? Date()
             save(record)
             archive(record)
+            holdDependentsForLostBase(of: record, reason: "was moved back to its parent's queue")
             Log.write("child-tabs: \"\(record.title)\" moved back to its parent's queue")
             parent.returnFromChildTab(record.prompt)
             stoppedRunning(record)
@@ -866,6 +851,8 @@ final class ChildTabCoordinator {
             record.state = .unmerged
             record.note = "\(ChildTab.leftUnmergedPrefix)\(record.branch ?? "its branch")."
             save(record)
+        case "moveToBase":
+            moveStackedChildToBase(childID)
         case "retry", "merge":
             try? ProtectedFileApproval.store.forgetDeclined(tab: childID)
             record.state = .finished
@@ -1320,6 +1307,10 @@ final class ChildTabCoordinator {
         for record in records {
             guard let current = read[record.id], store.record(record.id)?.state.isRunning == true else { continue }
             progress[record.id] = current
+            if let head = current.head,
+               directStackedDependents(of: record.id).contains(where: { $0.baseCommit != head }) {
+                scheduleRestackDependents(of: record.id)
+            }
             guard let parent = parent(of: record) else { continue }
             let child = manager?.sessions.first { $0.id == record.id }
             // Paths both changed: each side hears about each path once.

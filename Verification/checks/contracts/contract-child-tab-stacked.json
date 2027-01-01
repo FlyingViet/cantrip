@@ -1,0 +1,25 @@
+{
+ "id": "contract-child-tab-stacked",
+ "summary": "stacked child tabs never land ahead of their lower child or silently recover from a lost base, and failed restacks roll back to the original HEAD and uncommitted state",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ChildTabCoordinator.swift",
+   "snippets": [
+    "if handleStackMergeHold(record, checkingResolution: checkingResolution, option: entry.option) {"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/ChildTabStack.swift",
+   "snippets": [
+    "let rebaseArgs = [\"rebase\", \"--onto\", newBase, oldBase, branch]",
+    "restoreOriginalState()",
+    "record.stackedBaseLost = true"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ChildTabCoordinator.swift",
+  "old": "        if handleStackMergeHold(record, checkingResolution: checkingResolution, option: entry.option) {\n",
+  "new": ""
+ }
+}

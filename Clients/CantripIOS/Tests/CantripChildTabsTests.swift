@@ -297,6 +297,39 @@ final class CantripChildTabsTests: XCTestCase {
         XCTAssertEqual(CantripSessionPicker.accessibilityTitle(for: parent), "Cantrip, Working")
     }
 
+    func testStackedChildTabShowsStackedOnAcrossBannerCardAndRow() throws {
+        var stackedSessionJSON = childJSON()
+        stackedSessionJSON["child"] = [
+            "state": "working", "title": "Beta consumer", "parentTitle": "Cantrip", "statusLine": "Working",
+            "branch": "cantrip/child/beta-2222", "baseBranch": "origin/main", "repoName": "Cantrip",
+            "stackedOnID": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            "stackedOnTitle": "Alpha parser",
+            "stackedOnBranch": "cantrip/child/alpha-1111",
+        ]
+        let session = try JSONDecoder().decode(CantripRemoteSession.self, from: data(stackedSessionJSON))
+        let child = try XCTUnwrap(session.child)
+        XCTAssertEqual(child.stackedOnTitle, "Alpha parser")
+        let banner = CantripChildTabText.banner(child)
+        XCTAssertTrue(banner.contains("stacked on Alpha parser"), banner)
+        let row = CantripTabRowContent(session)
+        XCTAssertEqual(row.stackedBadge, "stacked on Alpha parser")
+        XCTAssertTrue(row.accessibilityLabel.contains("stacked on Alpha parser"), row.accessibilityLabel)
+        XCTAssertTrue(row.help.contains("stacked on Alpha parser"), row.help)
+
+        let lostCard = CantripRemoteChildResult(
+            id: childID, title: "Beta consumer", state: .finished,
+            branch: "cantrip/child/beta-2222", baseBranch: "origin/main",
+            stackedOnID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            stackedOnTitle: "Alpha parser",
+            stackedBaseLost: true,
+            stackedBaseLostReason: "“Alpha parser” was discarded",
+            actions: ["moveToBase", "discard", "open"]
+        )
+        XCTAssertEqual(CantripChildTabText.stackedLabel(lostCard.stackedOnTitle), "stacked on Alpha parser")
+        XCTAssertEqual(CantripChildTabText.extraActions(lostCard).map(\.title), ["Move onto origin/main", "Discard"])
+        print("IOS_CLIENT_STACKED: banner=\(banner) row=\(row.stackedBadge ?? "")")
+    }
+
     func testChildConversationEndpointDecodesFullMessagesAndImages() async throws {
         let messageID = "44444444-4444-4444-4444-444444444444"
         let previewID = "previews/\(messageID)/" + String(repeating: "a", count: 64) + ".jpg"

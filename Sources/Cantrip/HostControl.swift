@@ -385,6 +385,7 @@ final class HostControl {
             reply["state"] = "starting"
             reply["childID"] = child.id.uuidString
             reply["title"] = child.title
+            if let stacked = child.stackedOnTitle { reply["stackedOnTitle"] = stacked }
         case .refused(let reason):
             reply["state"] = "queued"
             reply["reason"] = reason

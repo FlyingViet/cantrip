@@ -510,12 +510,15 @@ function TabRow(props: {
     : isWaitingTab(session) ? <Icon name="hourglass" size={14} class="waiting" />
     : <span class="dot gray" />;
   const lock = session.isLocalPrivate ? <Icon name="lock.shield.fill" size={12} /> : session.isLocked ? <Icon name="lock.fill" size={12} /> : null;
+  const stacked = session.child?.stackedOnTitle?.trim() ? `stacked on ${session.child.stackedOnTitle.trim()}` : null;
   const parent = session.parentID ? `child tab of ${session.child?.parentTitle || "another tab"}` : null;
   const background = Math.max(0, session.backgroundTaskCount ?? 0);
-  const label = [title, parent, session.isLocalPrivate ? "Self-hosted, saved" : session.isLocked ? "Locked" : null, detail?.text,
+  const label = [title, parent, stacked, session.isLocalPrivate ? "Self-hosted, saved" : session.isLocked ? "Locked" : null, detail?.text,
     background ? tabBackgroundLabel(background) : null, age && age !== "now" ? `${age} ago` : age ? "just now" : null]
     .filter(Boolean).join(", ");
-  const hover = session.child ? `Child tab of ${session.child.parentTitle} · ${session.child.statusLine}` : detail?.text ?? title;
+  const hover = session.child
+    ? `Child tab of ${session.child.parentTitle}${stacked ? ` · ${stacked}` : ""} · ${session.child.statusLine}`
+    : detail?.text ?? title;
   return (
     <button type="button" class={`sidebar-row${session.parentID ? " child-tab" : ""}${props.dragClass}`} aria-current={props.current ? "true" : "false"}
       data-tab-id={session.id} title={hover} aria-label={label}
@@ -539,6 +542,7 @@ function TabRow(props: {
       <span class="label row" style={{ gap: "3px" }}>
         {session.parentID ? <Icon name="arrow.triangle.branch" size={12} class="child-glyph" /> : null}
         {lock}<span class="truncate">{title}</span>
+        {stacked ? <span class="caption muted truncate">{stacked}</span> : null}
       </span>
       {background ? (
         <span class="tab-background tint-active" aria-hidden="true" title={tabBackgroundLabel(background)}>

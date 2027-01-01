@@ -1,0 +1,18 @@
+{
+ "id": "child-tab-stacked",
+ "title": "Dependent handoffs previously stayed queued until the upstream handoff's Done-when was met and every child tab branched from main. Dependent handoffs targeting an unfinished child tab of the same parent and repository now start immediately in a child tab stacked on that child's tip, restack automatically without dropping commits or uncommitted work, report restack conflicts to the upper tab without changing it, hold and ask the user if the lower child is discarded or fails, land in order through the landing line, cap stack depth at 3, and display 'stacked on <X>' across Mac, iPhone/iPad, Web, and Windows (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "pending build",
+  "evidence": "2026-12-31: ChildTabStackedXCTests 6/6 pass on throwaway repositories with bare origin.git, proving stacked startup with own-only diff, automatic restack preserving commits and uncommitted edits, conflict rollback + upper-tab reporting, lost-base hold + WaitingPrompts asking moveToBase or discard, ordered landing through ChildTabLandingLine, non-child dependsOn preservation, depth-3 cap, and Home protocol text. All four clients (Mac MacHomeTabRowTests, iPhone/iPad CantripChildTabsTests, Web Tests/WebSlashCommandTests/run.mjs, Windows child-tabs.test.ts) verified displaying 'stacked on <X>'. Negative control: removing handleStackMergeHold in ChildTabCoordinator fails contract-child-tab-stacked."
+ },
+ "obligations": [
+  "suite-child-tab-stacked",
+  "contract-child-tab-stacked"
+ ]
+}

@@ -17,11 +17,26 @@ export function conflictOptions(child: RemoteChildResult): { action: ChildTabAct
   return all.filter((option) => child.actions.includes(option.action));
 }
 
+/** "stacked on <title>" when this child tab is stacked on an unfinished lower child tab. */
+export function stackedLabel(title?: string | null): string | null {
+  const trimmed = (title ?? "").trim();
+  return trimmed ? `stacked on ${trimmed}` : null;
+}
+
 /**
  * Run in this tab instead while the child works; Try Again, Merge Its Work and Discard once it
- * stopped (Discard needs a branch).
+ * stopped (Discard needs a branch). When its lower stacked child was lost, asks whether to move
+ * onto the base branch or discard.
  */
 export function extraActions(child: RemoteChildResult): { action: ChildTabAction; label: string }[] {
+  if (child.stackedBaseLost) {
+    const base = child.baseBranch || "main";
+    const lost: { action: ChildTabAction; label: string }[] = [
+      { action: "moveToBase", label: `Move onto ${base}` },
+      { action: "discard", label: "Discard" },
+    ];
+    return lost.filter((option) => child.actions.includes(option.action));
+  }
   if (["working", "needsInput"].includes(child.state)) {
     return child.actions.includes("requeue") ? [{ action: "requeue", label: "Run in this tab instead" }] : [];
   }
@@ -54,7 +69,9 @@ export function summaryText(child: RemoteChildResult): string {
 
 /** The banner atop a child tab's conversation. */
 export function bannerText(child: RemoteChildTab): string {
+  const stacked = stackedLabel(child.stackedOnTitle);
   return `Child tab of ${child.parentTitle}`
+    + (stacked ? ` · ${stacked}` : "")
     + (child.branch ? ` · ${child.branch} → ${child.baseBranch || "the parent's branch"}` : "")
     + (child.statusLine ? ` · ${child.statusLine}` : "");
 }

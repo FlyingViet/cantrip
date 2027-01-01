@@ -387,11 +387,12 @@ button.mention:hover { text-decoration: underline; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0; border: 0; border-radius: 999px;
   background: none; color: inherit; text-align: left; min-width: 0; max-width: 100%;
 }
-.child-lane, .child-tag {
+.child-lane, .child-stacked, .child-tag {
   display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 3px 9px; border-radius: 999px;
   font-size: 12px; font-weight: 600;
 }
 .child-lane { color: var(--child-lane); background: rgba(100, 210, 255, 0.13); }
+.child-stacked { color: var(--child-lane); background: rgba(100, 210, 255, 0.09); }
 .child-tag { color: var(--secondary); background: var(--control); }
 .child-tag .truncate { max-width: 52ch; }
 .child-tag .flipped { transform: rotate(180deg); }

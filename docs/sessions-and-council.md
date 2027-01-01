@@ -519,6 +519,35 @@ landed checks. To switch the landing line off and return to one-at-a-time
 remote merges, run `cantrip config set childTabsLandingLine false` (or uncheck
 **Land finished child tabs together** in Settings → Child Tabs).
 
+#### Stacked child tabs
+
+When a handoff depends on unfinished work running in a child tab of the same
+parent and repository, Home can pass both `"childTab": true` and `"dependsOn"`
+naming that child tab's handoff (or `"$prev"` in a batch) to start immediately
+in a child tab **stacked on** that child's branch instead of waiting in the
+queue:
+
+1. The upper child's branch starts at the lower child's current tip, so its
+   checkout already has the lower child's committed files while its diff, file
+   counts, and card show only its own changes (`baseCommit..branch`).
+2. Whenever the lower child gets new commits or is rebased, Cantrip
+   automatically restacks the upper child onto the lower child's new tip
+   (`git rebase --onto`), preserving commits and uncommitted work (including
+   untracked files). If restacking hits a conflict, Cantrip aborts the rebase,
+   leaves the upper child's branch and uncommitted work unchanged, and reports
+   the conflict to the upper child's tab.
+3. The upper child never lands ahead of the lower child; when both finish, they
+   land in order through the landing line in one ship-gate run and one
+   fast-forward push.
+4. If the lower child is discarded or fails for good, Cantrip holds the upper
+   child and asks whether to **Move onto `<base>`** (`moveToBase`) or
+   **Discard** it — never deciding silently.
+5. Stack depth is capped at 3 (`A → B → C`; a 4th stays queued with the reason),
+   and normal child-tab limits (5 per tab, 6 overall, no private tabs) still
+   apply. `dependsOn` targeting work that is not in a child tab stays queued as
+   before. Every client (Mac, iPhone/iPad, Web, Windows) displays
+   `stacked on <X>` on stacked child tabs.
+
 #### Release train
 
 When a repository commits `.cantrip/release-train.json` and this Mac trusts it

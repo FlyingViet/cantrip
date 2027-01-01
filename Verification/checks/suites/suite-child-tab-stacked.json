@@ -1,0 +1,7 @@
+{
+ "id": "suite-child-tab-stacked",
+ "classes": [
+  "ChildTabStackedXCTests"
+ ],
+ "what": "stacked child tabs on throwaway repositories through the real coordinator, landing line, Home delegations, and WaitingPrompts: B starts stacked on unfinished A with A's committed files while B's diff and file counts show only B's own changes; A getting a new commit automatically restacks B preserving commits and uncommitted work; a restack conflict aborts cleanly leaving B's branch and uncommitted work unchanged and reports to B's tab; discarding or failing A holds B and asks whether to move onto the base branch or discard (never deciding silently); B never lands before A and both land in order through the landing line in one gate run and one push; dependsOn on non-child work stays queued as before; stack depth caps at 3; Home protocol text and schema document stacked child tabs"
+}

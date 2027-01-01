@@ -78,6 +78,7 @@ extension ChildTab {
     /// itself, one the user already chose Leave for, and one whose question or approval card is listed
     /// on its own don't count.
     var waitsForUser: Bool {
+        if stackedBaseLost == true, !state.isSettled { return true }
         guard checksRunning == nil, !waitsForApproval else { return false }
         switch state {
         case .conflict, .failed, .stopped: return true

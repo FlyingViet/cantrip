@@ -1665,5 +1665,52 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same([w.stored, w.count("desk-a", "POST", "/api/v1/clients")], [null, 1], "and doesn't enrol again by itself");
 }
 
+// Stacked child tabs in the browser Remote: banner, card pill, sidebar badge, and lost-base actions.
+{
+    const make = tag => ({ tag, children: [], dataset: {}, attributes: {}, className: "", textContent: "", title: "", open: false,
+        setAttribute(name, value) { this.attributes[name] = value; },
+        addEventListener() {},
+        append(...nodes) { for (const n of nodes) { if (n && typeof n === "object") n.parentElement = this; this.children.push(n); } },
+        querySelector(sel) { return this.all().find(n => sel.startsWith(".") && n.className.split(" ").includes(sel.slice(1))) || null; },
+        all() { return this.children.flatMap(c => typeof c === "string" || !c ? [] : [c, ...c.all()]); } });
+    const ctx = vm.createContext({
+        document: { createElement: make, createElementNS: (_, tag) => make(tag) },
+        sessionItems: [{ id: "child-b" }],
+        remember: node => node,
+        fillChildConversationBody() {},
+        loadChildConversation() {},
+        appendInline(el, text) { el.textContent = text; },
+        childChip: c => Object.assign(make("span"), { textContent: c.statusLine || "" }),
+        childQuestion: () => make("div"),
+        childAction() {},
+        openHandoffTab() {},
+        openRepositoryApproval() {},
+        setText(el, text) { el.textContent = text; },
+    });
+    vm.runInContext(
+        templateSlice("    function branchGlyph()", "    // Home's Muse request:")
+        + "\n" + templateSlice("    function childBanner(session)", "    async function queueAction(")
+        + "\n" + templateSlice("    function childResultCard(sessionID,child,session)", "    const agentStatusText="),
+        ctx
+    );
+    const stackedSession = {
+        id: "child-b", parentID: "parent-1",
+        child: { parentTitle: "Cantrip", title: "Beta consumer", stackedOnTitle: "Alpha parser", branch: "cantrip/child/beta", baseBranch: "origin/main", statusLine: "Working" }
+    };
+    const banner = vm.runInContext(`childBanner(${JSON.stringify(stackedSession)})`, ctx);
+    const bannerText = banner.all().map(n => n.textContent).join(" ");
+    expect(bannerText.includes("stacked on Alpha parser"), `web banner shows stacked on: ${bannerText}`);
+    const card = vm.runInContext(`childResultCard("parent-1", ${JSON.stringify({
+        id: "child-b", title: "Beta consumer", prompt: "Add beta", state: "finished", statusLine: "Held",
+        summary: "WIP", branch: "cantrip/child/beta", baseBranch: "origin/main",
+        stackedOnTitle: "Alpha parser", stackedBaseLost: true, actions: ["moveToBase", "discard", "open"]
+    })}, { supportsChildConversation: true })`, ctx);
+    const cardTexts = card.all().map(n => n.textContent);
+    expect(cardTexts.includes("stacked on Alpha parser"), `web card pill shows stacked on: ${JSON.stringify(cardTexts)}`);
+    expect(cardTexts.includes("Move onto origin/main"), `web lost-base offers Move onto origin/main: ${JSON.stringify(cardTexts)}`);
+    expect(cardTexts.includes("Discard"), `web lost-base offers Discard: ${JSON.stringify(cardTexts)}`);
+    console.log(`WEB_CLIENT_STACKED: banner="${bannerText.trim()}" cardPill="stacked on Alpha parser"`);
+}
+
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);
 process.exit(failures === 0 ? 0 : 1);

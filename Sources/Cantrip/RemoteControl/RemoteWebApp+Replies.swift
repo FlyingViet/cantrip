@@ -90,7 +90,9 @@ extension RemoteControlServer {
       if(body.isConnected)fillChildConversationBody(sessionID,child,body,open,session)}
     function childResultCard(sessionID,child,session){const card=document.createElement("section"),open=sessionItems.some(s=>s.id===child.id);card.className=`child-card ${child.state}`;card.setAttribute("role","group");card.setAttribute("aria-label",`Child tab ${child.title}`);
       const thread=remember(document.createElement("details"),`child:${child.id}`),summary=document.createElement("summary"),lane=document.createElement("span"),tag=document.createElement("span"),tagText=document.createElement("span");thread.className="child-thread";
-      lane.className="child-lane";lane.append(branchGlyph(),`Child tab · ${child.title}`);tag.className="child-tag";tagText.textContent=(child.prompt||"").split("\\n")[0];tag.append(tagText);summary.append(lane,tag);summary.title="Show the full conversation and generated images";thread.append(summary);
+      lane.className="child-lane";lane.append(branchGlyph(),`Child tab · ${child.title}`);summary.append(lane);
+      const stacked=(child.stackedOnTitle||"").trim();if(stacked){const pill=document.createElement("span");pill.className="child-stacked";pill.textContent=`stacked on ${stacked}`;summary.append(pill)}
+      tag.className="child-tag";tagText.textContent=(child.prompt||"").split("\\n")[0];tag.append(tagText);summary.append(tag);summary.title="Show the full conversation and generated images";thread.append(summary);
       const body=document.createElement("div");body.className="child-thread-body";fillChildConversationBody(sessionID,child,body,open,session);thread.append(body);card.append(thread);
       const said=child.summary||(child.state==="working"?"Working on it in its own tab.":"");if(said){const line=document.createElement("p");line.className="child-summary";appendInline(line,said);card.append(line)}
       if(child.state==="conflict")card.append(childQuestion(sessionID,child));
@@ -101,8 +103,8 @@ extension RemoteControlServer {
       thread.addEventListener("toggle",()=>{updateLink();if(thread.open&&session?.supportsChildConversation!==false)loadChildConversation(sessionID,child,body,open,session)});
       if(thread.open&&session?.supportsChildConversation!==false)loadChildConversation(sessionID,child,body,open,session);
       link.onclick=()=>{if(open)childAction(sessionID,child,"open",link);else thread.open=!thread.open};meta.append(link);
-      const running=["working","needsInput"].includes(child.state),extra=running?{requeue:"Run in this tab instead"}:{retry:"Try Again",merge:"Merge Its Work",discard:"Discard"};
-      if(child.state!=="conflict")for(const action of child.actions||[])if(extra[action]&&!(action==="discard"&&!child.branch)){const button=document.createElement("button");button.type="button";button.className="control child-action";button.textContent=extra[action];button.onclick=()=>childAction(sessionID,child,action,button);meta.append(button)}
+      const running=["working","needsInput"].includes(child.state),extra=child.stackedBaseLost?{moveToBase:`Move onto ${child.baseBranch||"main"}`,discard:"Discard"}:running?{requeue:"Run in this tab instead"}:{retry:"Try Again",merge:"Merge Its Work",discard:"Discard"};
+      if(child.state!=="conflict")for(const action of child.actions||[])if(extra[action]&&!(action==="discard"&&!child.branch&&!child.stackedBaseLost)){const button=document.createElement("button");button.type="button";button.className="control child-action";button.textContent=extra[action];button.onclick=()=>childAction(sessionID,child,action,button);meta.append(button)}
       card.append(meta);return card}
     const agentStatusText={working:"Working",needsInput:"Needs Input",completed:"Complete",failed:"Failed",cancelled:"Stopped"};
     function appendSafeAgentMarkdown(parent,markdown){const prevImages=inlineImages,prevTextOnly=textOnlyImages;inlineImages=null;textOnlyImages=true;try{appendProse(parent,markdown)}finally{inlineImages=prevImages;textOnlyImages=prevTextOnly}}

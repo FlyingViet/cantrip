@@ -33,9 +33,20 @@ enum CantripChildTabText {
             .filter { child.actions.contains($0.0) }
     }
 
+    /// "stacked on <title>" when this child tab is stacked on an unfinished lower child tab.
+    static func stackedLabel(_ title: String?) -> String? {
+        guard let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return "stacked on \(trimmed)"
+    }
+
     /// Run in this tab instead while the child works; Try Again, Merge Its Work and Discard once it
     /// stopped (Discard only when there is a branch to throw away).
     static func extraActions(_ child: CantripRemoteChildResult) -> [(action: String, title: String)] {
+        if child.stackedBaseLost {
+            let base = child.baseBranch ?? "main"
+            return [("moveToBase", "Move onto \(base)"), ("discard", "Discard")]
+                .filter { child.actions.contains($0.0) }
+        }
         if child.state.isRunning {
             return child.actions.contains("requeue") ? [("requeue", "Run in this tab instead")] : []
         }
@@ -71,6 +82,7 @@ enum CantripChildTabText {
     /// The banner atop a child tab's conversation.
     static func banner(_ child: CantripRemoteChildTab) -> String {
         "Child tab of \(child.parentTitle)"
+            + (stackedLabel(child.stackedOnTitle).map { " · \($0)" } ?? "")
             + (child.branch.map { " · \($0) → \(child.baseBranch ?? "the parent's branch")" } ?? "")
             + (child.statusLine.isEmpty ? "" : " · \(child.statusLine)")
     }
@@ -199,6 +211,9 @@ struct CantripChildTabCard: View {
 
     private var threadToggle: some View {
         let firstLine = CantripChildTabText.firstLine(child.prompt)
+        let stacked = CantripChildTabText.stackedLabel(child.stackedOnTitle)
+        let accessibilityText = stacked.map { "Child tab \(child.title), \($0): \(firstLine)" }
+            ?? "Child tab \(child.title): \(firstLine)"
         return Button {
             withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
         } label: {
@@ -209,6 +224,14 @@ struct CantripChildTabCard: View {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(CantripChildTabStyle.lane.opacity(0.13), in: Capsule())
+                if let stacked {
+                    Text(verbatim: stacked)
+                        .lineLimit(1)
+                        .foregroundStyle(CantripChildTabStyle.lane)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(CantripChildTabStyle.lane.opacity(0.09), in: Capsule())
+                }
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.uturn.left")
                     Text(verbatim: firstLine).lineLimit(1).truncationMode(.tail)
@@ -224,7 +247,7 @@ struct CantripChildTabCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Child tab \(child.title): \(firstLine)")
+        .accessibilityLabel(accessibilityText)
         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
         .accessibilityHint("Shows the full conversation and generated images")
         .accessibilityIdentifier("cantrip-child-thread-\(child.id)")

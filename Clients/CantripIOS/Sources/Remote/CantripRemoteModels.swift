@@ -568,15 +568,23 @@ struct CantripRemoteChildTab: Decodable, Equatable {
     var branch: String? = nil
     var baseBranch: String? = nil
     var repoName: String? = nil
+    var stackedOnID: String? = nil
+    var stackedOnTitle: String? = nil
+    var stackedOnBranch: String? = nil
+    var stackedBaseLost = false
+    var stackedBaseLostReason: String? = nil
     /// Its merge waits for your approval, on an action card.
     var waitsForApproval = false
 
     enum CodingKeys: String, CodingKey {
         case state, title, parentTitle, statusLine, branch, baseBranch, repoName, waitsForApproval
+        case stackedOnID, stackedOnTitle, stackedOnBranch, stackedBaseLost, stackedBaseLostReason
     }
 
     init(state: CantripChildTabState, title: String, parentTitle: String, statusLine: String,
-         branch: String? = nil, baseBranch: String? = nil, repoName: String? = nil, waitsForApproval: Bool = false) {
+         branch: String? = nil, baseBranch: String? = nil, repoName: String? = nil,
+         stackedOnID: String? = nil, stackedOnTitle: String? = nil, stackedOnBranch: String? = nil,
+         stackedBaseLost: Bool = false, stackedBaseLostReason: String? = nil, waitsForApproval: Bool = false) {
         self.waitsForApproval = waitsForApproval
         self.state = state
         self.title = title
@@ -585,6 +593,11 @@ struct CantripRemoteChildTab: Decodable, Equatable {
         self.branch = branch
         self.baseBranch = baseBranch
         self.repoName = repoName
+        self.stackedOnID = stackedOnID
+        self.stackedOnTitle = stackedOnTitle
+        self.stackedOnBranch = stackedOnBranch
+        self.stackedBaseLost = stackedBaseLost
+        self.stackedBaseLostReason = stackedBaseLostReason
     }
 
     init(from decoder: Decoder) throws {
@@ -599,6 +612,11 @@ struct CantripRemoteChildTab: Decodable, Equatable {
             branch: container.decodeLenient(String.self, forKey: .branch),
             baseBranch: container.decodeLenient(String.self, forKey: .baseBranch),
             repoName: container.decodeLenient(String.self, forKey: .repoName),
+            stackedOnID: container.decodeLenient(String.self, forKey: .stackedOnID),
+            stackedOnTitle: container.decodeLenient(String.self, forKey: .stackedOnTitle).map(CantripTabMentions.plain),
+            stackedOnBranch: container.decodeLenient(String.self, forKey: .stackedOnBranch),
+            stackedBaseLost: container.decodeLenient(Bool.self, forKey: .stackedBaseLost, default: false),
+            stackedBaseLostReason: container.decodeLenient(String.self, forKey: .stackedBaseLostReason),
             waitsForApproval: container.decodeLenient(Bool.self, forKey: .waitsForApproval, default: false)
         )
     }
@@ -642,6 +660,11 @@ struct CantripRemoteChildResult: Decodable, Equatable, Identifiable {
     var branch: String? = nil
     var baseBranch: String? = nil
     var repoName: String? = nil
+    var stackedOnID: String? = nil
+    var stackedOnTitle: String? = nil
+    var stackedOnBranch: String? = nil
+    var stackedBaseLost = false
+    var stackedBaseLostReason: String? = nil
     var mergeCommit: String? = nil
     var conflictFiles: [String] = []
     var conflictExcerpt: String? = nil
@@ -650,7 +673,7 @@ struct CantripRemoteChildResult: Decodable, Equatable, Identifiable {
     /// Why a merge is waiting or stopped, in plain words.
     var note: String? = nil
     /// What the card offers now (`POST …/children/{id}/{action}`): open, requeue, discard,
-    /// resolve, keepParent, keepChild, leave, retry, merge.
+    /// resolve, keepParent, keepChild, leave, retry, merge, moveToBase.
     var actions: [String] = []
     /// Its merge waits for your approval, on an action card.
     var waitsForApproval = false
@@ -658,12 +681,15 @@ struct CantripRemoteChildResult: Decodable, Equatable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case waitsForApproval
         case id, title, prompt, state, statusLine, summary, replies, files, branch, baseBranch, repoName
+        case stackedOnID, stackedOnTitle, stackedOnBranch, stackedBaseLost, stackedBaseLostReason
         case mergeCommit, conflictFiles, conflictExcerpt, cleanFileCount, note, actions
     }
 
     init(id: String, title: String, prompt: String = "", state: CantripChildTabState, statusLine: String = "",
          summary: String = "", replies: [String] = [], files: [FileChange] = [], branch: String? = nil,
-         baseBranch: String? = nil, repoName: String? = nil, mergeCommit: String? = nil,
+         baseBranch: String? = nil, repoName: String? = nil, stackedOnID: String? = nil,
+         stackedOnTitle: String? = nil, stackedOnBranch: String? = nil, stackedBaseLost: Bool = false,
+         stackedBaseLostReason: String? = nil, mergeCommit: String? = nil,
          conflictFiles: [String] = [], conflictExcerpt: String? = nil, cleanFileCount: Int = 0,
          note: String? = nil, actions: [String] = [], waitsForApproval: Bool = false) {
         self.waitsForApproval = waitsForApproval
@@ -678,6 +704,11 @@ struct CantripRemoteChildResult: Decodable, Equatable, Identifiable {
         self.branch = branch
         self.baseBranch = baseBranch
         self.repoName = repoName
+        self.stackedOnID = stackedOnID
+        self.stackedOnTitle = stackedOnTitle
+        self.stackedOnBranch = stackedOnBranch
+        self.stackedBaseLost = stackedBaseLost
+        self.stackedBaseLostReason = stackedBaseLostReason
         self.mergeCommit = mergeCommit
         self.conflictFiles = conflictFiles
         self.conflictExcerpt = conflictExcerpt
@@ -702,6 +733,11 @@ struct CantripRemoteChildResult: Decodable, Equatable, Identifiable {
             branch: container.decodeLenient(String.self, forKey: .branch),
             baseBranch: container.decodeLenient(String.self, forKey: .baseBranch),
             repoName: container.decodeLenient(String.self, forKey: .repoName),
+            stackedOnID: container.decodeLenient(String.self, forKey: .stackedOnID),
+            stackedOnTitle: container.decodeLenient(String.self, forKey: .stackedOnTitle).map(CantripTabMentions.plain),
+            stackedOnBranch: container.decodeLenient(String.self, forKey: .stackedOnBranch),
+            stackedBaseLost: container.decodeLenient(Bool.self, forKey: .stackedBaseLost, default: false),
+            stackedBaseLostReason: container.decodeLenient(String.self, forKey: .stackedBaseLostReason),
             mergeCommit: container.decodeLenient(String.self, forKey: .mergeCommit),
             conflictFiles: container.decodeLenient([String].self, forKey: .conflictFiles, default: []),
             conflictExcerpt: container.decodeLenient(String.self, forKey: .conflictExcerpt),

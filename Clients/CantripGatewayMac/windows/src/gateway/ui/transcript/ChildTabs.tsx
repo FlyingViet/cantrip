@@ -6,7 +6,7 @@ import type {
   ChildTabAction, QueuePlan, RemoteChildConversation, RemoteChildResult, RemoteChildTab, RemoteMessage,
 } from "../../api/types";
 import {
-  bannerText, chipGlyph, chipTone, conflictLead, conflictOptions, excerptLineKind, extraActions, firstLine, summaryText,
+  bannerText, chipGlyph, chipTone, conflictLead, conflictOptions, excerptLineKind, extraActions, firstLine, stackedLabel, summaryText,
 } from "../../state/childTabs";
 import { approvalForRepository } from "../../state/approvals";
 import { makeReplyDraft, selectedQuoteInElement, type ReplyDraft } from "../../state/messageReply";
@@ -29,7 +29,7 @@ import { workFold, workSummary } from "./workNotes";
 
 const VERBS: Record<ChildTabAction, string> = {
   open: "open it", requeue: "move it back to this tab", discard: "discard it", resolve: "start the merge", keepParent: "keep that version",
-  keepChild: "keep that version", leave: "leave it unmerged", retry: "try the merge again", merge: "merge it",
+  keepChild: "keep that version", leave: "leave it unmerged", retry: "try the merge again", merge: "merge it", moveToBase: "move it onto the base branch",
 };
 
 async function runAction(parentID: string, child: RemoteChildResult, action: ChildTabAction): Promise<void> {
@@ -262,6 +262,7 @@ export function ChildResultCard(props: {
       <button type="button" class="child-thread-toggle" aria-expanded={open ? "true" : "false"}
         title="Show the full conversation and generated images" onClick={() => setOpen(!open)}>
         <span class="child-lane"><Icon name="arrow.triangle.branch" size={12} />Child tab · {child.title}</span>
+        {stackedLabel(child.stackedOnTitle) ? <span class="child-stacked">{stackedLabel(child.stackedOnTitle)}</span> : null}
         <span class="child-tag"><Icon name="arrow.uturn.backward" size={12} /><span class="truncate">{tag}</span>
           <Icon name="chevron.down" size={12} class={open ? "flipped" : undefined} /></span>
       </button>

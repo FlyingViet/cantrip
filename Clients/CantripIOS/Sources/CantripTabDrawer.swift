@@ -458,6 +458,12 @@ struct CantripTabList<Actions: View>: View {
                                 .lineLimit(2)
                         }
                         .font(.body.weight(.semibold))
+                    }
+                    if let stacked = CantripChildTabText.stackedLabel(session.child?.stackedOnTitle) {
+                        Text(verbatim: stacked)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(CantripChildTabStyle.lane)
+                            .lineLimit(1)
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         CantripTabAgeText(date: session.lastActivityDate)

@@ -42,6 +42,10 @@ describe("child tab cards", () => {
     expect(conflictLead(child({ conflictFiles: ["a.ts"] }))).toBe("Both branches changed the same lines in a.ts.");
     expect(bannerText({ state: "working", title: "x", parentTitle: "Cantrip", statusLine: "Working", branch: "cantrip/child/x", baseBranch: "main" }))
       .toBe("Child tab of Cantrip · cantrip/child/x → main · Working");
+    expect(bannerText({ state: "working", title: "Beta consumer", parentTitle: "Cantrip", statusLine: "Working", branch: "cantrip/child/beta", baseBranch: "origin/main", stackedOnTitle: "Alpha parser" }))
+      .toBe("Child tab of Cantrip · stacked on Alpha parser · cantrip/child/beta → origin/main · Working");
+    expect(extraActions(child({ state: "finished", branch: "cantrip/child/beta", baseBranch: "origin/main", stackedOnTitle: "Alpha parser", stackedBaseLost: true, actions: ["moveToBase", "discard", "open"] })).map((a) => a.label))
+      .toEqual(["Move onto origin/main", "Discard"]);
     expect(bannerText({ state: "noChanges", title: "x", parentTitle: "Notes", statusLine: "Done · no repository to merge" }))
       .toBe("Child tab of Notes · Done · no repository to merge");
     expect(summaryText(child({}))).toBe("Working on it in its own tab.");

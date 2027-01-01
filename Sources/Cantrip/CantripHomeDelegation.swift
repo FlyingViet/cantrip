@@ -720,7 +720,8 @@ final class CantripHomeDelegations {
         let parent = allHandoffs.first { $0.id == id }.map { $0.parentTabTitle ?? $0.tabTitle } ?? "its tab"
         switch outcome {
         case .starting(let child):
-            update(id) { $0.childTabRequest = "Started in child tab “\(child.title)” (\(child.id.uuidString)) of “\(parent)”." }
+            let stacked = child.stackedOnTitle.map { ", stacked on “\($0)”" } ?? ""
+            update(id) { $0.childTabRequest = "Started in child tab “\(child.title)” (\(child.id.uuidString)) of “\(parent)”\(stacked)." }
         case .refused(let reason):
             update(id) { $0.childTabRequest = Self.keptQueuedPrefix + reason }
             Log.write("home: handoff \(id.uuidString.prefix(8)) stays queued instead of a child tab: \(reason)")
@@ -1561,13 +1562,20 @@ final class CantripHomeDelegations {
         until the tab is free. To start independent work in a new child
         tab of a busy tab right away (its own branch, run in parallel, merged back when done), add
         "childTab":true. Cantrip makes the same checks as the Run in Child Tab button
-        (\(ChildTabCoordinator.perParentLimit) child tabs per tab, \(ChildTabCoordinator.overallLimit) in all, no private tabs), and its
-        confirmation names the child tab's ID or says why the handoff stays queued instead. Never
-        set childTab with dependsOn or for work that needs the tab's current run. A queued handoff
+        (\(ChildTabCoordinator.perParentLimit) child tabs per tab, \(ChildTabCoordinator.overallLimit) in all, no private tabs, stack depth at most \(ChildTabStack.maxStackDepth)), and its
+        confirmation names the child tab's ID (and "stacked on X" when stacked) or says why the
+        handoff stays queued instead. To stack dependent work on an unfinished child tab of the
+        same tab and repository right away (instead of waiting in the queue), set both
+        "childTab":true and "dependsOn" naming that child tab's handoff (or "$prev" in a batch):
+        its branch begins at that child's tip, restacks automatically when that child updates, and
+        lands right behind it through the landing line. Never set childTab for work that needs the
+        parent tab's own current run; dependsOn on work that isn't in a child tab stays queued as
+        before. A queued handoff
         listed below with its handoff ID can be started the same way with
         `\(TabInsight.command) handoffs fork <handoff ID>`. Set dependsOn only when the work truly
         needs another item in that tab finished first (its result, or the same code); never just
-        to order work ("queue after X"): it stays queued until that one's doneWhen is met. Reply with one short sentence naming the tab that is
+        to order work ("queue after X"): without a child tab to stack on, it stays queued until
+        that one's doneWhen is met. Reply with one short sentence naming the tab that is
         taking it, then end the reply with one fenced `cantrip-delegate` JSON object per tab (at
         most 3).
         Write it as a brief: Cantrip turns it into the tab's prompt and adds the user's own message.
@@ -1578,8 +1586,8 @@ final class CantripHomeDelegations {
         "doneWhen":"each required outcome the tab can prove in its own turn, with its observable check and expected result",
         "provedLater":[{"text":"a proof that can only exist later","kind":"install|schedule|user|time",
         "checkAfter":"+24h, 22:35 or a date; null for a day after it finishes"}] or null,
-        "dependsOn":"the queued or running work it must wait for, or null","prompt":"extra instructions or null",
-        "childTab":true only to start it now in a child tab of a busy tab (independent work), else null}
+        "dependsOn":"the queued, running, or unfinished child-tab work it depends on, or null","prompt":"extra instructions or null",
+        "childTab":true to start now in a child tab (independent work, or stacked on an unfinished child tab of the same tab and repo named in dependsOn; stack depth at most \(ChildTabStack.maxStackDepth)), else null}
         Scope checks to this task and revision. Name the behavior and boundary to verify, not just
         a build. Keep in-turn proof in doneWhen and put what needs an install going live, a
         scheduled run, the user's or an outside approval, or time (a day of use) in provedLater:

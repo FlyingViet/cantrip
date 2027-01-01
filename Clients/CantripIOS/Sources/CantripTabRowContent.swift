@@ -11,6 +11,8 @@ struct CantripTabRowContent: Equatable {
     let title: String
     let indicator: CantripTabStatusIndicator.Kind
     let isChildTab: Bool
+    /// "stacked on <X>" when this child tab is stacked on an unfinished lower child tab.
+    let stackedBadge: String?
     let isLocalPrivate: Bool
     let isStreaming: Bool
     let backgroundTaskCount: Int
@@ -28,14 +30,19 @@ struct CantripTabRowContent: Equatable {
         title = session.title
         indicator = CantripTabStatusIndicator.Kind(session)
         isChildTab = session.isChildTab
+        let stacked = CantripChildTabText.stackedLabel(session.child?.stackedOnTitle)
+        stackedBadge = stacked
         isLocalPrivate = session.isLocalPrivate == true
         isStreaming = session.isStreaming
         backgroundTaskCount = session.backgroundTaskCount ?? 0
         lastActivityDate = session.lastActivityDate
         let detail = CantripTabRowText.detail(for: session, now: now)
         self.detail = detail
-        help = session.child.map { "Child tab of \($0.parentTitle) · \($0.statusLine)" }
-            ?? detail?.text ?? session.title
+        help = session.child.map {
+            "Child tab of \($0.parentTitle)"
+                + (stacked.map { " · \($0)" } ?? "")
+                + " · \($0.statusLine)"
+        } ?? detail?.text ?? session.title
         accessibilityLabel = CantripSessionPicker.accessibilityTitle(for: session)
         accessibilityValue = session.tabRowAccessibilityValue(detail: detail, now: now)
     }

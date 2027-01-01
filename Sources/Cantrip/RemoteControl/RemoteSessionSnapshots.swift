@@ -364,6 +364,11 @@ extension RemoteControlServer {
             child["branch"] = record.branch
             child["baseBranch"] = record.targetBranch
             child["repoName"] = record.repoName
+            child["stackedOnID"] = record.stackedOnID?.uuidString
+            child["stackedOnTitle"] = record.stackedOnTitle
+            child["stackedOnBranch"] = record.stackedOnBranch
+            if record.stackedBaseLost == true { child["stackedBaseLost"] = true }
+            child["stackedBaseLostReason"] = record.stackedBaseLostReason
             if record.waitsForApproval { child["waitsForApproval"] = true }
             result["child"] = child
         }
