@@ -869,7 +869,7 @@ case "$1 $2" in
 "image inspect") case "$4" in *Architecture*) echo arm64 ;; *) echo "${IMAGE_USER-cantrip}" ;; esac ;;
 "run --rm") [ -z "${STORE_BROKEN-}" ] || { echo "exec format error" >&2; exit 1; }; echo "rqlited v10.10.2 linux arm64 go1.27.4" >&2 ;;
 "run -d") echo started ;;
-"exec "*) printf 'HTTP/1.0 200 OK\\r\\n\\r\\n%s\\n' "{\\"host\\":\\"cantrip-witness\\",\\"protocol\\":${PROTOCOL-1},\\"state\\":\\"not-joined\\",\\"tier\\":\\"witness\\"}" ;;
+"exec "*) case "$*" in *ca-certificates.crt*) [ -z "${CERTS_MISSING-}" ] ;; *) printf 'HTTP/1.0 200 OK\\r\\n\\r\\n%s\\n' "{\\"host\\":\\"cantrip-witness\\",\\"protocol\\":${PROTOCOL-1},\\"state\\":\\"not-joined\\",\\"tier\\":\\"witness\\"}" ;; esac ;;
 esac
 """
 
@@ -890,14 +890,16 @@ def witness_smoke_test(root: Path) -> Result:
 
     try:
         good, before = problem(script), problem(script.replace("-version 2>&1 |", "-version |"))
-        bad = [problem(script, STORE_BROKEN="1"), problem(script, IMAGE_USER=""), problem(script, PROTOCOL="2")]
+        bad = [problem(script, STORE_BROKEN="1"), problem(script, IMAGE_USER=""), problem(script, PROTOCOL="2"),
+               problem(script, CERTS_MISSING="1")]
     except (OSError, subprocess.SubprocessError) as error:
         return Result(oid, "DIFFERENTIAL", False, f"Witness/smoke.sh could not be run: {error}")
-    refused = bad == ["the store doesn't run", "the image runs as root", "/health doesn't report its protocol"]
+    refused = bad == ["the store doesn't run", "the image runs as root", "/health doesn't report its protocol",
+                      "root certificates are missing"]
     return Result(
         oid, "DIFFERENTIAL", good is None and refused,
         "the witness image's real start-up test accepts a good image, and refuses one whose store doesn't start, that runs as "
-        "root or that speaks another protocol" if good is None and refused else f"good image: {good}; bad ones: {bad}",
+        "root, that speaks another protocol or that lacks root certificates" if good is None and refused else f"good image: {good}; bad ones: {bad}",
         Control("the script as it was, reading only standard output", before == "the store doesn't run", str(before)))
 
 

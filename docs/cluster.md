@@ -447,7 +447,10 @@ cantrip cluster voters add desk-b witness      # on the main device
 
 In a container (`Witness/Dockerfile`), set `CANTRIP_WITNESS_ADDRESS` to the host's address and port 7788,
 because the other voters can't reach the container's own, and `CANTRIP_JOIN_ADDRESS` to the main device.
-`Scripts/cluster-store --witness` builds it for Linux, macOS and Windows.
+If the container host doesn't resolve tailnet names via MagicDNS (common on a NAS), add `--add-host` /
+`ExtraHosts` (or custom DNS) entries for every device that can become the coordinator — for example both
+`desk-a.example.ts.net` and `desk-b.example.ts.net` — so the witness can join and follow a new leader
+after a takeover. `Scripts/cluster-store --witness` builds it for Linux, macOS and Windows.
 
 ## Home's data on every main device
 
@@ -664,10 +667,12 @@ docker run -d --name cantrip-member -v cantrip-member-data:/data -p 7787:7787 \
 docker exec cantrip-member node /opt/cantrip/cantrip-member.cjs probe
 ```
 
-A container usually can't look up tailnet names, or finds the public address of one. Give it the
-coordinator's: `--add-host <coordinator name>.<tailnet>.ts.net:<its tailnet address>` (the NAS must be on
-the tailnet). Check the route before joining: `/health` over that `https://` address answers with the
-protocol. After a removal, delete `/data/removed` in the volume to let it ask again.
+A container usually can't look up tailnet names, or finds the public address of one. Give it an
+`--add-host` (or `ExtraHosts`) entry for every device that can become the coordinator —
+`--add-host <coordinator name>.<tailnet>.ts.net:<its tailnet address>` for each (the NAS must be on
+the tailnet) — so it can also follow a new leader after a takeover. Check the route before joining:
+`/health` over that `https://` address answers with the protocol. After a removal, delete `/data/removed`
+in the volume to let it ask again.
 
 The container does not mount the host's Docker socket, so the probe reports Docker as not
 mounted by design. When removed it erases its key and does not rejoin on its own.

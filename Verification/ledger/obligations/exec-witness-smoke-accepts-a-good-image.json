@@ -2,5 +2,5 @@
  "id": "exec-witness-smoke-accepts-a-good-image",
  "tier": "DIFFERENTIAL",
  "exercises": "real-code",
- "summary": "the witness image's real start-up test (Witness/smoke.sh), with docker stubbed, accepts an image whose programs answer as the real ones do and refuses one whose store doesn't start, that runs as root or that speaks another protocol; negative control: the script as it was, reading only standard output, refuses the good image"
+ "summary": "the witness image's real start-up test (Witness/smoke.sh), with docker stubbed, accepts an image whose programs answer as the real ones do and refuses one whose store doesn't start, that runs as root, that speaks another protocol or that lacks /etc/ssl/certs/ca-certificates.crt; negative control: the script as it was, reading only standard output, refuses the good image"
 }

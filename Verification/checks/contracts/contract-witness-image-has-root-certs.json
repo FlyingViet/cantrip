@@ -1,0 +1,25 @@
+{
+ "id": "contract-witness-image-has-root-certs",
+ "summary": "the witness container image installs ca-certificates and clears apt lists before switching to the non-root cantrip user, and its start-up test checks /etc/ssl/certs/ca-certificates.crt",
+ "clauses": [
+  {
+   "file": "Witness/Dockerfile",
+   "snippets": [
+    "FROM debian:12-slim",
+    "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*",
+    "USER cantrip"
+   ]
+  },
+  {
+   "file": "Witness/smoke.sh",
+   "snippets": [
+    "/etc/ssl/certs/ca-certificates.crt"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Witness/Dockerfile",
+  "old": "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*",
+  "new": ""
+ }
+}

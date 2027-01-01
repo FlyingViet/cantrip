@@ -4,6 +4,7 @@
 # or the container uses the host's network.
 FROM debian:12-slim
 ARG TARGETARCH
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --home-dir /data cantrip && mkdir /data && chown cantrip /data
 COPY linux-${TARGETARCH}/cantrip-witness linux-${TARGETARCH}/rqlited /opt/cantrip/
 USER cantrip

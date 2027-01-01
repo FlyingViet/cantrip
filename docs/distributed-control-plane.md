@@ -424,8 +424,13 @@ third workstation and without assuming a NAS.
   architecture.
 - **Install and pairing.** Installed as a background service (`cantrip-witness install`
   wires up `systemd`, `launchd` or a Windows Service) or started from the
-  container image, then paired with `cantrip-witness join [<address>]` or
-  tailnet/Bonjour discovery. Pairing uses the exact same biometric-gated
+  container image (`Witness/Dockerfile`, which includes `ca-certificates` for
+  HTTPS verification), then paired with `cantrip-witness join [<address>]` or
+  tailnet/Bonjour discovery. When running the container on a NAS without
+  Tailscale MagicDNS, map every potential coordinator hostname (for example
+  `desk-a.example.ts.net` and `desk-b.example.ts.net`) via `ExtraHosts` /
+  `--add-host` or custom DNS so the witness can join and follow a new leader
+  on failover. Pairing uses the exact same biometric-gated
   one-tap approval on an owner device as member onboarding
   ([section 10.2](#102-trust)), including the short confirmation code when
   joining off-tailnet. The signed approval binds `role: witness-only`: every

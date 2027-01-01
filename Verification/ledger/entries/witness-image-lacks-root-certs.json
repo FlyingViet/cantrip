@@ -1,0 +1,19 @@
+{
+ "id": "witness-image-lacks-root-certs",
+ "title": "The witness container image had no root CA certificates, so cantrip-witness failed HTTPS TLS verification when joining a coordinator or following a new leader",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "n/a",
+  "clients": "Witness container image pending rebuild and install",
+  "evidence": "2026-12-31: Witness/Dockerfile (debian:12-slim) omitted ca-certificates, causing x509 unknown-authority errors on POST /cluster/v1/join over HTTPS. Witness/Dockerfile now installs ca-certificates and removes /var/lib/apt/lists/* before USER cantrip, and Witness/smoke.sh checks that /etc/ssl/certs/ca-certificates.crt contains PEM certificates as the runtime cantrip user. Negative controls seen: removing the ca-certificates RUN line fails contract-witness-image-has-root-certs, and omitting /etc/ssl/certs/ca-certificates.crt in stubbed docker fails Witness/smoke.sh (exec-witness-smoke-accepts-a-good-image)."
+ },
+ "obligations": [
+  "contract-witness-image-has-root-certs",
+  "exec-witness-smoke-accepts-a-good-image",
+  "suite-cluster-witness"
+ ]
+}

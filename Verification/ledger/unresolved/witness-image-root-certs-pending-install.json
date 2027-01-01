@@ -1,0 +1,8 @@
+{
+ "id": "witness-image-root-certs-pending-install",
+ "entry": "witness-image-lacks-root-certs",
+ "kind": "external wait",
+ "summary": "The updated cantrip-witness container image has not been rebuilt with Docker or deployed yet.",
+ "evidence": "2026-12-31: verified locally via contract-witness-image-has-root-certs, exec-witness-smoke-accepts-a-good-image (stubbed docker) and suite-cluster-witness; Docker is not installed on this Mac, so the real multi-arch container build runs in .github/workflows/cantrip-witness.yml and on the container host.",
+ "closes_when": "The cantrip-witness image workflow builds and smoke-tests amd64 and arm64 with /etc/ssl/certs/ca-certificates.crt present, and a deployed witness container joins its coordinator over HTTPS."
+}

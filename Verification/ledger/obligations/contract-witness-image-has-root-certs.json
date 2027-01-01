@@ -1,0 +1,6 @@
+{
+ "id": "contract-witness-image-has-root-certs",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "the witness container image installs ca-certificates and clears apt lists before switching to the non-root cantrip user, and its start-up test checks /etc/ssl/certs/ca-certificates.crt"
+}

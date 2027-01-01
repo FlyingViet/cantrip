@@ -1,6 +1,7 @@
 #!/bin/sh
-# Starts a cantrip-witness image and checks that it runs without root, that its store program runs there, and what it
-# says about itself: smoke.sh IMAGE ARCH. It joins nothing. Used by .github/workflows/cantrip-witness.yml.
+# Starts a cantrip-witness image and checks that it runs without root, that its store program runs there, that root
+# certificates are installed for HTTPS, and what it says about itself: smoke.sh IMAGE ARCH. It joins nothing. Used by
+# .github/workflows/cantrip-witness.yml.
 set -eu
 image=$1
 arch=$2
@@ -19,3 +20,4 @@ done
 echo "$health"
 echo "$health" | grep -q '"protocol": *1' || { echo "/health doesn't report its protocol"; exit 1; }
 echo "$health" | grep -q 'witness' || { echo "/health doesn't say it is a witness"; exit 1; }
+docker exec "$name" grep -q 'BEGIN CERTIFICATE' /etc/ssl/certs/ca-certificates.crt 2>/dev/null || { echo "root certificates are missing"; exit 1; }
