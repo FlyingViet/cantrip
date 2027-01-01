@@ -6,8 +6,19 @@ extension ChatSession {
     /// doesn't fail every check. Backends the limit tracker blocks go last; Private Local and other
     /// tabs that may not fail over to the cloud keep their own router only.
     var routerProvider: MessageRouter.Provider {
+        routerProvider(tier: .fast)
+    }
+
+    /// Standard-tier tool-free router (e.g. Sonnet / GPT-5.6 / Gemini Neon) used to escalate a
+    /// Done-when check once when the fast tier fails, contradicts itself, or lacks confidence,
+    /// before falling back to a local model. Private Local keeps its own local router only.
+    var standardRouterProvider: MessageRouter.Provider {
+        routerProvider(tier: .standard)
+    }
+
+    func routerProvider(tier: ModelTier) -> MessageRouter.Provider {
         let kind = runningBackendKind ?? effectiveBackendKind
-        let primary = routerProvider(for: kind, auxiliary: true)
+        let primary = routerProvider(for: kind, auxiliary: true, tier: tier)
         guard allowsCloudFailover else { return primary.provider }
         var kinds: [BackendKind] = [kind]
         for entry in fallbackChain {
@@ -18,7 +29,7 @@ extension ChatSession {
         var seen = Set<String>()
         let tracker = BackendLimitTracker.shared
         for (index, next) in kinds.enumerated() {
-            let candidate = index == 0 ? primary : routerProvider(for: next, auxiliary: false)
+            let candidate = index == 0 ? primary : routerProvider(for: next, auxiliary: false, tier: tier)
             if case .unavailable = candidate.provider { continue }
             guard seen.insert(candidate.provider.label).inserted else { continue }
             if tracker.routingBlock(candidate.backend) != nil {
@@ -35,31 +46,37 @@ extension ChatSession {
         }
     }
 
-    /// One backend's tool-free router on its fast tier, and the backend that actually answers
-    /// (Antigravity when `auxiliary` and the user routes every tab through Gemini Flash).
-    func routerProvider(for kind: BackendKind, auxiliary: Bool) -> (backend: BackendKind, provider: MessageRouter.Provider) {
+    /// One backend's tool-free router on `tier` (defaulting to `.fast`), and the backend that
+    /// actually answers (Antigravity when `auxiliary` and the user routes every tab through Gemini).
+    func routerProvider(for kind: BackendKind, auxiliary: Bool, tier: ModelTier = .fast) -> (backend: BackendKind, provider: MessageRouter.Provider) {
         if kind == .localModel {
             return (kind, .local(baseURL: settings.localBaseURL, model: settings.localModel, apiKey: settings.localAPIKey))
         }
-        // Gemini Flash routes an Antigravity tab's own messages; other backends' messages go to
+        let effortOverride = tier == .standard ? "low" : ""
+        // Gemini routes an Antigravity tab's own messages; other backends' messages go to
         // Google only when the user opts in (agyAuxiliaryRouting) or lists Antigravity as a backup.
         if kind == .antigravity || (auxiliary && settings.agyAuxiliaryRouting),
            let agyCommand = AntigravityBackend.resolveExecutable(customPath: settings.agyPath) {
-            let fast = settings.resolveTier(.fast, on: .antigravity).model
+            let resolved = settings.resolveTier(tier, on: .antigravity, effort: effortOverride).model
+            let fallbackModel = tier == .fast
+                ? AntigravityTaskTier.smallModel(available: settings.agyAvailableModels)
+                : AntigravityTaskTier.argonModel(available: settings.agyAvailableModels, effort: "medium")
             return (.antigravity, .antigravity(
                 command: agyCommand,
-                model: fast.isEmpty ? AntigravityTaskTier.smallModel(available: settings.agyAvailableModels) : fast
+                model: resolved.isEmpty ? fallbackModel : resolved
             ))
         }
         switch kind {
         case .copilot:
-            let fast = settings.resolveTier(.fast, on: .copilot)
+            let resolved = settings.resolveTier(tier, on: .copilot, effort: effortOverride)
+            let fallback = tier == .fast ? MessageRouter.copilotModel : "claude-sonnet-5.5"
             return (kind, .copilot(command: ToolLocator.shared.copilotCommand(configured: settings.copilotPath),
-                                   model: fast.model.isEmpty ? MessageRouter.copilotModel : fast.model, effort: fast.effort))
+                                   model: resolved.model.isEmpty ? fallback : resolved.model, effort: resolved.effort))
         case .claudeCode:
-            let fast = settings.resolveTier(.fast, on: .claudeCode)
+            let resolved = settings.resolveTier(tier, on: .claudeCode, effort: effortOverride)
+            let fallback = tier == .fast ? MessageRouter.claudeModel : "sonnet"
             return (kind, .claude(command: settings.claudePath.isEmpty ? "claude" : settings.claudePath,
-                                  model: fast.model.isEmpty ? MessageRouter.claudeModel : fast.model, effort: fast.effort))
+                                  model: resolved.model.isEmpty ? fallback : resolved.model, effort: resolved.effort))
         case .localModel:
             return (kind, .local(baseURL: settings.localBaseURL, model: settings.localModel, apiKey: settings.localAPIKey))
         case .codex, .copilotRemote, .antigravity, .acp:

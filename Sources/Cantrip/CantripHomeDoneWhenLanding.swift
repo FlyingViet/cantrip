@@ -217,6 +217,7 @@ extension CantripHomeDelegations {
             doneWhenRechecksRunning.insert(id)
             let ownerManager = manager
             let provider = manager.homeSession.routerProvider
+            let escalationProvider = manager.homeSession.standardRouterProvider
             Task { @MainActor [weak self, weak ownerManager] in
                 let (landed, own, typed) = await Task.detached(priority: .utility) { () -> (CantripHomeLanding.Landed?, [String], [String]?) in
                     guard let landed = CantripHomeLanding.probe(child, replies: replies) else { return (nil, [], nil) }
@@ -236,7 +237,7 @@ extension CantripHomeDelegations {
                 self.update(id) { $0.doneWhenLanded = landed.tip }
                 Log.write("home: handoff \(id)'s child tab landed on \(landed.target) at \(landed.tip.prefix(9)); re-checking Done when")
                 let verdict: Result<CantripHomeDoneWhen.Verdict, Error>
-                do { verdict = .success(try await CantripHomeDoneWhen.check(input, provider)) }
+                do { verdict = .success(try await CantripHomeDoneWhen.checkWithEscalation(input, provider: provider, escalationProvider: escalationProvider)) }
                 catch { verdict = .failure(error) }
                 self.doneWhenRechecksRunning.remove(id)
                 self.applyRecheck(id, through: UUID(), verdict: verdict)

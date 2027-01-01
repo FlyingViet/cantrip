@@ -15,7 +15,7 @@ enum MessageRouter {
     static let copilotNoTools = "--available-tools=cantrip_no_tools"
 
     /// Each CLI runs the model and effort the caller picks (the fast model tier); "" sends no effort.
-    enum Provider {
+    enum Provider: Equatable {
         case copilot(command: String, model: String = MessageRouter.copilotModel, effort: String = "")
         case claude(command: String, model: String = MessageRouter.claudeModel, effort: String = "")
         case antigravity(command: String, model: String = MessageRouter.antigravityModel)

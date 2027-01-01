@@ -41,20 +41,31 @@ extension CantripHomeDoneWhen {
     }
 
     private static func matches(_ clauses: [Clause], line: [String]) -> Bool {
-        var position = 0, started = false, exact = 0, longest = 0
+        var position = 0, started = false, exact = 0, longest = 0, contiguousRun = 0, exactClauses = 0
         func skippable(_ range: Range<Int>) -> Bool { !started || !line[range].contains(where: isVerdict) }
         for clause in clauses {
             if let start = find(clause.words, in: line, from: position), skippable(position..<start) {
+                let clauseLength = length(clause.words)
+                let contiguous = started && start == position
+                contiguousRun = contiguous ? (contiguousRun + 1 + clauseLength) : clauseLength
                 (position, started) = (start + clause.words.count, true)
-                exact += length(clause.words)
-                longest = max(longest, length(clause.words))
-            } else if let end = findSkipping(clause.words, in: line, from: position, skippable: { !started || skippable($0) }) {
-                (position, started) = (end, true)
+                exact += clauseLength
+                exactClauses += 1
+                longest = max(longest, contiguousRun)
+            } else if let skipped = findSkipping(clause.words, in: line, from: position,
+                                                 leadingSkippable: skippable) {
+                (position, started) = (skipped.end, true)
+                exact += skipped.exact
+                longest = max(longest, skipped.longest)
+                contiguousRun = skipped.trailingRun
             } else if !clause.isLabel || clause.words.contains(where: { isVerdict($0) || $0.contains(where: \.isNumber) }) {
                 return false
             }
         }
-        return longest >= 12 && Double(exact) >= 0.6 * Double(length(clauses.flatMap(\.words)))
+        let total = length(clauses.flatMap(\.words))
+        let hasDistinctiveToken = clauses.flatMap(\.words).contains { $0.contains(where: \.isNumber) || $0.count >= 8 }
+        let meetsLongest = longest >= 12 || (exactClauses >= 3 && exact >= 18 && hasDistinctiveToken)
+        return meetsLongest && Double(exact) >= 0.6 * Double(total)
     }
 
     private static func isVerdict(_ word: String) -> Bool { verdictWords.contains(word) || word.hasSuffix("n't") }
@@ -67,14 +78,66 @@ extension CantripHomeDoneWhen {
         return (from...(line.count - words.count)).first { line[$0] == first && line[$0..<($0 + words.count)].elementsEqual(words) }
     }
 
+    private struct SkipMatch {
+        var end: Int
+        var exact: Int
+        var longest: Int
+        var trailingRun: Int
+    }
+
     /// The end of `words` in `line` in order with words left out between them, all `skippable`.
-    private static func findSkipping(_ words: [String], in line: [String], from: Int, skippable: (Range<Int>) -> Bool) -> Int? {
-        var position = from
-        for word in words {
-            guard let next = line[position...].firstIndex(of: word), skippable(position..<next) else { return nil }
-            position = next + 1
+    /// Credits contiguous runs of >=2 adjacent words (or a single word >=12 chars) toward `exact`
+    /// and `longest`, so omitting one parenthetical clause on the same line doesn't zero out an
+    /// otherwise verbatim excerpt while scattered single words still fail.
+    private static func findSkipping(
+        _ words: [String], in line: [String], from: Int, leadingSkippable: (Range<Int>) -> Bool
+    ) -> SkipMatch? {
+        guard let first = words.first, from < line.count else { return nil }
+        var best: SkipMatch?
+        for startIndex in from..<line.count where line[startIndex] == first {
+            guard leadingSkippable(from..<startIndex) else { break }
+            var position = startIndex + 1
+            var run: [String] = [first]
+            var exact = 0
+            var longest = 0
+            var matched = true
+            func flushRun() {
+                let runLength = length(run)
+                if run.count >= 2 || runLength >= 12 {
+                    exact += runLength
+                    longest = max(longest, runLength)
+                }
+                run.removeAll(keepingCapacity: true)
+            }
+            for word in words.dropFirst() {
+                guard position < line.count,
+                      let next = line[position...].firstIndex(of: word),
+                      !line[position..<next].contains(where: isVerdict) else {
+                    matched = false
+                    break
+                }
+                if next == position {
+                    run.append(word)
+                } else {
+                    flushRun()
+                    run = [word]
+                }
+                position = next + 1
+            }
+            guard matched else { continue }
+            let trailing = (run.count >= 2 || length(run) >= 12) ? length(run) : 0
+            flushRun()
+            let candidate = SkipMatch(end: position, exact: exact, longest: longest, trailingRun: trailing)
+            if let current = best {
+                if candidate.exact > current.exact
+                    || (candidate.exact == current.exact && candidate.longest > current.longest) {
+                    best = candidate
+                }
+            } else {
+                best = candidate
+            }
         }
-        return position
+        return best
     }
 
     /// The quote's clauses: split at quote marks, ellipses, semicolons, arrows, commas outside a
@@ -91,16 +154,21 @@ extension CantripHomeDoneWhen {
     /// The text's words: lowercased, without formatting or the punctuation around them. What is
     /// inside a word stays ("0.319", "7,808", "v1.1.39", "-5", "5%", "argc=26").
     private static func words(of text: String) -> [String] {
-        plain(text).split { $0.isWhitespace || "\"\u{2026}\u{2192};|".contains($0) }.compactMap { raw in
-            var word = raw
-            while let first = word.first, "(,:'".contains(first) { word.removeFirst() }
-            while let last = word.last, "),.:'!?".contains(last) { word.removeLast() }
-            return word.allSatisfy({ "-*#•·".contains($0) }) ? nil : String(word)
-        }
+        plain(text)
+            .replacingOccurrences(of: "=(", with: "= (")
+            .replacingOccurrences(of: "=[", with: "= [")
+            .replacingOccurrences(of: "={", with: "= {")
+            .split { $0.isWhitespace || "\"\u{2026}\u{2192};|".contains($0) }.compactMap { raw in
+                var word = raw
+                while let first = word.first, "([,{:'".contains(first) { word.removeFirst() }
+                while let last = word.last, ")]}.:'!?,=".contains(last) { word.removeLast() }
+                return word.isEmpty || word.allSatisfy({ "[]{}()=-*#•·".contains($0) }) ? nil : String(word)
+            }
     }
 
     private static func plain(_ text: String) -> String {
-        var text = text.lowercased()
+        var text = text.replacingOccurrences(of: #"\\([`*_"\[\]|\\])"#, with: "$1", options: .regularExpression)
+            .lowercased()
         for (from, to) in [("**", ""), ("__", ""), ("`", ""), ("\u{2018}", "'"), ("\u{2019}", "'"), ("\u{201C}", "\""),
                            ("\u{201D}", "\""), ("\u{2013}", "-"), ("\u{2014}", "-"), ("\u{2011}", "-"), ("\u{2212}", "-"),
                            ("...", "\u{2026}")] {

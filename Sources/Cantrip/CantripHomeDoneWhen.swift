@@ -78,7 +78,7 @@ enum CantripHomeDoneWhen {
         let confidence: Double
         let waitingFor: Waiting?
         let issue: Issue?
-        let evidence: [String]
+        var evidence: [String]
         /// The user's own words a met verdict relies on to depart from a criterion; "" for none.
         let approval: String
         /// The local model that graded because every cloud router failed; nil for a cloud router.
@@ -144,13 +144,17 @@ enum CantripHomeDoneWhen {
 
         /// `settled`: a contradictory verdict was asked about already, so it's taken as it is.
         static func parse(_ text: String, input: Input, settled: Bool = true) throws -> Verdict {
-            let verdict = try parse(text)
+            var verdict = try parse(text)
             if !settled, verdict.contradictory {
                 throw MessageRoutingError.rejected("it names missing proof and something to wait for at once")
             }
             if let refused = CantripHomeDoneWhen.refusedApproval(verdict, input: input) { return refused }
-            if let quote = verdict.evidence.first(where: { !CantripHomeDoneWhen.grounded($0, in: input.replies) }) {
-                throw MessageRoutingError.rejected("quoted evidence isn't in the replies: \"\(quote.prefix(120))\"")
+            if verdict.met || verdict.issue == .failedCheck {
+                if let quote = verdict.evidence.first(where: { !CantripHomeDoneWhen.grounded($0, in: input.replies) }) {
+                    throw MessageRoutingError.rejected("quoted evidence isn't in the replies: \"\(quote.prefix(120))\"")
+                }
+            } else {
+                verdict.evidence = verdict.evidence.filter { CantripHomeDoneWhen.grounded($0, in: input.replies) }
             }
             if verdict.met {
                 let items = input.doneWhen.split(whereSeparator: \.isNewline).filter {
@@ -431,6 +435,7 @@ enum CantripHomeDoneWhen {
     static func checkWithStopHooks(
         _ input: Input,
         provider: MessageRouter.Provider,
+        escalationProvider: MessageRouter.Provider? = nil,
         hookContext: CantripHookContext
     ) async -> Result<Verdict, Error> {
         let reply = input.replies.last ?? ""
@@ -448,26 +453,92 @@ enum CantripHomeDoneWhen {
                 issue: .failedCheck, evidence: [detail]
             ))
         }
-        do { return .success(try await check(input, provider)) }
+        do { return .success(try await checkWithEscalation(input, provider: provider, escalationProvider: escalationProvider)) }
         catch { return .failure(error) }
     }
 
+    /// Whether a fast-tier verdict should be re-graded once by the standard-tier router before
+    /// accepting an uncertain or conflicting outcome. Never escalates a confident `met`, `sendBack`,
+    /// or `waiting` verdict, and never escalates a verdict that already fell back to a local model.
+    static func shouldEscalate(_ verdict: Verdict) -> Bool {
+        guard verdict.gradedBy == nil else { return false }
+        if verdict.contradictory || verdict.confidence < sendBackConfidence { return true }
+        if case .unchecked = outcome(of: verdict, sendBacks: 0, canSendBack: true) { return true }
+        return false
+    }
+
+    private struct EscalationContext: Sendable {
+        let fast: MessageRouter.Provider
+        let escalation: MessageRouter.Provider
+    }
+
+    /// Bound by `checkWithEscalation` so the default `check` implementation escalates once to the
+    /// standard tier when `provider` matches `fast` (preventing tests that substitute a fixture
+    /// provider inside `check` from accidentally calling a real host CLI).
+    @TaskLocal private static var escalationContext: EscalationContext?
+
+    /// Runs `check` with an optional standard-tier escalation router for rejected, contradictory, or
+    /// low-confidence fast-tier verdicts.
+    @MainActor
+    static func checkWithEscalation(
+        _ input: Input,
+        provider: MessageRouter.Provider,
+        escalationProvider: MessageRouter.Provider?
+    ) async throws -> Verdict {
+        let context: EscalationContext? = {
+            guard let escalation = escalationProvider else { return nil }
+            if case .unavailable = escalation { return nil }
+            guard escalation.label != provider.label else { return nil }
+            return EscalationContext(fast: provider, escalation: escalation)
+        }()
+        return try await $escalationContext.withValue(context) {
+            try await check(input, provider)
+        }
+    }
+
     /// The real check: one tool-free inference with Home's router, through its fallback order (a
-    /// backend at its quota, or one whose answer isn't a verdict, hands the check to the next), then
+    /// backend at its quota, or one whose answer isn't a verdict, hands the check to the next),
+    /// escalating once to the standard tier on rejection, contradiction, or low confidence, then
     /// the user's own local model (`gradedLocallyIfNeeded`). A verdict refused for its quotes, or for
     /// contradicting itself, is asked for once more, at most once per check (`retry`).
     /// Tests replace it.
     @MainActor static var check: (Input, MessageRouter.Provider) async throws -> Verdict = { input, provider in
         let text = try input.encoded()
-        var asked = false
-        return try await gradedLocallyIfNeeded(text, provider: provider, parse: { try Verdict.parse($0, input: input) }) {
-            try await MessageRouter.decide(input: text, instructions: instructions, provider: provider,
-                                           timeout: 45, maxTokens: 600,
-                                           parse: { try Verdict.parse($0, input: input, settled: asked) }) { error, answer in
+        func runCloud(_ chosen: MessageRouter.Provider) async throws -> Verdict {
+            var asked = false
+            return try await MessageRouter.decide(input: text, instructions: instructions, provider: chosen,
+                                                  timeout: 45, maxTokens: 600,
+                                                  parse: { try Verdict.parse($0, input: input, settled: asked) }) { error, answer in
                 guard !asked, let again = retry(input, after: error, answer: answer) else { return nil }
                 asked = true
                 return again
             }
+        }
+        if let context = escalationContext, context.fast == provider {
+            do {
+                let fast = try await runCloud(provider)
+                guard shouldEscalate(fast) else { return fast }
+                Log.write("home: escalating Done when check from \(provider.label) to \(context.escalation.label) "
+                          + "(met=\(fast.met), confidence=\(String(format: "%.2f", fast.confidence)), contradictory=\(fast.contradictory))")
+                do {
+                    return try await runCloud(context.escalation)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    Log.write("home: Done when escalation to \(context.escalation.label) failed (\(error.localizedDescription)); keeping fast verdict")
+                    return fast
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                Log.write("home: Done when check failed on \(provider.label) (\(error.localizedDescription)); escalating to \(context.escalation.label)")
+                return try await gradedLocallyIfNeeded(text, provider: context.escalation, parse: { try Verdict.parse($0, input: input) }) {
+                    try await runCloud(context.escalation)
+                }
+            }
+        }
+        return try await gradedLocallyIfNeeded(text, provider: provider, parse: { try Verdict.parse($0, input: input) }) {
+            try await runCloud(provider)
         }
     }
 }

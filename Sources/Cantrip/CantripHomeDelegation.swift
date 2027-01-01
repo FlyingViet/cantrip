@@ -1098,11 +1098,13 @@ final class CantripHomeDelegations {
         guard !doneWhenChecks.contains(next.id) else { return checking }
         doneWhenChecks.insert(next.id)
         let provider = manager?.homeSession.routerProvider ?? .unavailable("Cantrip isn't ready.")
+        let escalationProvider = manager?.homeSession.standardRouterProvider
         let id = next.id
         let hookCtx = target?.hookContext() ?? CantripHookContext(tabID: next.tabID, workdir: child?.worktree ?? child?.repoRoot ?? NSHomeDirectory(), backend: "handoff", tabKind: child != nil ? "child" : "regular")
         Task { @MainActor [weak self] in
             guard let read = await self?.withLanding(input, handoff: next, child: child, replies: replies) else { return }
-            let verdict = await CantripHomeDoneWhen.checkWithStopHooks(read, provider: provider, hookContext: hookCtx)
+            let verdict = await CantripHomeDoneWhen.checkWithStopHooks(
+                read, provider: provider, escalationProvider: escalationProvider, hookContext: hookCtx)
             guard let self else { return }
             self.doneWhenChecks.remove(id)
             self.applyDoneWhen(id, input: read, verdict: verdict, preMergeLanding: preMergeLanding)
@@ -1135,11 +1137,12 @@ final class CantripHomeDelegations {
         input.ownerMessages = Self.ownerMessages(handoff, laterThanOthers: handoffs, in: target.messages, waitsForAnswer: waitsForAnswer)
         doneWhenRechecksRunning.insert(handoff.id)
         let provider = manager.homeSession.routerProvider
+        let escalationProvider = manager.homeSession.standardRouterProvider
         let id = handoff.id, through = later.lastID
         Log.write("home: re-checking handoff \(id) against Done when after a later turn in its tab")
         Task { @MainActor [weak self] in
             let verdict: Result<CantripHomeDoneWhen.Verdict, Error>
-            do { verdict = .success(try await CantripHomeDoneWhen.check(input, provider)) }
+            do { verdict = .success(try await CantripHomeDoneWhen.checkWithEscalation(input, provider: provider, escalationProvider: escalationProvider)) }
             catch { verdict = .failure(error) }
             guard let self else { return }
             self.doneWhenRechecksRunning.remove(id)

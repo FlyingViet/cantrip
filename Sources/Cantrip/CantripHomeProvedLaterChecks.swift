@@ -104,11 +104,12 @@ extension CantripHomeDelegations {
         }
         provedLaterChecksRunning.insert(itemID)
         let provider = manager.homeSession.routerProvider
+        let escalationProvider = manager.homeSession.standardRouterProvider
         Log.write("home: checking handoff \(handoffID)'s later proof \(HomeUpcoming.short(itemID)) "
                   + (scheduled ? "(scheduled)" : "(after a new reply)"))
         Task { @MainActor [weak self] in
             let verdict: Result<CantripHomeDoneWhen.Verdict, Error>
-            do { verdict = .success(try await CantripHomeDoneWhen.check(input, provider)) }
+            do { verdict = .success(try await CantripHomeDoneWhen.checkWithEscalation(input, provider: provider, escalationProvider: escalationProvider)) }
             catch { verdict = .failure(error) }
             guard let self else { return }
             self.provedLaterChecksRunning.remove(itemID)

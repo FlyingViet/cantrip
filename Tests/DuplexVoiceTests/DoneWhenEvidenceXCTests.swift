@@ -349,4 +349,150 @@ final class DoneWhenEvidenceXCTests: XCTestCase {
         XCTAssertEqual(CantripHomeProvedLater.Stats.line(stats.json),
                        "0 met · 1 failed · 0 waiting · 1 unchecked · 1 check failed · first try 0 of 1 graded")
     }
+
+    // MARK: Quote normalization regressions & standard-tier escalation
+
+    /// Covers real false quote rejections (escaped markdown backticks, truncated key=value
+    /// prefixes before `=[`, comma-separated commit lists, and omitting one parenthetical clause on
+    /// the same line) while preserving strict rejection of altered digits and skipped negations.
+    func testDec31QuoteNormalizationAndSameLineSkipAcceptGenuineExcerpts() async throws {
+        let cases: [(id: String, reply: String, quote: String)] = [
+            ("escaped-markdown",
+             #"STACKED_PROTOCOL_TEXT: Use \`"childTab":true\` for independent parallel work on a busy tab, or together with \`"dependsOn"\` when stacked."#,
+             #"STACKED_PROTOCOL_TEXT: Use `"childTab":true` for independent parallel work on a busy tab, or together with `"dependsOn"`"#),
+            ("key-value-bracket-prefix",
+             #"STACKED_RESTACK_OK: lower=Lower A newBase=e4002a4ff upper=Upper B ownCommits=["B commit 1", "B commit 2"] uncommittedIntact=true"#,
+             "STACKED_RESTACK_OK: lower=Lower A newBase=e4002a4ff upper=Upper B ownCommits"),
+            ("commit-list-punctuation",
+             "Commits `c37a1b2b`, `8bf10cd7` and `9d00e488` are on origin/main.",
+             "Commits: c37a1b2b, 8bf10cd7, 9d00e488"),
+            ("same-line-parenthetical-skip",
+             "- `scene-a1`: 33.44 ms avg (29.90 FPS) / 32.89 ms median (30.40 FPS) / p95 39.81 ms vs 34.74 / 33.79 / 45.15 ms",
+             "`scene-a1` 33.44 ms avg (29.90 FPS) / 32.89 ms median / p95 39.81 ms vs 34.74 / 33.79 / 45.15 ms"),
+        ]
+        for (index, item) in cases.enumerated() {
+            XCTAssertTrue(Check.grounded(item.quote, in: [item.reply]), "\(item.id): should be grounded")
+            let name = "dec31-\(index)"
+            let verdict = try await Check.check(input(item.reply), router(name, [answer([item.quote])]))
+            XCTAssertEqual(Check.outcome(of: verdict, sendBacks: 0), .met, item.id)
+            XCTAssertEqual(calls(name), 1, "\(item.id): accepted on first try with zero retries")
+        }
+        // Negative controls: skipping a negation/verdict word or altering any digit is still refused.
+        XCTAssertFalse(Check.grounded("The build passed on device", in: ["The build did not pass on device"]))
+        XCTAssertFalse(Check.grounded("Tests passed with 0 errors", in: ["Tests failed to pass with 0 errors"]))
+        XCTAssertFalse(Check.grounded(
+            "`scene-a1` 33.44 ms avg (29.90 FPS) / 32.89 ms median / p95 39.82 ms vs 34.74 / 33.79 / 45.15 ms",
+            in: [cases[3].reply]
+        ))
+        XCTAssertFalse(Check.grounded("Commits: c37a1b2b, 8bf10cd7, 9d00e489", in: [cases[2].reply]))
+        print("DEC31_EVIDENCE_CASES: 4/4 genuine accepted in 1 call; 4/4 altered/negated refused")
+    }
+
+    /// A decorative paraphrased quote on a `met: false` waiting or missing-evidence verdict is
+    /// stripped instead of rejecting the whole check into `unchecked`, while `met: true` and
+    /// `issue: "failedCheck"` still enforce exact grounding.
+    func testDecorativeQuotesOnNotMetAndWaitingVerdictsAreStrippedNotRejected() async throws {
+        let reply = "Build 45 is uploaded to store review; it isn't published yet."
+        let waitingPayload = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "met": false, "confidence": 0.9, "waitingFor": "user", "needsUser": true,
+            "missing": "Waiting for store publication.",
+            "evidence": ["Build 45: \"it isn't published yet\""],
+        ]), as: UTF8.self)
+        let waitingVerdict = try await Check.check(input(reply), router("decor-wait", [waitingPayload]))
+        XCTAssertEqual(Check.outcome(of: waitingVerdict, sendBacks: 0), .waiting(.user, "Waiting for store publication."))
+        XCTAssertEqual(calls("decor-wait"), 1, "not rejected or retried")
+
+        let missingPayload = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "met": false, "confidence": 0.9, "issue": "missingEvidence",
+            "missing": "No passing test output is quoted.",
+            "evidence": ["Only says uploaded, no test output"],
+        ]), as: UTF8.self)
+        let missingVerdict = try await Check.check(input(reply), router("decor-miss", [missingPayload]))
+        XCTAssertEqual(Check.outcome(of: missingVerdict, sendBacks: 0), .sendBack("Missing evidence: No passing test output is quoted."))
+        XCTAssertEqual(calls("decor-miss"), 1)
+
+        // Strict grounding still enforced for `failedCheck` (and `met`).
+        let fakeFailPayload = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "met": false, "confidence": 0.9, "issue": "failedCheck",
+            "missing": "Tests failed.",
+            "evidence": ["FAIL: testSomething crashed"],
+        ]), as: UTF8.self)
+        do {
+            _ = try await Check.check(input(reply), router("strict-fail", [fakeFailPayload]))
+            XCTFail("Ungrounded failedCheck evidence must still be rejected")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("quoted evidence isn't in the replies"), error.localizedDescription)
+        }
+        print("DEC31_DECORATIVE_QUOTES: waiting=accepted missingEvidence=accepted failedCheck=strictlyRejected")
+    }
+
+    /// Standard-tier escalation: happy-path fast verdicts never invoke standard; fast quote failures,
+    /// persistent contradictions, and low-confidence `notMet` verdicts escalate once to standard so
+    /// they recover cleanly instead of dead-ending in `unchecked`.
+    func testStandardTierEscalationRecoversFromFastFailureContradictionAndLowConfidence() async throws {
+        let reply = "Outcome: Fixed.\nQueueXCTests.testEmptyKey passed (0.012 s)."
+        func claudeRouter(_ name: String, model: String, _ answers: [String]) throws -> MessageRouter.Provider {
+            let base = try router(name, answers)
+            guard case .claude(let cmd, _, _) = base else { fatalError() }
+            return .claude(command: cmd, model: model, effort: "low")
+        }
+
+        // 1) Confident fast `met` never calls standard tier.
+        let fastMet = try claudeRouter("esc-fast-met", model: "haiku", [answer(["QueueXCTests.testEmptyKey passed (0.012 s)."])])
+        let stdUnused = try claudeRouter("esc-std-unused", model: "sonnet", [answer(["QueueXCTests.testEmptyKey passed (0.012 s)."])])
+        let v1 = try await Check.checkWithEscalation(input(reply), provider: fastMet, escalationProvider: stdUnused)
+        XCTAssertEqual(Check.outcome(of: v1, sendBacks: 0), .met)
+        XCTAssertEqual(calls("esc-fast-met"), 1)
+        XCTAssertEqual(calls("esc-std-unused"), 0)
+
+        // 2) Fast fails quote validation twice -> escalates once to standard -> recovers `.met`.
+        let fastBadQuote = try claudeRouter("esc-fast-quote", model: "haiku", [answer(["Invented line at 60 FPS"])])
+        let stdQuoteOK = try claudeRouter("esc-std-quote", model: "sonnet", [answer(["QueueXCTests.testEmptyKey passed (0.012 s)."])])
+        let v2 = try await Check.checkWithEscalation(input(reply), provider: fastBadQuote, escalationProvider: stdQuoteOK)
+        XCTAssertEqual(Check.outcome(of: v2, sendBacks: 0), .met)
+        XCTAssertEqual(calls("esc-fast-quote"), 2)
+        XCTAssertEqual(calls("esc-std-quote"), 1)
+
+        // 3) Fast stays contradictory across its retry -> escalates once to standard -> recovers `.sendBack`.
+        let both = try verdict(issue: "missingEvidence", waitingFor: "user", missing: "No regression log shown.")
+        let cleanSendBack = try verdict(issue: "missingEvidence", waitingFor: "", missing: "No regression log shown.")
+        let fastContra = try claudeRouter("esc-fast-contra", model: "haiku", [both, both])
+        let stdContra = try claudeRouter("esc-std-contra", model: "sonnet", [cleanSendBack])
+        let v3 = try await Check.checkWithEscalation(input(reply), provider: fastContra, escalationProvider: stdContra)
+        XCTAssertEqual(Check.outcome(of: v3, sendBacks: 0), .sendBack("Missing evidence: No regression log shown."))
+        XCTAssertEqual(calls("esc-fast-contra"), 2)
+        XCTAssertEqual(calls("esc-std-contra"), 1)
+
+        // 4) Fast returns low-confidence `notMet` (would otherwise dead-end as `unchecked`) -> escalates once to standard.
+        let lowConf = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "met": false, "confidence": 0.45, "issue": "missingEvidence",
+            "missing": "No integration test run is quoted.", "evidence": [String](),
+        ]), as: UTF8.self)
+        let highConf = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "met": false, "confidence": 0.9, "issue": "missingEvidence",
+            "missing": "No integration test run is quoted.", "evidence": [String](),
+        ]), as: UTF8.self)
+        let fastLow = try claudeRouter("esc-fast-low", model: "haiku", [lowConf])
+        let stdHigh = try claudeRouter("esc-std-low", model: "sonnet", [highConf])
+        let v4 = try await Check.checkWithEscalation(input(reply), provider: fastLow, escalationProvider: stdHigh)
+        XCTAssertEqual(Check.outcome(of: v4, sendBacks: 0), .sendBack("Missing evidence: No integration test run is quoted."))
+        XCTAssertEqual(calls("esc-fast-low"), 1)
+        XCTAssertEqual(calls("esc-std-low"), 1)
+
+        // 5) ChatSession.standardRouterProvider uses standard tier on cloud tabs and stays local-only on Private Local.
+        let tab = ChatSession(id: UUID(), copilotBackend: TabBackend(),
+                              backendOverrides: Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, TabBackend() as Backend) }))
+        tab.messages = []
+        let privateTab = ChatSession(id: ChatSession.privateLocalID, copilotBackend: TabBackend(),
+                                     backendOverrides: Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, TabBackend() as Backend) }))
+        privateTab.messages = []
+        defer {
+            tab.cancel()
+            privateTab.cancel()
+        }
+        XCTAssertNotEqual(tab.routerProvider.label, tab.standardRouterProvider.label, "cloud tab escalates from fast to standard tier")
+        XCTAssertTrue(privateTab.isLocalPrivate)
+        XCTAssertEqual(privateTab.routerProvider, privateTab.standardRouterProvider, "Private Local stays local-only")
+        print("STANDARD_ESCALATION: happyPathStdCalls=0 quoteRecovery=met contradictionRecovery=sendBack lowConfRecovery=sendBack privateLocalOnly=true")
+    }
 }
