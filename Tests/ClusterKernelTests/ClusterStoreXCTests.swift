@@ -484,4 +484,59 @@ final class ClusterStoreXCTests: XCTestCase {
         XCTAssertEqual(turn(), ["lost"], "it may still come back")
         XCTAssertEqual(VoterChange.next(wanted: ["a", "b", "new"], plan: plan, replicated: true, reports: reports), .remove("lost"))
     }
+
+    /// Graceful 3-voter handover atomically advances epoch and transfers the lease to the target, fencing the old leader.
+    func testTransferHandsLeaseToTargetAtNextEpochAndRejectsInvalidTransfers() throws {
+        let (k, _, s) = try cluster()
+        XCTAssertEqual(try s.row(agreed: true)?.epoch, 1)
+        XCTAssertEqual(try s.row(agreed: true)?.holder, ids[0])
+
+        // Invalid transfers never mutate the lease.
+        XCTAssertFalse(try s.transfer(epoch: 1, from: ids[0], to: ids[0]), "cannot transfer to self")
+        XCTAssertFalse(try s.transfer(epoch: 1, from: ids[0], to: ""), "cannot close store via transfer")
+        XCTAssertFalse(try s.transfer(epoch: 1, from: ids[1], to: ids[2]), "non-holder cannot transfer")
+        XCTAssertFalse(try s.transfer(epoch: 2, from: ids[0], to: ids[1]), "wrong epoch cannot transfer")
+        XCTAssertEqual(try s.row(agreed: true)?.epoch, 1)
+        XCTAssertEqual(try s.row(agreed: true)?.holder, ids[0])
+
+        // Valid handover atomically increments epoch and hands lease to target.
+        XCTAssertTrue(try s.transfer(epoch: 1, from: ids[0], to: ids[1]))
+        let moved = try XCTUnwrap(try s.row(agreed: true))
+        XCTAssertEqual(moved.epoch, 2)
+        XCTAssertEqual(moved.holder, ids[1])
+
+        // Stale epoch is fenced immediately: double transfer and further writes by the old coordinator fail.
+        XCTAssertFalse(try s.transfer(epoch: 1, from: ids[0], to: ids[2]))
+        XCTAssertThrowsError(try k.setHold(scope: "cluster", source: "t", reason: "after-handover", until: nil)) {
+            XCTAssertEqual(($0 as? ClusterError)?.code, "deposed")
+        }
+
+        // A closed store refuses transfers.
+        let b = try copy(s, trust(k))
+        try b.takeOver(s, epoch: 2, me: (ids[1], keys[1].publicKey), leads: { true }, sign: sign(1))
+        try b.unreplicate(me: ids[1])
+        XCTAssertFalse(try s.transfer(epoch: 3, from: "", to: ids[0]))
+    }
+
+    /// `CoordinatorSeat.handOver` releases `leads` immediately and the target takes epoch+1 on its very next `watch`.
+    func testCoordinatorSeatHandOverReleasesLeadershipAndReceiverTakesOverOnWatch() throws {
+        let (k, _, s) = try cluster(), t = trust(k)
+        let seatA = seat(s, 0), seatB = seat(s, 1), copyB = try copy(s, t)
+        XCTAssertEqual(seatA.hold(epoch: 1), .none)
+        XCTAssertTrue(seatA.leads)
+
+        XCTAssertFalse(try seatA.handOver(epoch: 1, to: ids[0]), "self-handover rejected")
+        XCTAssertTrue(seatA.leads)
+
+        XCTAssertTrue(try seatA.handOver(epoch: 1, to: ids[1]))
+        XCTAssertFalse(seatA.leads, "old coordinator releases leads immediately")
+        XCTAssertEqual(seatA.hold(epoch: 1), .deposed)
+
+        // Target takes over immediately without waiting for the 15s lease to expire.
+        XCTAssertEqual(seatB.watch(copyB, trust: t, place: 0), .took(epoch: 2))
+        XCTAssertTrue(seatB.leads)
+        try copyB.takeOver(s, epoch: 2, me: (ids[1], keys[1].publicKey), leads: { seatB.leads }, sign: sign(1))
+        XCTAssertEqual(copyB.coordinatorId, ids[1])
+        XCTAssertEqual(copyB.coordinatorEpoch, 2)
+    }
 }

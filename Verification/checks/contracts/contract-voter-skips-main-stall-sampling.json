@@ -1,0 +1,26 @@
+{
+ "id": "contract-voter-skips-main-stall-sampling",
+ "summary": "an active cluster voter suppresses /usr/bin/sample (task_suspend) on main-thread stalls while still logging the skip reason, and finalizeRunningActivities skips unchanged historical activities",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/MainThreadWatch.swift",
+   "snippets": [
+    "environment.skipSamplingReason = { ClusterHost.shared.voting.votes ? \"active-cluster-voter\" : nil }",
+    "if let reason = skipSamplingReason, !reason.isEmpty {",
+    "case .stallStarted(.suppressed(let reason)):"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift",
+   "snippets": [
+    "let finalized = finalize(before, as: state)",
+    "guard finalized != before else { continue }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/MainThreadWatch.swift",
+  "old": "environment.skipSamplingReason = { ClusterHost.shared.voting.votes ? \"active-cluster-voter\" : nil }",
+  "new": "environment.skipSamplingReason = { nil }"
+ }
+}

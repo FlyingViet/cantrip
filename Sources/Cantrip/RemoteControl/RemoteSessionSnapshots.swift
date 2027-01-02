@@ -347,7 +347,7 @@ extension RemoteControlServer {
         // How its last move to another device goes or ended (`TabMoves`), and why it stays here.
         if let device = TabPlacements.device(session.id) { result["device"] = device }
         if TabPlacements.isGuest(session.id) {
-            if let pin = TabPin.reason(session.id) { result["devicePin"] = pin }
+            if let pin = TabPin.quick(session) { result["devicePin"] = pin }
             // For the main device's live status, which can't look into this tab.
             if session.isStreaming, let start = session.currentRunStart { result["runStartedAt"] = start.timeIntervalSince1970 }
             if let input = session.pendingInputs.first { (result["pendingInputTitle"], result["pendingInputKind"]) = (input.title, input.kind.rawValue) }

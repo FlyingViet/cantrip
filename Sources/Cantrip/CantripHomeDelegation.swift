@@ -268,6 +268,7 @@ final class CantripHomeDelegations {
 
     private(set) weak var manager: SessionManager?
     var attachedManager: SessionManager? { manager }
+    var failoverGraceUntil: Date?
     private var observers: [UUID: AnyCancellable] = [:]
     private var sessionsObserver: AnyCancellable?
     private var agentSessionsObserver: AnyCancellable?
@@ -867,10 +868,16 @@ final class CantripHomeDelegations {
         }
         let target = manager.sessions.first { $0.id == moved.tabID }
         guard moved.isInChildTab else {
+            if target == nil, shouldPreserveMissingTarget(moved.tabID, now: now) {
+                return moved
+            }
             return startDoneWhenCheck(Self.evaluate(moved, target: target, now: now, waitsForAnswer: waitsForAnswer),
                                       target: target, waitsForAnswer: waitsForAnswer)
         }
         let child = children[moved.tabID]
+        if target == nil, child == nil, shouldPreserveMissingTarget(moved.tabID, parentTabID: moved.parentTabID, now: now) {
+            return moved
+        }
         let read = Self.evaluateInChild(moved, child: child, target: target, now: now, waitsForAnswer: waitsForAnswer)
         if let landing = awaitingLanding(read, child: child, target: target, now: now, attended: waitsForAnswer) { return landing }
         return startDoneWhenCheck(read, target: target, child: child, waitsForAnswer: waitsForAnswer)

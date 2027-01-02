@@ -27,10 +27,11 @@ enum ClusterCLI {
                   [--cwd DIR] [--health /path] [--ram GB] -- <program> [args, {port} is the port to listen on]
       service remove <name>                   Both change the draft; "Share Changes With All Devices" in Settings puts it to use
       standby [<device> | off]                Keep a copy on another device, which can take over when you say so (owner, at a console)
-      promote                                 On the standby: take over from a main device that is off or can't be reached (owner, at a console)
+      promote [<device>]                      Take over from an offline main device, or with voters gracefully hand leadership over (owner, at a console)
       voters                                  Which devices keep the cluster's records together, and whether all of them do
       voters add <device>.. [--replace <old>] Three or five devices that choose the next main device by themselves (owner, at a console)
       voters remove <device>.. | off          With fewer than three, one device keeps the records again
+      voters preferred [<device> | off]       Preferred primary for automatic failback once healthy and caught up (owner, at a console)
       home-copy [on | off]                    Keep Home's conversation, tasks and memory on every main device, sealed on storage-only ones (owner, at a console)
       share-tools [<server>,.. | none]        Let the other devices' tabs use these private tool servers on the main device (owner, at a console)
       measure [--since <token>]               For a benchmark's script, on the device it runs on. Before a run: a token, or 3 while this is the
@@ -425,10 +426,40 @@ enum ClusterCLI {
             let wanted = k.wantedVoters, status = host.voting.status
             if wanted.isEmpty, k.voterPlan == nil { print("One device keeps the cluster's records. \(k.standbyId.flatMap(k.device).map { "\($0.name) has a copy, and you promote it yourself." } ?? "If it is lost, the cluster waits for it.")"); return 0 }
             print("Records: \(status?.line ?? "Cantrip isn't running here, so nobody knows how the voters are")")
+            if let pref = k.preferredCoordinator {
+                print("Preferred primary: \(k.device(pref)?.name ?? pref) (automatic failback when healthy and caught up)")
+            } else {
+                print("Preferred primary: off")
+            }
             for id in Array(Set(wanted + (k.voterPlan?.nodes.map(\.id) ?? []))).sorted() {
                 let d = k.device(id), ready = status?.ready.contains(id) == true
-                print("  \(pad(d?.name ?? id, 20))\(pad(d?.tier == .witness ? "witness" : id == k.coordinatorId ? "main device" : "can take over", 16))\(ready ? "voting" : wanted.contains(id) ? "not heard" : "leaving")")
+                let role = d?.tier == .witness ? "witness" : id == k.coordinatorId ? "main device" : id == k.preferredCoordinator ? "preferred" : "can take over"
+                print("  \(pad(d?.name ?? id, 20))\(pad(role, 16))\(ready ? "voting" : wanted.contains(id) ? "not heard" : "leaving")")
             }
+            return 0
+        }
+        if verb == "preferred" {
+            let arg = rest.dropFirst().first(where: { !$0.hasPrefix("--") })
+            guard let arg else {
+                if let pref = k.preferredCoordinator {
+                    print("Preferred primary: \(k.device(pref)?.name ?? pref) (\(pref))")
+                } else {
+                    print("Preferred primary: off (automatic failback disabled)")
+                }
+                return 0
+            }
+            do {
+                if arg == "off" || arg == "none" {
+                    _ = try requireOwner()
+                    try k.setPreferredCoordinator(nil)
+                    print("Automatic failback to a preferred primary is off.")
+                } else {
+                    guard let d = k.device(arg) else { throw CantripCLI.Failure(message: "No such device: \(arg).") }
+                    _ = try requireOwner()
+                    try k.setPreferredCoordinator(d.id)
+                    print("Preferred primary: \(d.name). Leadership returns there automatically once healthy and caught up.")
+                }
+            } catch let e as ClusterError { throw CantripCLI.Failure(message: e.message) }
             return 0
         }
         do {
@@ -442,11 +473,86 @@ enum ClusterCLI {
         return 0
     }
 
-    /// Run on the standby itself, by its owner.
+    /// Run on the standby itself (offline failover, or graceful handover with voters), or on the
+    /// coordinator with a target device (`cantrip cluster promote <device>`) when voters are active.
     static func promote(_ host: ClusterHost, to target: String?) throws -> Int32 {
+        if host.voting.votes {
+            if let m = ClusterMember.shared.membership {
+                let desired = target ?? m.deviceId
+                if let refusal = ownerConsoleRefusal(environment: ProcessInfo.processInfo.environment, stdinIsTTY: isatty(0) == 1, stdoutIsTTY: isatty(1) == 1) {
+                    throw CantripCLI.Failure(message: refusal.replacingOccurrences(of: " on the coordinator", with: " on this device"), code: 2)
+                }
+                try authenticateOwner("hand cluster leadership to \(desired)")
+                let payload = try JSONSerialization.data(withJSONObject: ["target": desired], options: [.sortedKeys])
+                let reply = try wait {
+                    try await ClusterMember.shared.request(m.address, "POST", "/cluster/v1/handover", body: payload, signedAs: m.deviceId, timeout: 15)
+                }
+                guard reply.status == 200 else {
+                    throw CantripCLI.Failure(message: reply.json["error"] as? String ?? "The coordinator refused leadership handover (HTTP \(reply.status)).")
+                }
+                let epoch = (reply.json["epoch"] as? NSNumber)?.intValue ?? ((m.coordinatorEpoch ?? 1) + 1)
+                let to = reply.json["to"] as? String ?? desired
+                let from = reply.json["from"] as? String ?? m.coordinatorId
+                ClusterSettings.announce()
+                print("Handed leadership from \(from) to \(to) (epoch \(epoch)). \(to) takes over within a few seconds.")
+                return 0
+            }
+            guard host.hasCluster, let k = host.openKernel(), let me = k.coordinatorId else {
+                throw CantripCLI.Failure(message: "This device isn't in a cluster.")
+            }
+            guard let desired = target, !desired.isEmpty else {
+                throw CantripCLI.Failure(message: "This device already coordinates its cluster. Name another voting host to hand over to: `cantrip cluster promote <device>`.")
+            }
+            guard desired != me else { throw CantripCLI.Failure(message: "This device already coordinates its cluster.") }
+            if let refusal = ownerConsoleRefusal(environment: ProcessInfo.processInfo.environment, stdinIsTTY: isatty(0) == 1, stdoutIsTTY: isatty(1) == 1) {
+                throw CantripCLI.Failure(message: refusal, code: 2)
+            }
+            guard let d = k.device(desired), d.state == .ready else { throw CantripCLI.Failure(message: "\(desired) isn't ready to coordinate right now.") }
+            guard k.voterPlan?.nodes.contains(where: { $0.id == desired }) == true, k.successors().contains(where: { $0.deviceId == desired }) else {
+                throw CantripCLI.Failure(message: "\(d.name) isn't an eligible voting coordinator.")
+            }
+            if let status = host.voting.status, !status.ready.contains(desired) {
+                throw CantripCLI.Failure(message: "\(d.name)'s voter store isn't ready yet.")
+            }
+            if k.homeCopy, let homeStatus = try? PrivateFile.read(HomeCopyFeed.Status.self, from: host.folder.appendingPathComponent("home-copy-status.json")) {
+                let receiver = homeStatus.receivers.first { $0.id == desired }
+                guard homeStatus.whole, let receiver, receiver.log == homeStatus.log, receiver.n >= homeStatus.head else {
+                    throw CantripCLI.Failure(message: "Home's copy on \(d.name) isn't caught up yet. Try again in a moment.")
+                }
+            }
+            try authenticateOwner("hand cluster leadership to \(d.name)")
+            let localAddress = "http://127.0.0.1:\(AppSettings.shared.remoteControlPort)"
+            let payload = try JSONSerialization.data(withJSONObject: ["target": desired], options: [.sortedKeys])
+            do {
+                let reply = try wait {
+                    try await ClusterMember.shared.request(localAddress, "POST", "/cluster/v1/handover", body: payload, signedAs: me, timeout: 15)
+                }
+                guard reply.status == 200 else {
+                    throw CantripCLI.Failure(message: reply.json["error"] as? String ?? "The coordinator refused leadership handover (HTTP \(reply.status)).")
+                }
+                let epoch = (reply.json["epoch"] as? NSNumber)?.intValue ?? (k.coordinatorEpoch + 1)
+                ClusterSettings.announce()
+                print("Handed leadership from \(me) to \(d.name) (epoch \(epoch)). \(d.name) takes over within a few seconds.")
+                return 0
+            } catch let failure as CantripCLI.Failure {
+                throw failure
+            } catch {
+                // Local HTTP server isn't listening (e.g. direct store test); fall back to the running voter store.
+                do {
+                    try k.settleStore()
+                    let epoch = k.coordinatorEpoch
+                    guard try host.voting.store.store.transfer(epoch: epoch, from: me, to: desired) else { throw KernelStore.deposed }
+                    _ = try? host.voting.store.handOver(to: desired)
+                    ClusterSettings.announce()
+                    print("Handed leadership from \(me) to \(d.name) (epoch \(epoch + 1)). \(d.name) takes over within a few seconds.")
+                    return 0
+                } catch let e as ClusterError {
+                    throw CantripCLI.Failure(message: e.message)
+                }
+            }
+        }
         guard let m = ClusterMember.shared.membership else { throw CantripCLI.Failure(message: host.hasCluster ? "This device already coordinates its cluster." : "This device isn't in a cluster.") }
         guard target == nil || target == m.deviceId else { throw CantripCLI.Failure(message: "Run this on \(target!) itself: only the standby can take over.") }
-        guard !host.voting.votes else { throw CantripCLI.Failure(message: "This cluster's voters choose the next main device by themselves, so there is nothing to promote.") }
         guard let position = ClusterMember.shared.copy.position else { throw CantripCLI.Failure(message: "This device keeps no copy of the cluster, so it can't take over.") }
         if let refusal = ownerConsoleRefusal(environment: ProcessInfo.processInfo.environment, stdinIsTTY: isatty(0) == 1, stdoutIsTTY: isatty(1) == 1) {
             throw CantripCLI.Failure(message: refusal.replacingOccurrences(of: " on the coordinator", with: " on this device"), code: 2)

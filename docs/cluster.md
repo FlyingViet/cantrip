@@ -420,6 +420,8 @@ Raspberry Pi, an old Mac, a PC, a Linux box or a NAS that only votes. Laptops ne
 ```
 cantrip cluster voters add desk-b desk-c       # on the main device, at its console
 cantrip cluster voters                         # who votes, and whether all of them do
+cantrip cluster voters preferred desk-a        # automatic failback once healthy and caught up (`off` disables)
+cantrip cluster promote desk-a                 # graceful 3-voter leadership handover (on main device or successor)
 cantrip cluster voters add desk-d --replace desk-c
 cantrip cluster voters remove desk-c           # with fewer than three, one device keeps the records again
 ```
@@ -431,7 +433,15 @@ cantrip cluster voters remove desk-c           # with fewer than three, one devi
   two, so losing either would stop both. Keep a standby instead.
 - The voters reach each other on port 7788 with certificates of their own, over Tailscale or your network.
   Each runs the cluster's store, a program that comes with Cantrip. A device that doesn't vote never starts it.
-- The first standby chosen this way takes over first. There is nothing to promote.
+- The first standby chosen this way takes over first. To hand leadership back or to another voting host while
+  both are healthy, run `cantrip cluster promote <device>` on the main device or `cantrip cluster promote` on
+  the successor itself: it flushes Home's copy, transfers the epoch-fenced coordinator lease and Raft lead
+  cleanly, and steps down. Automatic failback returns leadership to the preferred primary (defaulting to the
+  founding coordinator; configurable with `cantrip cluster voters preferred <device>|off`) once it stays
+  continuously healthy, voting, unheld, and caught up on `home-copy` for 60 seconds (with a 120-second cooldown).
+- Tab folders (`tabSections`) replicate across coordinator state and hydrate on takeover without clobbering.
+  Tabs pinned to their host stay recorded in the cluster kernel so they remain visible and proxied across
+  failover without ever shipping their conversation or workspace off their pinned device.
 
 ### The witness
 

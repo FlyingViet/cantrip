@@ -79,8 +79,9 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
         try await phoneWithAlerts(phone, mark: mark)
         XCTAssertFalse(host.withKernel { $0.isLogging }!, "no standby, nothing recorded")
         XCTAssertNil(read("standby.sqlite"))
-        let tab = try device.tab(in: try repository("standby")), secret = try device.tab(in: try repository("private"))
+        let tab = try device.tab(in: try repository("standby")), secret = try device.tab(in: try repository("private")), priv = try device.tab(in: try repository("truly-private"))
         TabPin.pin(secret.id, "It used Mail, which stays on this device.")
+        priv.isPrivate = true
         tab.submit("What do the notes say?")
         try await wait("the turn") { !tab.isStreaming && tab.messages.count >= 2 }
         try await wait("its alert", seconds: 10) { self.alerts("a").contains { $0.to == phone && $0.mark == mark } }
@@ -93,7 +94,11 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
         try FileManager.default.removeItem(at: file) // From here on only the cluster has it.
         await ClusterSettings.probeSelf()
         try await wait("the tab's copy there") { TabShips.manifest(self.host).keys.contains(tab.id.uuidString) && FileManager.default.fileExists(atPath: self.theirs.appendingPathComponent("standby/\(tab.id.uuidString)/ship.json").path) }
-        XCTAssertNil(TabShips.manifest(host)[secret.id.uuidString], "what read private data never leaves")
+        try await wait("the pinned tab's placement recorded") { TabShips.loadPin(secret.id, host: self.host) != nil }
+        XCTAssertNil(TabShips.load(secret.id, host: host), "what read private data never ships a copy")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: theirs.appendingPathComponent("standby/\(secret.id.uuidString)/ship.json").path), "pinned tab never ships a copy to standby")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: theirs.appendingPathComponent("standby/\(secret.id.uuidString)/tab").path), "pinned tab transcript never leaves")
+        XCTAssertNil(TabShips.manifest(host)[priv.id.uuidString], "truly private tab never enters manifest")
         _ = try host.withKernel { try $0.setHold(scope: "cluster", source: "person", reason: "before the split", until: nil) }
         let began = Date()
         // Both as they are now: other changes, a probe's say, may follow the hold.
@@ -116,7 +121,9 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
         let after = try XCTUnwrap(read("kernel.sqlite"))
         XCTAssertEqual(after.coordinatorEpoch, 2)
         XCTAssertEqual(after.holds(now: ClusterSettings.now()).map(\.reason), ["before the split"])
-        XCTAssertFalse(after.knowsSession(secret.id.uuidString))
+        XCTAssertTrue(after.knowsSession(secret.id.uuidString), "pinned tab remains recorded in kernel across failover")
+        XCTAssertEqual(after.session(secret.id.uuidString).deviceId, me, "pinned tab stays placed on its pinned host")
+        XCTAssertFalse(after.knowsSession(priv.id.uuidString), "truly private tab stays out of kernel")
 
         // Healed. It stops, keeps what it did alone, and is the other one's standby.
         let healed = Date()
@@ -124,7 +131,8 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("desk-a to step down", seconds: 20) { !self.host.hasCluster && ClusterSettings.membership?.coordinatorId == self.other }
         print("STANDBY: fenced \(Int(Date().timeIntervalSince(healed) * 1000)) ms after the split healed")
         try await wait("its old copy of the tab to go", seconds: 30) { !self.device.manager.sessions.contains { $0.id == tab.id } }
-        XCTAssertTrue(device.manager.sessions.contains { $0.id == secret.id }, "a private tab is still this device's own")
+        XCTAssertTrue(device.manager.sessions.contains { $0.id == secret.id }, "a pinned tab stays on its own device")
+        XCTAssertTrue(device.manager.sessions.contains { $0.id == priv.id }, "a private tab stays on its own device")
         let saved = SplitSnapshot.all(host, now: ClusterSettings.now())
         XCTAssertEqual(saved.count, 1)
         XCTAssertFalse(try String(contentsOf: SplitSnapshot.folder(host).appendingPathComponent("\(saved[0].id).json"), encoding: .utf8).contains("after the split"), "sealed")

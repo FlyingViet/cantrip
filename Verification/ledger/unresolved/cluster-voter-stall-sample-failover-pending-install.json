@@ -1,0 +1,8 @@
+{
+ "id": "cluster-voter-stall-sample-failover-pending-install",
+ "entry": "cluster-voter-stall-sample-failover",
+ "kind": "external wait",
+ "summary": "New build with voter stall-sampling suppression, 3-voter handover, and preferred-primary failback is not yet installed on Mac mini and Mac Studio.",
+ "evidence": "2027-01-02: proven by MainThreadWatchXCTests, ClusterStoreXCTests, ClusterVotersXCTests, and ClusterFailoverHardeningXCTests on Mac mini.",
+ "closes_when": "Both Mac mini and Mac Studio run the installed build and graceful 3-voter handover and failback are verified live."
+}

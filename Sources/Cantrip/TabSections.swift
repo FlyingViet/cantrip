@@ -82,6 +82,9 @@ extension SessionManager {
         let section = TabSection(id: UUID(), name: name)
         tabSections.append(section)
         TabSectionStore.save(tabSections)
+        #if canImport(CantripCluster)
+        ClusterSettings.settle()
+        #endif
         return section
     }
 
@@ -91,6 +94,9 @@ extension SessionManager {
         try requireUniqueSectionName(name, except: id)
         tabSections[index].name = name
         TabSectionStore.save(tabSections)
+        #if canImport(CantripCluster)
+        ClusterSettings.settle()
+        #endif
     }
 
     /// Moves a section to `position` among the sections (clamped).
@@ -102,6 +108,9 @@ extension SessionManager {
         guard sections != tabSections else { return }
         tabSections = sections
         TabSectionStore.save(tabSections)
+        #if canImport(CantripCluster)
+        ClusterSettings.settle()
+        #endif
     }
 
     /// Deletes a section; its open tabs go back to Tabs (closed tabs do when reopened).
@@ -109,6 +118,9 @@ extension SessionManager {
         guard tabSections.contains(where: { $0.id == id }) else { throw TabSectionError.unavailable }
         tabSections.removeAll { $0.id == id }
         TabSectionStore.save(tabSections)
+        #if canImport(CantripCluster)
+        ClusterSettings.settle()
+        #endif
         for session in sessions where session.tabMetadata.sectionID == id {
             try session.saveSection(nil)
         }

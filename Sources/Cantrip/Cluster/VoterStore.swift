@@ -175,7 +175,13 @@ final class VoterStore: @unchecked Sendable {
     }
 
     /// This voter passes the store's own lead on to the coordinator, if it has it.
-    func handOver(to id: String) throws -> Bool { try database?.handOver(to: id) ?? false }
+    func handOver(to id: String) throws -> Bool {
+        if let hook = lock.withLock({ onHandOverForTests }) { return hook(id) }
+        return try database?.handOver(to: id) ?? false
+    }
+
+    var overrideDatabase: StoreDatabase?
+    var onHandOverForTests: ((String) -> Bool)?
 
     var leader: String? { database?.leader }
 
@@ -190,10 +196,12 @@ final class VoterStore: @unchecked Sendable {
         let voter: VoterStore
         init(_ voter: VoterStore) { self.voter = voter }
         func execute(_ statements: [StoreStatement]) throws -> [Int] {
+            if let override = voter.overrideDatabase { return try override.execute(statements) }
             guard let d = voter.database else { throw KernelStore.unavailable }
             return try d.execute(statements)
         }
         func query(_ statement: StoreStatement, agreed: Bool) throws -> [[StoreValue]] {
+            if let override = voter.overrideDatabase { return try override.query(statement, agreed: agreed) }
             guard let d = voter.database else { throw KernelStore.unavailable }
             return try d.query(statement, agreed: agreed)
         }

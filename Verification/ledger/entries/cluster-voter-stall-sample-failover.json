@@ -1,0 +1,21 @@
+{
+ "id": "cluster-voter-stall-sample-failover",
+ "title": "On 2027-01-01 23:11 PT, finalizeRunningActivities rewriting all historical activities caused a 31s main-thread stall whose /usr/bin/sample (task_suspend) froze the active cluster voter for ~18s, expiring its 15s lease and stranding leadership on the backup Mac without 3-voter handover or preferred-primary failback",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2027-01-02: MainThreadWatchXCTests, ClusterStoreXCTests, ClusterVotersXCTests, and ClusterFailoverHardeningXCTests all pass; negative controls confirmed failures when finalizeRunningActivities skip, voter stall-sampling suppression, and FailbackTracker debounce were removed."
+ },
+ "obligations": [
+  "suite-main-thread-watch",
+  "suite-cluster-store",
+  "suite-cluster-voters",
+  "suite-cluster-failover-hardening",
+  "contract-voter-skips-main-stall-sampling"
+ ]
+}

@@ -54,6 +54,14 @@ public final class CoordinatorSeat {
         return row.epoch == epoch && row.holder == me ? .none : .deposed
     }
 
+    /// Voluntarily hands the lease to `target` at `epoch + 1`, giving up leadership at once if committed.
+    public func handOver(epoch: Int, to target: String) throws -> Bool {
+        guard !target.isEmpty, target != me else { return false }
+        let moved = try store.transfer(epoch: epoch, from: me, to: target)
+        if moved { change { $0.lost() } }
+        return moved
+    }
+
     /// Any other voting host's step. `place` is its turn, nil when it can't coordinate; `copy` is its own copy.
     public func watch(_ copy: ClusterKernel, trust: StoreTrust, place: Int?) -> Event {
         change { $0.follows() }

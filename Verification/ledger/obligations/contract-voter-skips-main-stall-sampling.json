@@ -1,0 +1,6 @@
+{
+ "id": "contract-voter-skips-main-stall-sampling",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "active cluster voters suppress /usr/bin/sample (task_suspend) during main-thread stalls and finalizeRunningActivities skips already-finalized historical activities"
+}

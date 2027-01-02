@@ -26,7 +26,11 @@ enum MainThreadWatch {
     static func install() {
         guard detector == nil else { return }
         ProcessRunner.observeMainThreadBlocks { Log.write($0.logLine) }
-        let detector = MainThreadStallDetector(directory: sampleDirectory)
+        var environment = MainThreadStallDetector.Environment()
+        #if canImport(CantripCluster)
+        environment.skipSamplingReason = { ClusterHost.shared.voting.votes ? "active-cluster-voter" : nil }
+        #endif
+        let detector = MainThreadStallDetector(directory: sampleDirectory, environment: environment)
         detector.start()
         self.detector = detector
     }
@@ -73,6 +77,9 @@ struct MainThreadStallTracker {
         case later
         /// This hour's samples are used up.
         case hourlyLimit
+        /// Sampling was intentionally skipped (for instance, on an active cluster voter where
+        /// `/usr/bin/sample` calls `task_suspend` across all threads and stalls lease renewals).
+        case suppressed(String)
     }
 
     let limits: Limits
@@ -88,8 +95,10 @@ struct MainThreadStallTracker {
         self.limits = limits
     }
 
+    var hasPendingPing: Bool { pending != nil }
+
     /// The background timer fired.
-    mutating func tick(now: TimeInterval) -> Action? {
+    mutating func tick(now: TimeInterval, skipSamplingReason: String? = nil) -> Action? {
         guard let pending else {
             lastID += 1
             self.pending = (lastID, now)
@@ -97,6 +106,9 @@ struct MainThreadStallTracker {
         }
         guard !stalled, now - pending.sentAt >= limits.stallAfter else { return nil }
         stalled = true
+        if let reason = skipSamplingReason, !reason.isEmpty {
+            return .stallStarted(.suppressed(reason))
+        }
         sampleTimes.removeAll { now - $0 >= 3600 }
         guard sampleTimes.count < limits.samplesPerHour else { return .stallStarted(.hourlyLimit) }
         guard sampling < limits.samplesAtOnce else {
@@ -137,6 +149,8 @@ final class MainThreadStallDetector: @unchecked Sendable {
         /// Nil once the file is written, else why it wasn't.
         var sample: @Sendable (_ pid: Int32, _ file: URL, _ timeout: TimeInterval) -> String? = MainThreadStallDetector.runSample
         var log: @Sendable (String) -> Void = { Log.write($0) }
+        /// Non-nil reason suppresses `/usr/bin/sample` when a stall begins while still logging start/end.
+        var skipSamplingReason: @Sendable () -> String? = { nil }
     }
 
     private let directory: URL
@@ -177,7 +191,8 @@ final class MainThreadStallDetector: @unchecked Sendable {
     }
 
     private func tick() {
-        switch tracker.withLock({ $0.tick(now: Self.now()) }) {
+        let skipReason = tracker.withLock { $0.hasPendingPing } ? environment.skipSamplingReason() : nil
+        switch tracker.withLock({ $0.tick(now: Self.now(), skipSamplingReason: skipReason) }) {
         case .ping(let id):
             // The answer is recorded on the main thread itself, so a late background queue can't
             // make an answered ping look unanswered.
@@ -188,6 +203,8 @@ final class MainThreadStallDetector: @unchecked Sendable {
             environment.log("main-stall: start sample=later reason=earlier-samples-still-being-written")
         case .stallStarted(.hourlyLimit):
             environment.log("main-stall: start sample=skipped reason=\(tracker.withLock { $0.limits.samplesPerHour })-taken-in-the-last-hour")
+        case .stallStarted(.suppressed(let reason)):
+            environment.log("main-stall: start sample=skipped reason=\(reason)")
         case .stallEnded, .sampleNow, .none:
             break
         }

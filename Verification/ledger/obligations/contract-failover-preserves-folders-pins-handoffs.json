@@ -1,0 +1,6 @@
+{
+ "id": "contract-failover-preserves-folders-pins-handoffs",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "coordinator failover replicates and hydrates tabSections, records pinned tabs via claimOwn and keepPin without shipping, and guards active handoffs against false cancellation during failover"
+}

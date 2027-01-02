@@ -240,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         services.stop()
         AgentWindows.shared.stopAll()
         #if canImport(CantripCluster)
-        ClusterHost.shared.voting.halt()
+        ClusterHost.shared.voting.halt(handOver: true)
         #endif
     }
 

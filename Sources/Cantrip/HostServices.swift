@@ -393,6 +393,7 @@ final class HostServices {
         remoteControlServer?.stop()
         OpenAIEndpoint.shared.stop()
         #if canImport(CantripCluster)
+        ClusterHost.shared.voting.halt(handOver: true)
         ServiceRunner.shared.stopAll()
         #endif
         if !alreadyCheckpointed {

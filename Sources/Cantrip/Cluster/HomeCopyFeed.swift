@@ -113,6 +113,37 @@ final class HomeCopyFeed: @unchecked Sendable {
     private func isConnected(_ r: Receiver) -> Bool { waiters[r.id] != nil || Date().timeIntervalSince1970 - r.at < 5 }
     private func isCopied(_ n: Int, _ log: String) -> Bool { receivers.values.allSatisfy { !$0.opens || !isConnected($0) || ($0.log == log && $0.n >= n) } }
 
+    /// Whether `deviceId` has received a complete Home copy up to the current log head.
+    /// Always true when `home-copy` is disabled.
+    func isCaughtUp(deviceId: String) -> Bool {
+        guard isOn else { return true }
+        return queue.sync {
+            guard lock.withLock({ adopting == nil }), failed.isEmpty,
+                  let source, let meta = source.objects.meta, meta.whole > 0 else { return false }
+            guard let r = receivers[deviceId], isConnected(r), r.log == meta.log else { return false }
+            return r.n >= source.objects.head
+        }
+    }
+
+    /// Pumps pending rows and waits briefly for `deviceId` to acknowledge the newest Home copy head before handover.
+    func syncForHandover(deviceId: String, store: StateStore = .shared, timeoutSeconds: Double = 3.0) -> Bool {
+        guard isOn else { return true }
+        store.waitForTranscriptSaves()
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        queue.sync { pump(.none) }
+        while true {
+            let caught = queue.sync { () -> Bool in
+                guard lock.withLock({ adopting == nil }), failed.isEmpty,
+                      let source, let meta = source.objects.meta, meta.whole > 0, !source.hasRows() else { return false }
+                guard let r = receivers[deviceId], isConnected(r), r.log == meta.log else { return false }
+                return r.n >= source.objects.head
+            }
+            if caught { return true }
+            if Date() >= deadline { return false }
+            usleep(50_000)
+        }
+    }
+
     private func settle() {
         guard let log = source?.objects.meta?.log else { return }
         for (id, p) in pending where isCopied(p.target, log) {

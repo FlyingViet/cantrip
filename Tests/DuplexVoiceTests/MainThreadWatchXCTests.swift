@@ -300,4 +300,95 @@ final class MainThreadWatchXCTests: XCTestCase {
                        Log.fileURL.deletingLastPathComponent().path)
         XCTAssertEqual(MainThreadWatch.sampleDirectory.lastPathComponent, "Cantrip-main-stalls")
     }
+
+    /// On an active cluster voter, `/usr/bin/sample` (`task_suspend`) freezes lease renewal threads.
+    /// Suppressing sampling logs the explicit skip reason without invoking `sample` or burning hourly quota.
+    func testSamplingIsSuppressedWhileActiveClusterVoter() throws {
+        var limits = MainThreadStallTracker.Limits()
+        limits.samplesPerHour = 1
+        var tracker = MainThreadStallTracker(limits: limits)
+        XCTAssertEqual(tracker.tick(now: 0), .ping(id: 1))
+        XCTAssertTrue(tracker.hasPendingPing)
+        XCTAssertEqual(tracker.tick(now: 2, skipSamplingReason: "active-cluster-voter"), .stallStarted(.suppressed("active-cluster-voter")))
+        XCTAssertEqual(tracker.answered(id: 1, now: 3.5), .stallEnded(milliseconds: 3_500, missed: false))
+        // Suppressing did not consume the hourly sample limit: a later non-voter stall still gets sampled.
+        XCTAssertEqual(tracker.tick(now: 10), .ping(id: 2))
+        XCTAssertEqual(tracker.tick(now: 12), .stallStarted(.sample))
+        XCTAssertEqual(tracker.answered(id: 2, now: 13), .stallEnded(milliseconds: 3_000, missed: false))
+
+        let lines = Lines()
+        let sampled = Lines()
+        let ended = expectation(description: "suppressed stall ended")
+        var environment = MainThreadStallDetector.Environment()
+        environment.log = { line in
+            lines.add(line)
+            if line.hasPrefix("main-stall: end") { ended.fulfill() }
+        }
+        environment.sample = { pid, file, _ in
+            sampled.add("\(pid) \(file.path)")
+            return nil
+        }
+        environment.skipSamplingReason = { "active-cluster-voter" }
+        var detectorLimits = MainThreadStallTracker.Limits()
+        detectorLimits.pingInterval = 0.05
+        detectorLimits.stallAfter = 0.2
+        let detector = MainThreadStallDetector(directory: directory, limits: detectorLimits, environment: environment)
+        detector.start()
+        defer { detector.stop() }
+        let warm = expectation(description: "pings answered")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { warm.fulfill() }
+        wait(for: [warm], timeout: 10)
+        Thread.sleep(forTimeInterval: 0.6)
+        wait(for: [ended], timeout: 10)
+
+        XCTAssertEqual(sampled.all, [], "sample must never run while active cluster voter")
+        XCTAssertTrue(lines.all.contains("main-stall: start sample=skipped reason=active-cluster-voter"), "\(lines.all)")
+        XCTAssertTrue(lines.all.contains { $0.hasPrefix("main-stall: end ms=") && !$0.contains("missed") }, "\(lines.all)")
+    }
+
+    /// Historical finished activities must be skipped by `finalizeRunningActivities` so ending a turn
+    /// does not rewrite every prior message's timeline or flood SwiftUI `objectWillChange`.
+    @MainActor
+    func testFinalizeRunningActivitiesSkipsUnchangedHistoricalActivities() {
+        let session = ChatSession()
+        let doneActivity = ToolActivity(
+            id: "old-1",
+            title: "Read file",
+            toolName: "view",
+            state: .succeeded,
+            input: nil,
+            output: "ok",
+            fileChanges: []
+        )
+        let runningActivity = ToolActivity(
+            id: "cur-1",
+            title: "Run test",
+            toolName: "bash",
+            state: .running,
+            input: nil,
+            output: nil,
+            fileChanges: []
+        )
+        var oldMessage = ChatMessage(role: .assistant, text: "earlier")
+        oldMessage.completedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        oldMessage.activities = [doneActivity]
+        var currentMessage = ChatMessage(role: .assistant, text: "now")
+        currentMessage.activities = [doneActivity, runningActivity]
+        session.messages = [oldMessage, currentMessage]
+
+        session.finalizeRunningActivities(as: .cancelled)
+
+        XCTAssertEqual(session.messages[0].activities[0].state, .succeeded)
+        XCTAssertTrue(session.messages[0].activityTimeline.isEmpty, "historical completed activity must not be re-recorded")
+        XCTAssertEqual(session.messages[1].activities[0].state, .succeeded)
+        XCTAssertEqual(session.messages[1].activities[1].state, .cancelled)
+        XCTAssertEqual(session.messages[1].activityTimeline.count, 1, "only the newly finalized running activity records a step")
+
+        // A second call with zero running activities must not emit objectWillChange at all.
+        var changeEvents = 0
+        let cancellable = session.objectWillChange.sink { changeEvents += 1 }
+        defer { cancellable.cancel() }
+        session.finalizeRunningActivities(as: .succeeded)
+        XCTAssertEqual(changeEvents, 0, "no-op finalizeRunningActivities must not mutate @Published state")
+    }
 }

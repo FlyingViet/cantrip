@@ -243,6 +243,16 @@ final class ClusterHost: @unchecked Sendable {
             }
         }
         let device = try authenticate(k, method: method, path: path, headers: headers, body: raw, now: now)
+        if method == "POST", sub == "handover" {
+            let requested = (json["target"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? device.id
+            let requireHomeCopy = (json["requireHomeCopy"] as? Bool) ?? true
+            let currentCoordinator = try locked(k) { k.coordinatorId }
+            guard device.tier == .member, device.owner || device.id == currentCoordinator || requested == device.id else {
+                throw ClusterError(code: "forbidden", message: "Only an owner device, the current coordinator, or the target successor itself can request leadership handover.", status: 403)
+            }
+            let moved = try voting.handOver(to: requested, requireHomeCopyCaughtUp: requireHomeCopy)
+            return Reply(status: 200, body: ["from": moved.from, "to": moved.to, "epoch": moved.epoch])
+        }
         if method == "GET", sub.hasPrefix("upgrade/") {
             let parts = sub.split(separator: "/")
             guard device.tier == .member, parts.count == 3, let index = Int(parts[2]), try locked(k, { k.approvedBuild()?.digest }) == String(parts[1]),

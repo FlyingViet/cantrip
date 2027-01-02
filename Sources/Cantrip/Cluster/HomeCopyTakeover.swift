@@ -352,6 +352,8 @@ enum HomeCopyControl {
 
     /// Everything that read Home's state at the start reads it again.
     private static func reload(_ manager: SessionManager?) {
+        CantripHomeDelegations.shared.noteCoordinatorTakeover()
+        ClusterSettings.hydrateTabSectionsFromKernel()
         CantripHomeStore.shared.loadAgain()
         SharedRuleLibrary.shared.load()
         SpecialistAgentStore.shared.load()

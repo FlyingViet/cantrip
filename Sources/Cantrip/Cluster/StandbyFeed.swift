@@ -227,24 +227,31 @@ final class StandbyCopy: @unchecked Sendable {
         var now = known()
         for id in now.keys where all[id] == nil { try? fm.removeItem(at: tabs.appendingPathComponent(id)); now[id] = nil }
         for (id, item) in all {
-            guard UUID(uuidString: id)?.uuidString == id, let entry = item as? [String: Any], let ship = TabShips.ship(entry["ship"]) else { continue }
+            guard UUID(uuidString: id)?.uuidString == id, let entry = item as? [String: Any] else { continue }
             let to = tabs.appendingPathComponent(id), new = tabs.appendingPathComponent("\(id).new")
-            // What this device runs itself is here already.
-            if ship.device != m.deviceId, (try? PrivateFile.read(TabShips.Ship.self, from: to.appendingPathComponent("ship.json"))) != ship {
-                try? fm.removeItem(at: new)
-                try fm.createDirectory(at: new, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                do { for (part, hash) in ship.parts { try await fetch(id, part, hash, to: new.appendingPathComponent(part), m) } } catch let e as ClusterError where e.code == "no-copy" {
-                    continue // Replaced meanwhile: the next answer names the newer one.
+            if let ship = TabShips.ship(entry["ship"]) {
+                // What this device runs itself is here already.
+                if ship.device != m.deviceId, (try? PrivateFile.read(TabShips.Ship.self, from: to.appendingPathComponent("ship.json"))) != ship {
+                    try? fm.removeItem(at: new)
+                    try fm.createDirectory(at: new, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                    do { for (part, hash) in ship.parts { try await fetch(id, part, hash, to: new.appendingPathComponent(part), m) } } catch let e as ClusterError where e.code == "no-copy" {
+                        continue // Replaced meanwhile: the next answer names the newer one.
+                    }
+                    try PrivateFile.write(ship, to: new.appendingPathComponent("ship.json"))
+                    try lock.withLock {
+                        guard !Task.isCancelled else { throw CancellationError() }
+                        try? fm.removeItem(at: to)
+                        try fm.moveItem(at: new, to: to)
+                    }
                 }
-                try PrivateFile.write(ship, to: new.appendingPathComponent("ship.json"))
-                try lock.withLock {
-                    guard !Task.isCancelled else { throw CancellationError() }
-                    try? fm.removeItem(at: to)
-                    try fm.moveItem(at: new, to: to)
-                }
+                now[id] = entry
+                try PrivateFile.write(try JSONSerialization.data(withJSONObject: now), to: list)
+            } else if TabShips.pin(entry["pin"]) != nil {
+                // A pinned tab never ships conversation or workspace files; drop any earlier copy if it was just pinned.
+                if fm.fileExists(atPath: to.path) { try? fm.removeItem(at: to) }
+                now[id] = entry
+                try PrivateFile.write(try JSONSerialization.data(withJSONObject: now), to: list)
             }
-            now[id] = entry
-            try PrivateFile.write(try JSONSerialization.data(withJSONObject: now), to: list)
         }
         try PrivateFile.write(try JSONSerialization.data(withJSONObject: now), to: list)
     }

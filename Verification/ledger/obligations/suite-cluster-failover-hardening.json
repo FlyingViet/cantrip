@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-failover-hardening",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterFailoverHardeningXCTests: 3-voter graceful handover (POST /cluster/v1/handover) authenticates, authorizes, checks home-copy catch-up, atomically advances epoch and hands Raft leadership over while fencing double handover; FailbackTracker enforces 60s continuous debounce, hysteresis reset, and 120s cooldown; maybeFailback respects holds, home-copy, and debounce; halt(handOver: true) transfers the lease before stopping; tabSections replicate to members and hydrate from kernel on failover/failback without clobbering; pinned tabs stay recorded in kernel.sqlite and placed.json without shipping copies and refuse recovery; remote guest snapshots expose TabPin.quick; active handoffs survive post-takeover grace and away placement while truly closed tabs still cancel. Seen failing when FailbackTracker debounce, ClusterSettings takeover hydration, TabShips pin manifest inclusion, and CantripHomeDelegations.shouldPreserveMissingTarget were disabled."
+}

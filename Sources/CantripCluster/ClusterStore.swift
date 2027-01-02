@@ -58,7 +58,7 @@ public struct KernelStore: Sendable {
 
     static let mine = "EXISTS (SELECT 1 FROM coordinator WHERE id = 1 AND epoch = ? AND holder = ?)"
     public static let unavailable = ClusterError(code: "no-majority", message: "Most of the cluster's voters can't be reached, so nothing can change right now. Running work goes on.", status: 503)
-    static let deposed = ClusterError(code: "deposed", message: "Another device coordinates the cluster now.", status: 409)
+    public static let deposed = ClusterError(code: "deposed", message: "Another device coordinates the cluster now.", status: 409)
     static let behind = ClusterError(code: "behind", message: "The cluster's records just changed. Try again.", status: 503)
 
     // MARK: The lease
@@ -77,6 +77,14 @@ public struct KernelStore: Sendable {
     public func take(from seen: CoordinatorRow, holder: String) throws -> Bool {
         try db.execute([StoreStatement("UPDATE coordinator SET epoch = epoch + 1, holder = ?, renew_count = 0 WHERE id = 1 AND epoch = ? AND holder = ? AND renew_count = ?",
                                        [.text(holder), .int(Int64(seen.epoch)), .text(seen.holder), .int(seen.renewals)])]).first == 1
+    }
+
+    /// Voluntarily hands the coordinator's lease to a chosen successor at epoch + 1.
+    /// Epoch-fenced: only succeeds if `from` still holds `epoch` on an open store, preserving single-leader safety.
+    public func transfer(epoch: Int, from: String, to: String) throws -> Bool {
+        guard !from.isEmpty, !to.isEmpty, to != from else { return false }
+        return try db.execute([StoreStatement("UPDATE coordinator SET epoch = epoch + 1, holder = ?, renew_count = 0 WHERE id = 1 AND epoch = ? AND holder = ? AND holder != ''",
+                                              [.text(to), .int(Int64(epoch)), .text(from)])]).first == 1
     }
 
     // MARK: The log

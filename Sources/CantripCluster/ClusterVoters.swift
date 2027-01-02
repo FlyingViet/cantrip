@@ -110,11 +110,31 @@ public enum VoterChange: Equatable, Sendable {
 public extension ClusterKernel {
     var voterPlan: VoterPlan? { meta("voters.plan").flatMap { $0.isEmpty ? nil : Self.decode(VoterPlan.self, $0) } }
     var wantedVoters: [String] { meta("voters.want").flatMap { Self.decode([String].self, $0) } ?? [] }
+    /// Preferred voting host for automatic debounced failback; nil disables automatic failback.
+    var preferredCoordinator: String? { meta("coordinator.preferred").flatMap { $0.isEmpty ? nil : $0 } }
 
     /// Devices on the voters' list that are no longer in the cluster.
     var goneVoters: Set<String> { Set((voterPlan?.nodes ?? []).map(\.id).filter { device($0)?.state ?? .removed == .removed }) }
 
     internal func savePlan(_ p: VoterPlan?) throws { try setMeta("voters.plan", p.map { Self.json($0) } ?? "") }
+
+    /// Sets or clears (`nil`) the preferred primary coordinator for automatic failback.
+    func setPreferredCoordinator(_ id: String?) throws {
+        guard let id, !id.isEmpty else {
+            try setMeta("coordinator.preferred", "")
+            return
+        }
+        let d = try liveDevice(id)
+        guard d.tier == .member else { throw ClusterError(code: "cant-coordinate", message: "\(d.name) can't coordinate the cluster.", status: 409) }
+        if let problem = voterProblem(d) { throw ClusterError(code: "cant-vote", message: problem, status: 409) }
+        guard id == coordinatorId || successors().contains(where: { $0.deviceId == id }) else {
+            throw ClusterError(code: "cant-coordinate", message: "\(d.name) isn't allowed to coordinate the cluster.", status: 409)
+        }
+        if !wantedVoters.isEmpty, !wantedVoters.contains(id) {
+            throw ClusterError(code: "not-voter", message: "\(d.name) isn't one of the voters.", status: 409)
+        }
+        try setMeta("coordinator.preferred", id)
+    }
 
     /// Why this device can't vote; nil when it can.
     func voterProblem(_ d: DeviceRecord) -> String? {
@@ -139,6 +159,13 @@ public extension ClusterKernel {
             guard hosts.count > 1 else { throw ClusterError(code: "no-second-host", message: "Only one of these devices can coordinate, so nothing could take over from it. Two of the voters must be Macs or PCs that run Cantrip.", status: 409) }
         }
         try setMeta("voters.want", Self.json(ids))
+        if ids.isEmpty {
+            if preferredCoordinator != nil { try setMeta("coordinator.preferred", "") }
+        } else if meta("coordinator.preferred") == nil, let me = coordinatorId {
+            try setMeta("coordinator.preferred", me)
+        } else if let pref = preferredCoordinator, !ids.contains(pref) {
+            try setMeta("coordinator.preferred", "")
+        }
     }
 
     /// The coordinator alone keeps the records from now on; its voters hear that they are off.

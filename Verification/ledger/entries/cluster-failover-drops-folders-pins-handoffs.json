@@ -1,0 +1,19 @@
+{
+ "id": "cluster-failover-drops-folders-pins-handoffs",
+ "title": "Coordinator failover dropped tabSections folders, hid pinned tabs (TabPin.quick != nil) omitted from kernel.sqlite before stepdown, and falsely cancelled active handoffs during transient re-discovery",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "unresolved",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2027-01-02: ClusterFailoverHardeningXCTests and ClusterStandbyTwoDevicesXCTests pass; negative controls confirmed failures when ClusterSettings takeover hydration, TabShips pin manifest inclusion, and CantripHomeDelegations.shouldPreserveMissingTarget were disabled."
+ },
+ "obligations": [
+  "suite-cluster-failover-hardening",
+  "suite-cluster-standby-two-devices",
+  "contract-failover-preserves-folders-pins-handoffs"
+ ]
+}

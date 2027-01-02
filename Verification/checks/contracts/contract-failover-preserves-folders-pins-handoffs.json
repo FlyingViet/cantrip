@@ -1,0 +1,32 @@
+{
+ "id": "contract-failover-preserves-folders-pins-handoffs",
+ "summary": "coordinator failover replicates and hydrates tabSections, keeps pinned tabs recorded in kernel.sqlite via keepPin without shipping copies, and preserves active handoffs while missing targets are away, moving, placed in kernel, or inside the post-takeover grace window",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/Cluster/ClusterSettings.swift",
+   "snippets": [
+    "static let unlisted = [\"modelTiers\", \"limitFallbackEntries\", \"councilMembers\", \"councilScope\", \"tabSections\"]",
+    "static func hydrateTabSectionsFromKernel(_ s: AppSettings = .shared)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/Cluster/TabShipping.swift",
+   "snippets": [
+    "try k.claimOwn(key)",
+    "try recordPin(pinned, me: me, epoch: epoch)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CantripHomeDelegation.swift",
+   "snippets": [
+    "if target == nil, shouldPreserveMissingTarget(moved.tabID, now: now) {",
+    "if target == nil, child == nil, shouldPreserveMissingTarget(moved.tabID, parentTabID: moved.parentTabID, now: now) {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/CantripHomeDelegation.swift",
+  "old": "if target == nil, shouldPreserveMissingTarget(moved.tabID, now: now) {",
+  "new": "if false, target == nil {"
+ }
+}

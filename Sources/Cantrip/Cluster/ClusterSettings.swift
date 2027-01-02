@@ -13,7 +13,7 @@ import CantripCluster
 enum ClusterSettings {
     nonisolated static let seedPrefix = "seed."
     /// Cluster values that have their own screens and so aren't manifest fields.
-    static let unlisted = ["modelTiers", "limitFallbackEntries", "councilMembers", "councilScope"]
+    static let unlisted = ["modelTiers", "limitFallbackEntries", "councilMembers", "councilScope", "tabSections"]
 
     static var host = ClusterHost.shared
     static var member = ClusterMember.shared
@@ -56,6 +56,8 @@ enum ClusterSettings {
     private static var probing = false
     private static var bodies: (at: Date, all: [String: String])?
     private static var applying = false
+    private static var settledCoordinatorEpoch: Int?
+    private static var wasMember = false
 
     /// Reads the bundles again on the next request (a change shows within 20 seconds anyway).
     static func forgetBundles() { bodies = nil }
@@ -117,7 +119,13 @@ enum ClusterSettings {
         }
         host.onChange = changed
         host.clients.takeover.onPromoted = {
-            DispatchQueue.main.async { MainActor.assumeIsolated { ClusterRunner.shared.reloadSaved(); member.reload(); refresh(s) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                CantripHomeDelegations.shared.noteCoordinatorTakeover()
+                ClusterRunner.shared.reloadSaved()
+                member.reload()
+                hydrateTabSectionsFromKernel(s)
+                refresh(s)
+            } }
         }
         member.onChange = changed
         // `cantrip cluster` works on the files from its own process; this is how it tells the app.
@@ -138,7 +146,15 @@ enum ClusterSettings {
     /// Starts or stops what only a cluster needs, then syncs.
     static func refresh(_ s: AppSettings = .shared) {
         if membership != nil { member.start() } else { member.stop() }
-        host.voting.refresh(member) { DispatchQueue.main.async { MainActor.assumeIsolated { ClusterRunner.shared.reloadSaved(); member.reload(); refresh(s) } } }
+        host.voting.refresh(member) {
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                CantripHomeDelegations.shared.noteCoordinatorTakeover()
+                ClusterRunner.shared.reloadSaved()
+                member.reload()
+                hydrateTabSectionsFromKernel(s)
+                refresh(s)
+            } }
+        }
         watchSuccession(s)
         HomeCopyControl.refresh(s)
         let needed = membership != nil || isCoordinatorSharing()
@@ -214,6 +230,8 @@ enum ClusterSettings {
             return "j:" + ClusterBundles.text(s.limitFallbackEntries.map { ["backend": $0.backend, "model": $0.model, "effort": $0.effort] })
         case "councilMembers": return "j:" + ClusterBundles.text(s.councilMembers.map { ["backend": $0.backend, "model": $0.model] })
         case "councilScope": return "s:" + s.councilScope
+        case "tabSections":
+            return "j:" + ClusterBundles.text(TabSectionStore.load().map { ["id": $0.id.uuidString, "name": $0.name] })
         default: return SettingsManifest.values(s)[key].map(text)
         }
     }
@@ -223,6 +241,20 @@ enum ClusterSettings {
     static func applyValue(_ key: String, _ text: String, _ s: AppSettings) -> String? {
         let scope = ClusterSettingScope.of(key)
         guard unlisted.contains(key) || scope?.isCluster == true || scope == .deviceSeeded else { return nil }
+        if key == "tabSections" {
+            guard text.hasPrefix("j:"),
+                  let decoded = try? JSONDecoder().decode([TabSection].self, from: Data(text.dropFirst(2).utf8)) else { return nil }
+            var seen: Set<UUID> = []
+            let sections = decoded.filter { seen.insert($0.id).inserted }
+            applying = true
+            defer { applying = false }
+            if TabSectionStore.load() != sections { TabSectionStore.save(sections) }
+            if let manager = RemoteControlServer.activeServer?.manager, manager.tabSections != sections {
+                manager.tabSections = sections
+                RemoteControlServer.activeServer?.publishMVCCSnapshot()
+            }
+            return current(key, s)
+        }
         if current(key, s) != text {
             applying = true
             defer { applying = false }
@@ -242,19 +274,45 @@ enum ClusterSettings {
         return current(key, s)
     }
 
+    /// Restores replicated `tabSections` from the kernel into local defaults and the active
+    /// `SessionManager` so a newly promoted coordinator displays the cluster's folders without
+    /// clobbering them with an empty or stale local list.
+    static func hydrateTabSectionsFromKernel(_ s: AppSettings = .shared) {
+        guard membership == nil, host.hasCluster,
+              let text = host.withKernel({ $0.clusterSettings()["tabSections"] }) ?? nil else { return }
+        _ = applyValue("tabSections", text, s)
+    }
+
     /// Runs a moment after settings change in a cluster: the coordinator copies unsigned cluster
     /// values into the kernel; values changed around Settings go back to the approved ones.
     static func settle(_ s: AppSettings = .shared) {
         guard !applying else { return }
         defer { ServiceKeeper.shared.refresh(); UpgradeKeeper.shared.refresh() }
         if let m = membership {
+            wasMember = true
+            settledCoordinatorEpoch = nil
             for (key, text) in m.values where current(key, s) != text {
                 Log.write("cluster: \(key) comes from \(m.coordinatorName); put it back")
                 _ = applyValue(key, text, s)
             }
             return
         }
-        guard host.hasCluster else { return }
+        guard host.hasCluster else {
+            settledCoordinatorEpoch = nil
+            wasMember = false
+            return
+        }
+        if let (epoch, kernelSections) = host.withKernel({ k -> (Int, String?) in
+            (k.coordinatorEpoch, shares(k) ? k.clusterSettings()["tabSections"] : nil)
+        }), settledCoordinatorEpoch != epoch {
+            if wasMember { CantripHomeDelegations.shared.noteCoordinatorTakeover() }
+            if let kernelSections,
+               wasMember || settledCoordinatorEpoch != nil || (TabSectionStore.load().isEmpty && kernelSections != "j:[]") {
+                _ = applyValue("tabSections", kernelSections, s)
+            }
+            settledCoordinatorEpoch = epoch
+            wasMember = false
+        }
         let restore = host.withKernel { k -> [(String, String)] in
             guard shares(k) else { return [] }
             let rows = k.clusterSettings()

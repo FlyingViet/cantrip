@@ -1,0 +1,8 @@
+{
+ "id": "cluster-failover-drops-folders-pins-handoffs-pending-install",
+ "entry": "cluster-failover-drops-folders-pins-handoffs",
+ "kind": "external wait",
+ "summary": "New build with tabSections replication, pinned-tab kernel placement, and handoff cancellation guard is not yet installed on Mac mini and Mac Studio.",
+ "evidence": "2027-01-02: proven by ClusterFailoverHardeningXCTests and ClusterStandbyTwoDevicesXCTests on Mac mini.",
+ "closes_when": "Both Mac mini and Mac Studio run the installed build and failover/failback preserves folders, pinned tabs, and active handoffs live."
+}

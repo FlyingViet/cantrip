@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-failover-hardening",
+ "classes": [
+  "ClusterFailoverHardeningXCTests"
+ ],
+ "what": "3-voter graceful leadership transfer (POST /cluster/v1/handover), debounced preferred-primary failback with hysteresis and cooldown, graceful halt lease transfer, tabSections folder replication and takeover hydration without clobbering, pinned tabs recorded in kernel without shipping copies and refusing recovery, and post-takeover handoff cancellation guard"
+}

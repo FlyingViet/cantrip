@@ -1990,10 +1990,9 @@ extension ChatSession {
                 messages[messageIndex].completedAt = now
             }
             for activityIndex in messages[messageIndex].activities.indices {
-                let finalized = finalize(
-                    messages[messageIndex].activities[activityIndex],
-                    as: state
-                )
+                let before = messages[messageIndex].activities[activityIndex]
+                let finalized = finalize(before, as: state)
+                guard finalized != before else { continue }
                 messages[messageIndex].activities[activityIndex] = finalized
                 if !messages[messageIndex].builds.contains(where: { $0.id == finalized.id }) {
                     messages[messageIndex].recordStepTimeline(finalized, at: now)

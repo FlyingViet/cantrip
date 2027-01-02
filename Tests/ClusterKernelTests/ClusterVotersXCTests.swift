@@ -55,4 +55,34 @@ final class ClusterVotersXCTests: XCTestCase {
         }
         for t in f.turns { XCTAssertEqual(t.plan.nodes.map(\.id).filter { VoterChange.mayTake($0, plan: t.plan, last: t.last, reports: t.reports) }, t.may, t.name) }
     }
+
+    func testPreferredCoordinatorDefaultsSetsClearsAndDropsRemovedDevice() throws {
+        let keys = (1...3).map { ClusterCrypto.generateDeviceKey(seed: [UInt8](repeating: UInt8($0), count: 32)) }
+        let k = try ClusterKernel(path: ":memory:")
+        try k.found(clusterName: "t", id: "desk-a", name: "Desk A", publicKey: keys[0].publicKey, capabilities: ["voter"], now: 1)
+        try k.insert(DeviceRecord(id: "desk-b", name: "Desk B", publicKey: keys[1].publicKey, tier: .member, roles: [.runner], state: .ready, owner: false, capabilities: ["voter"],
+                                  probeJSON: "{}", signins: [:], proto: 1, joinedAt: 2, lastSeen: 2))
+        try k.insert(DeviceRecord(id: "witness", name: "Witness", publicKey: keys[2].publicKey, tier: .witness, roles: [], state: .ready, owner: false, capabilities: ["voter"],
+                                  probeJSON: "{}", signins: [:], proto: 1, joinedAt: 2, lastSeen: 2))
+        var g = try k.grantFor("desk-b", roles: [.coordinator, .runner], signerId: "desk-a")
+        g.signature = ClusterCrypto.sign(try ClusterText.roleGrant(g, clusterId: k.clusterId!), secretKey: keys[0].secretKey)
+        try k.grantRoles(g)
+
+        XCTAssertNil(k.preferredCoordinator)
+        try k.wantVoters(["desk-a", "desk-b", "witness"])
+        XCTAssertEqual(k.preferredCoordinator, "desk-a", "wantVoters defaults preferred primary to the founding coordinator")
+
+        try k.setPreferredCoordinator("desk-b")
+        XCTAssertEqual(k.preferredCoordinator, "desk-b")
+
+        XCTAssertThrowsError(try k.setPreferredCoordinator("witness"), "witness cannot be preferred coordinator")
+        XCTAssertThrowsError(try k.setPreferredCoordinator("missing"), "unknown device cannot be preferred coordinator")
+
+        try k.setPreferredCoordinator(nil)
+        XCTAssertNil(k.preferredCoordinator)
+
+        try k.setPreferredCoordinator("desk-b")
+        try k.wantVoters([])
+        XCTAssertNil(k.preferredCoordinator, "turning voters off clears preferred coordinator")
+    }
 }
