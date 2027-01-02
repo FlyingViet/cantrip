@@ -1,0 +1,18 @@
+{
+ "id": "mac-transcript-unbounded-history-and-textviews",
+ "title": "Scrolling back in remote chat history on macOS kept every turn's NSTextView tree mounted, permanently disabled expandedHistory trimming, and duplicated transcripts inside sidebar sessions[]",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "n/a",
+  "clients": "pending install",
+  "evidence": "2027-01-01: MacTranscriptVirtualizationTests proves 260-row transcripts mount a bounded viewport window (<45 rows and <45 live NSTextViews across bottom, top, middle, and bottom) while preserving bottom-follow, panel resize, upward prepend anchoring, jump-to-turn, send-prompt staging, and native text selection. CantripHistoryTests proves expandedHistory collapses at bottom-idle and on switch-away (never while scrolled up, never for Familiar) with hasOlderMessages preserved, and proves sessions[] remains metadata-only (messages == nil) across hydration, history loading, SSE, and actions. Negative controls verified: disabling row unmounting, expandedHistory collapse, and listingSummary stripping caused 4/4 targeted tests to fail (15 assertion failures). Pending install on macOS."
+ },
+ "obligations": [
+  "recorded-mac-transcript-virtualization-and-history-bounds",
+  "contract-mac-transcript-virtualized-and-history-bounded"
+ ]
+}

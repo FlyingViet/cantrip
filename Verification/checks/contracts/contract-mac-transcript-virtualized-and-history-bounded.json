@@ -1,0 +1,44 @@
+{
+ "id": "contract-mac-transcript-virtualized-and-history-bounded",
+ "summary": "MacHomeChatView uses virtualized CantripMacTranscriptView with bottom-idle collapse, selectedSessionID collapses expandedHistory on switch-away while skipping Familiar, and listingSummary strips messages from sessions[]",
+ "clauses": [
+  {
+   "file": "Clients/CantripGatewayMac/Sources/Home/MacHomeChatView.swift",
+   "snippets": [
+    "CantripMacTranscriptView(",
+    "rows: buildMacTranscriptRows(),",
+    "onReturnedToBottomIdle: {",
+    "remote.collapseExpandedHistoryIfAtBottom(sessionID: remote.selectedSessionID, isAtBottomIdle: true)"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/CantripRemote.swift",
+   "snippets": [
+    "collapseExpandedHistoryOnSwitchAway(from: oldValue)"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Sync.swift",
+   "snippets": [
+    "func updateListedSession(_ session: CantripRemoteSession, appendIfMissing: Bool = false)",
+    "let summary = session.listingSummary",
+    "func collapseExpandedHistoryIfAtBottom(sessionID: String? = nil, isAtBottomIdle: Bool) -> Bool",
+    "guard session.isFamiliar != true, session.supportsPagedHistory == true else { return false }",
+    "func collapseExpandedHistoryOnSwitchAway(from previousID: String) -> Bool",
+    "guard session.isFamiliar != true, session.supportsPagedHistory == true else { return false }"
+   ]
+  },
+  {
+   "file": "Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift",
+   "snippets": [
+    "var listingSummary: CantripRemoteSession {",
+    "copy.messages = nil"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Clients/CantripGatewayMac/Sources/Home/MacHomeChatView.swift",
+  "old": "remote.collapseExpandedHistoryIfAtBottom(sessionID: remote.selectedSessionID, isAtBottomIdle: true)",
+  "new": "()"
+ }
+}

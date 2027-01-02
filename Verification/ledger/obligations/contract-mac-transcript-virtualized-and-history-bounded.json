@@ -1,0 +1,6 @@
+{
+ "id": "contract-mac-transcript-virtualized-and-history-bounded",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "MacHomeChatView renders through CantripMacTranscriptView with bottom-idle expandedHistory collapse, selectedSessionID collapses expandedHistory on switch-away while skipping Familiar, and listingSummary strips messages from sidebar sessions[]"
+}

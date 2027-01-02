@@ -1,0 +1,8 @@
+{
+ "id": "mac-transcript-virtualization-pending-install",
+ "entry": "mac-transcript-unbounded-history-and-textviews",
+ "kind": "external wait",
+ "summary": "No installed macOS Home window build carries virtualized transcript unmounting, expandedHistory auto-collapse, and metadata-only sessions[] yet.",
+ "evidence": "2027-01-01: Proven in automated macOS and iOS simulator unit suites only; no macOS release has been installed yet.",
+ "closes_when": "After the next macOS release installs, scrolling back through long Home/project histories and returning to live chat stays fast with bounded memory instead of slowing down until restart."
+}

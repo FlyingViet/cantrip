@@ -1,0 +1,6 @@
+{
+ "id": "recorded-mac-transcript-virtualization-and-history-bounds",
+ "tier": "RECORDED SUITE",
+ "exercises": "real-code",
+ "summary": "macOS transcript virtualizes and unmounts offscreen NSTextView trees, expandedHistory auto-collapses safely for Cantrip only, and sidebar sessions[] stay metadata-only across Mac and iOS suites"
+}

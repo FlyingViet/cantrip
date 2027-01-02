@@ -722,9 +722,7 @@ extension CantripRemoteModel {
         }
         CantripDeleteMessage.dropDeleted(from: &session)
         detailCache[session.id] = session
-        if let index = sessions.firstIndex(where: { $0.id == session.id }) {
-            sessions[index] = session
-        }
+        updateListedSession(session)
         reconcileOutbox(with: session)
     }
 

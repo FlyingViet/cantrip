@@ -130,7 +130,14 @@ final class CantripRemoteModel: ObservableObject {
     @Published var selectedSessionID: String? {
         // The anchor belongs to the conversation that loaded older history; left set, it would
         // keep that tab's transcript from following its latest message when it's opened again.
-        didSet { if selectedSessionID != oldValue { historyPrependAnchor = nil } }
+        didSet {
+            if selectedSessionID != oldValue {
+                historyPrependAnchor = nil
+                if let oldValue {
+                    collapseExpandedHistoryOnSwitchAway(from: oldValue)
+                }
+            }
+        }
     }
     @Published var selectedSession: CantripRemoteSession?
     @Published var isHomeSelected = false
@@ -1759,9 +1766,9 @@ final class CantripRemoteModel: ObservableObject {
         typealias Part = CantripSavedCopy.Part
         var parts: Set<String> = []
         if sessions.isEmpty, let body = saved[Part.sessions]?.body, let listing = CantripRemoteAPI.savedListing(body) {
-            sessions = listing.sessions
-            homeSummary = listing.home
-            familiarSummary = listing.familiar
+            sessions = listing.sessions.map(\.listingSummary)
+            homeSummary = listing.home?.listingSummary
+            familiarSummary = listing.familiar?.listingSummary
             tabSections = listing.sections ?? []
             supportsTabSections = listing.supportsTabSections == true
             clusterDevices = listing.devices ?? []

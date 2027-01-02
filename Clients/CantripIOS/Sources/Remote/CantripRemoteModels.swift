@@ -1180,6 +1180,13 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var mentionable: Bool? = nil
 
     var transcript: [CantripRemoteMessage] { messages ?? [] }
+    /// Sidebar/list metadata-only copy without duplicated message transcripts.
+    var listingSummary: CantripRemoteSession {
+        guard messages != nil else { return self }
+        var copy = self
+        copy.messages = nil
+        return copy
+    }
     /// A start status can arrive before the new reply. Don't reopen the previous turn's footer.
     var liveReplyID: String? {
         guard isStreaming, let last = transcript.last(where: \.isAssistantReply), last.completedAt == nil else { return nil }
@@ -1813,7 +1820,7 @@ struct CantripHomeSectionRevisions: Equatable, Sendable {
 }
 
 struct CantripSessionsResponse: Decodable {
-    let sessions: [CantripRemoteSession]
+    var sessions: [CantripRemoteSession]
     /// Cantrip Home's summary, listed alongside the tabs by hosts with Home enabled.
     var home: CantripRemoteSession?
     /// Familiar's summary, listed alongside the tabs by hosts with Home enabled.

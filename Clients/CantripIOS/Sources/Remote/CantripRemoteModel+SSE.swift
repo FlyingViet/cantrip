@@ -692,7 +692,7 @@ extension CantripRemoteModel {
                 || existing.checksRunning != session.checksRunning
                 || existing.checksDetail != session.checksDetail
             if sidebarChanged {
-                sessions[idx] = session
+                sessions[idx] = session.listingSummary
             }
         }
     }

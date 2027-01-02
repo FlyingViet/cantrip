@@ -1,0 +1,17 @@
+{
+ "id": "recorded-mac-transcript-virtualization-and-history-bounds",
+ "what": "macOS transcript unmounts offscreen NSTextView trees while preserving follow, prepend anchoring, jump-to-turn, send staging, and selection; expandedHistory auto-collapses for Cantrip only; sidebar sessions stay metadata-only",
+ "needs": {
+  "mac-home-tests": [
+   "MacTranscriptVirtualizationTests",
+   "CantripHistoryTests/testExpandedHistoryCollapsesAtBottomIdleAndNeverWhileScrolledUp",
+   "CantripHistoryTests/testExpandedHistoryCollapsesOnSwitchAwayAndSkipsFamiliar",
+   "CantripHistoryTests/testSidebarSessionsStayMetadataOnlyAcrossHydrationHistorySSEAndActions"
+  ],
+  "ios-tests": [
+   "CantripHistoryTests/testExpandedHistoryCollapsesAtBottomIdleAndNeverWhileScrolledUp",
+   "CantripHistoryTests/testExpandedHistoryCollapsesOnSwitchAwayAndSkipsFamiliar",
+   "CantripHistoryTests/testSidebarSessionsStayMetadataOnlyAcrossHydrationHistorySSEAndActions"
+  ]
+ }
+}

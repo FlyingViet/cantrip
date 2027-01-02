@@ -857,6 +857,148 @@ final class CantripHistoryTests: XCTestCase {
         XCTAssertFalse(model.canAutomaticallyLoadHistory)
     }
 
+    func testExpandedHistoryCollapsesAtBottomIdleAndNeverWhileScrolledUp() async throws {
+        let model = try await model()
+        let allPrompts = Set(stride(from: 0, to: 200, by: 2))
+        HistoryRequestProtocol.handler = { request in
+            if request.url!.query?.contains("before=") == true {
+                return (200, try self.session(
+                    revision: "r1", values: Array(0..<194), older: false, prompts: allPrompts
+                ))
+            }
+            return (200, try self.session(
+                revision: "r1", values: Array(194..<200), older: true,
+                list: request.url!.path == "/api/v1/sessions", prompts: allPrompts
+            ))
+        }
+        model.setAppActive(true)
+        try await waitForRefresh(model)
+        await model.loadOlderMessages()
+        XCTAssertEqual(model.selectedSession?.transcript.count, 200)
+        XCTAssertEqual(model.selectedSession?.hasOlderMessages, false)
+        XCTAssertTrue(model.expandedHistory.contains(id))
+
+        // While scrolled up (isAtBottomIdle: false), history MUST never trim.
+        XCTAssertFalse(model.collapseExpandedHistoryIfAtBottom(sessionID: id, isAtBottomIdle: false))
+        XCTAssertEqual(model.selectedSession?.transcript.count, 200)
+        XCTAssertTrue(model.expandedHistory.contains(id))
+
+        // Once back at bottom and scroll is idle, expanded history collapses to the bounded window.
+        XCTAssertTrue(model.collapseExpandedHistoryIfAtBottom(sessionID: id, isAtBottomIdle: true))
+        XCTAssertFalse(model.expandedHistory.contains(id))
+        let collapsed = try XCTUnwrap(model.selectedSession)
+        XCTAssertLessThanOrEqual(collapsed.transcript.count, CantripHistoryWindow.maximumShownMessages)
+        XCTAssertEqual(collapsed.transcript.first?.role, "user")
+        XCTAssertEqual(collapsed.transcript.last?.id, messageID(199))
+        XCTAssertEqual(collapsed.hasOlderMessages, true)
+    }
+
+    func testExpandedHistoryCollapsesOnSwitchAwayAndSkipsFamiliar() async throws {
+        let model = try await model()
+        let tabB = "00000000-0000-0000-0000-000000000002"
+        let allPrompts = Set(stride(from: 0, to: 40, by: 2))
+        HistoryRequestProtocol.handler = { request in
+            if request.url!.query?.contains("before=") == true {
+                return (200, try self.session(
+                    revision: "r1", values: Array(0..<34), older: false, prompts: allPrompts
+                ))
+            }
+            return (200, try self.session(
+                revision: "r1", values: Array(34..<40), older: true,
+                list: request.url!.path == "/api/v1/sessions", prompts: allPrompts
+            ))
+        }
+        model.setAppActive(true)
+        try await waitForRefresh(model)
+        await model.loadOlderMessages()
+        XCTAssertEqual(model.selectedSession?.transcript.count, 40)
+        XCTAssertTrue(model.expandedHistory.contains(id))
+
+        // Leaving the tab trims cached expanded history back to the recent 3 exchanges.
+        model.selectedSessionID = tabB
+        XCTAssertFalse(model.expandedHistory.contains(id))
+        let trimmedTabA = try XCTUnwrap(model.detailCache[id])
+        XCTAssertEqual(trimmedTabA.transcript.filter { $0.role == "user" }.count, CantripHistoryWindow.recentExchanges)
+        XCTAssertEqual(trimmedTabA.transcript.last?.id, messageID(39))
+        XCTAssertEqual(trimmedTabA.hasOlderMessages, true)
+
+        // Familiar sessions are explicitly exempt from both collapse paths.
+        let familiarID = CantripFamiliarIdentity.sessionID
+        let familiarMsgs: [[String: Any]] = (0..<200).map { value in
+            ["id": messageID(value), "role": value.isMultiple(of: 2) ? "user" : "assistant",
+             "text": "Familiar msg \(value)", "thinking": "", "activities": []]
+        }
+        let familiarData = try JSONSerialization.data(withJSONObject: [
+            "id": familiarID, "title": "Familiar", "workdir": "/tmp", "isStreaming": false,
+            "canResume": false, "councilMode": false, "queuedCount": 0,
+            "supportsAutoDelivery": true, "supportsPagedHistory": true,
+            "hasOlderMessages": false, "isFamiliar": true, "messages": familiarMsgs,
+        ])
+        let familiarSession = try JSONDecoder().decode(CantripRemoteSession.self, from: familiarData)
+        model.detailCache[familiarID] = familiarSession
+        model.selectedSessionID = familiarID
+        model.selectedSession = familiarSession
+        model.expandedHistory.insert(familiarID)
+
+        XCTAssertFalse(model.collapseExpandedHistoryIfAtBottom(sessionID: familiarID, isAtBottomIdle: true))
+        XCTAssertTrue(model.expandedHistory.contains(familiarID))
+        XCTAssertEqual(model.selectedSession?.transcript.count, 200)
+
+        model.selectedSessionID = tabB
+        XCTAssertTrue(model.expandedHistory.contains(familiarID), "Switch-away must not collapse Familiar")
+        XCTAssertEqual(model.detailCache[familiarID]?.transcript.count, 200)
+    }
+
+    func testSidebarSessionsStayMetadataOnlyAcrossHydrationHistorySSEAndActions() async throws {
+        let model = try await model()
+        HistoryRequestProtocol.handler = { request in
+            if request.url!.query?.contains("before=") == true {
+                return (200, try self.session(revision: "r1", values: Array(0..<10), older: false))
+            }
+            if request.httpMethod == "PATCH" {
+                return (200, try self.session(revision: "r2", values: Array(10..<20), older: true, title: "Renamed"))
+            }
+            // Simulate a server response that includes messages on both list and detail endpoints.
+            return (200, try self.session(
+                revision: "r1", values: Array(10..<20), older: true,
+                list: request.url!.path == "/api/v1/sessions", title: "Tab"
+            ))
+        }
+        model.setAppActive(true)
+        try await waitForRefresh(model)
+
+        XCTAssertEqual(model.selectedSession?.transcript.count, 10)
+        XCTAssertEqual(model.sessions.count, 1)
+        XCTAssertNil(model.sessions[0].messages, "sessions[] must stay metadata-only after hydration")
+
+        await model.loadOlderMessages()
+        XCTAssertEqual(model.selectedSession?.transcript.count, 20)
+        XCTAssertNil(model.sessions[0].messages, "sessions[] must stay metadata-only after loadOlderMessages")
+
+        // SSE status transition triggers sidebar mutation; messages must remain stripped.
+        model.applySSEEvent(
+            .turnComplete(
+                id: "evt-1",
+                .init(
+                    sessionID: id,
+                    messageID: messageID(19),
+                    outcome: "completed",
+                    isStreaming: false,
+                    queuedCount: 1,
+                    historyRevision: "r2"
+                )
+            ),
+            expectedSessionID: id
+        )
+        XCTAssertNil(model.sessions[0].messages, "sessions[] must stay metadata-only after SSE mutations")
+
+        // Direct updateListedSession (used by actions & outbox) must strip messages too.
+        let hydrated = try XCTUnwrap(model.selectedSession)
+        XCTAssertNotNil(hydrated.messages)
+        model.updateListedSession(hydrated)
+        XCTAssertNil(model.sessions[0].messages, "updateListedSession must strip messages")
+    }
+
 #if os(iOS)
     func testMappedTranscriptAutomaticallyLoadsAndPreservesReadingPosition() async throws {
         let model = try await model()

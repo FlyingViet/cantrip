@@ -27,7 +27,7 @@ extension CantripRemoteModel {
             rulesRevision = r.revision
             if agents != a.agents { agents = a.agents }
             if sharedRules != r.rules { sharedRules = r.rules }
-            if let sessions = a.sessions { agentSessions = sessions }
+            if let sessions = a.sessions { agentSessions = sessions.mapValues(\.listingSummary) }
             if let servers = a.availableMCPServers { availableAgentMCPServers = servers }
             agentsError = nil
         } catch CantripRemoteError.http(404, _) {
@@ -46,7 +46,7 @@ extension CantripRemoteModel {
             let detail = try await performHistoryRead { try await $0.agentDetail(id: id) }
             agentDetails[id] = detail
             replaceAgent(detail.agent)
-            if let session = detail.session { agentSessions[id] = session }
+            if let session = detail.session { agentSessions[id] = session.listingSummary }
             if let servers = detail.availableMCPServers { availableAgentMCPServers = servers }
             return detail
         } catch {
@@ -82,7 +82,7 @@ extension CantripRemoteModel {
         supportsSpecialistAgents = true
         agentDetails[response.agent.id] = response
         replaceAgent(response.agent)
-        if let session = response.session { agentSessions[response.agent.id] = session }
+        if let session = response.session { agentSessions[response.agent.id] = session.listingSummary }
         if let rev = response.agentsRevision { agentsRevision = rev }
         await refreshAgentsAndRules(silent: true)
         return response.agent

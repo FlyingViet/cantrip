@@ -2350,7 +2350,10 @@
           "HermesTests/ClusterApprovalTests",
           "HermesTests/CantripAgentWindowsTests",
           "HermesTests/CantripApprovalsTests",
-          "HermesTests/CantripBackendsTests"
+          "HermesTests/CantripBackendsTests",
+          "HermesTests/CantripHistoryTests/testExpandedHistoryCollapsesAtBottomIdleAndNeverWhileScrolledUp",
+          "HermesTests/CantripHistoryTests/testExpandedHistoryCollapsesOnSwitchAwayAndSkipsFamiliar",
+          "HermesTests/CantripHistoryTests/testSidebarSessionsStayMetadataOnlyAcrossHydrationHistorySSEAndActions"
         ]
       },
       "proof": {

@@ -649,11 +649,7 @@ extension CantripRemoteModel {
         guard let session = await mutate({ api in
             try await api.createSession()
         }) else { return false }
-        if let index = sessions.firstIndex(where: { $0.id == session.id }) {
-            sessions[index] = session
-        } else {
-            sessions.append(session)
-        }
+        updateListedSession(session, appendIfMissing: true)
         selectedSessionID = session.id
         apply(session)
         return true
@@ -665,11 +661,7 @@ extension CantripRemoteModel {
         guard let session = await mutate({ api in
             try await api.createSession()
         }) else { return nil }
-        if let index = sessions.firstIndex(where: { $0.id == session.id }) {
-            sessions[index] = session
-        } else {
-            sessions.append(session)
-        }
+        updateListedSession(session, appendIfMissing: true)
         return session.id
     }
 
@@ -1035,8 +1027,8 @@ extension CantripRemoteModel {
         }) else { return nil }
         if selectedSessionID == sessionID {
             apply(result.session)
-        } else if let index = sessions.firstIndex(where: { $0.id == sessionID }) {
-            sessions[index] = result.session
+        } else {
+            updateListedSession(result.session)
         }
         // The new child is listed right after its parent.
         await refresh()
@@ -1062,17 +1054,15 @@ extension CantripRemoteModel {
                     apply(fresh, mergeHistory: false)
                 } else {
                     detailCache[parentID] = fresh
-                    if let index = sessions.firstIndex(where: { $0.id == parentID }) {
-                        sessions[index] = fresh
-                    }
+                    updateListedSession(fresh)
                 }
             }
             return false
         }
         if selectedSessionID == parentID {
             apply(session)
-        } else if let index = sessions.firstIndex(where: { $0.id == parentID }) {
-            sessions[index] = session
+        } else {
+            updateListedSession(session)
         }
         await refresh()
         return true
@@ -1153,8 +1143,8 @@ extension CantripRemoteModel {
         }) else { return false }
         if selectedSessionID == sessionID {
             apply(session)
-        } else if let index = sessions.firstIndex(where: { $0.id == sessionID }) {
-            sessions[index] = session
+        } else {
+            updateListedSession(session)
         }
         return true
     }
@@ -1178,8 +1168,8 @@ extension CantripRemoteModel {
         }) else { return false }
         if selectedSessionID == sessionID {
             apply(session)
-        } else if let index = sessions.firstIndex(where: { $0.id == sessionID }) {
-            sessions[index] = session
+        } else {
+            updateListedSession(session)
         }
         return true
     }
@@ -1200,7 +1190,7 @@ extension CantripRemoteModel {
         if selectedSessionID == sessionID {
             apply(session)
         } else {
-            if let index = sessions.firstIndex(where: { $0.id == sessionID }) { sessions[index] = session }
+            updateListedSession(session)
             if var cached = detailCache[sessionID] {
                 cached.deletedMessageIDs = session.deletedMessageIDs
                 CantripDeleteMessage.dropDeleted(from: &cached)
@@ -1227,11 +1217,7 @@ extension CantripRemoteModel {
         }) else { return false }
 
         sessions.removeAll { $0.id == id }
-        if let index = sessions.firstIndex(where: { $0.id == replacement.id }) {
-            sessions[index] = replacement
-        } else {
-            sessions.append(replacement)
-        }
+        updateListedSession(replacement, appendIfMissing: true)
 
         if selectedSessionID == id {
             selectedSessionID = replacement.id
@@ -1253,8 +1239,8 @@ extension CantripRemoteModel {
         }) else { return false }
         if selectedSessionID == id {
             apply(session)
-        } else if let index = sessions.firstIndex(where: { $0.id == id }) {
-            sessions[index] = session
+        } else {
+            updateListedSession(session)
         }
         return true
     }
@@ -1270,8 +1256,8 @@ extension CantripRemoteModel {
         }) else { return false }
         if selectedSessionID == sessionID {
             apply(session)
-        } else if let index = sessions.firstIndex(where: { $0.id == sessionID }) {
-            sessions[index] = session
+        } else {
+            updateListedSession(session)
         }
         return true
     }
@@ -1304,7 +1290,7 @@ extension CantripRemoteModel {
             return false
         }
         // A list response has no transcript. Keep the selected detail and draft mounted.
-        sessions = reordered
+        sessions = reordered.map(\.listingSummary)
         return true
     }
 
@@ -1415,7 +1401,7 @@ extension CantripRemoteModel {
         guard let session = await mutate(prepare: { api in try await api.requireTabSections() }, { api, _ in
             try await api.createSession(sectionID: sectionID)
         }) else { return nil }
-        if !sessions.contains(where: { $0.id == session.id }) { sessions.append(session) }
+        if !sessions.contains(where: { $0.id == session.id }) { sessions.append(session.listingSummary) }
         return session.id
     }
 

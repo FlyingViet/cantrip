@@ -182,121 +182,261 @@ struct MacHomeChatView: View {
     }
 
     private var transcript: some View {
-        ChatTranscriptScrollView(
+        CantripMacTranscriptView(
+            rows: buildMacTranscriptRows(),
             scrollRequest: vm.scrollToLatestRequest,
             sendPromptNonce: vm.sendPromptScrollNonce,
             sendPromptAnchorID: vm.sendPromptAnchorID,
             sendPromptWasEmpty: vm.sendPromptWasEmpty,
-            scrollToTargetID: jumpToTurnID,
+            scrollToTargetID: jumpToTurnID.map { AnyHashable($0) },
             scrollToTargetNonce: jumpToTurnNonce,
             prependRevision: vm.historyPrependRevision,
-            prependAnchor: vm.historyPrependAnchor,
-            loadOlder: { remote.requestOlderMessages() }
-        ) {
-            CantripHistoryControls(model: remote)
-            if isTab, let session = remote.selectedSession, session.id == remote.selectedSessionID,
-               let child = session.child, let parentID = session.parentID {
-                CantripChildTabBanner(child: child, onOpenParent: { navigation.openTab(parentID) },
-                                      onOpenApproval: { remote.openApproval(forRepository: child.repoName) })
+            prependAnchorID: vm.historyPrependAnchor.map { AnyHashable($0) },
+            horizontalMargin: sideMargin,
+            loadOlder: { remote.requestOlderMessages() },
+            onReturnedToBottomIdle: {
+                remote.collapseExpandedHistoryIfAtBottom(sessionID: remote.selectedSessionID, isAtBottomIdle: true)
             }
-            let hasOutboxItems = remote.selectedSessionID.map { !remote.outboxItems(forSession: $0).isEmpty } == true
-            if vm.turns.isEmpty && !hasOutboxItems { emptyState }
-            let transcriptMessages = remote.selectedSession?.transcript ?? []
-            let derived = vm.transcriptCaches.derivations(of: transcriptMessages)
-            let threadLines = derived.threadLines
-            let foldedConsultations = derived.foldedConsultations
-            let canReply = remote.selectedSession?.supportsMessageReplies == true
-            let latestBrowserReplyID = derived.latestBrowserReplyID
-            let canInspectPage = remote.selectedSession?.isLocalPrivate != true
-                && remote.selectedSession?.isMuse != true
-            let threadReplies = TurnThreadReplies.counts(in: remote)
-            ForEach(vm.turns) { turn in
-                let message = vm.remoteMessage(for: turn.id)
-                if let message, foldedConsultations.foldedIDs.contains(message.id) {
-                    EmptyView()
-                } else {
-                    TurnView(
-                        turn: turn,
-                        remote: remote,
-                        cantripSessionID: remote.selectedSessionID,
-                        remoteMessage: message,
-                        onAction: { vm.send($0.command) },
-                        onApproval: { vm.approveRun($0, for: turn.id) },
-                        // Handoff cards open the tab right here, in the sidebar's Tabs section.
-                        onOpenTab: { navigation.openTab($0) },
-                        onOpenSpace: isTab ? nil : { navigation.openSpace($0) },
-                        onReply: canReply ? { draft in
-                            guard let sessionID = remote.selectedSessionID else { return }
-                            replyDrafts[remoteDraftKey(sessionID)] = draft
-                            focusComposerField()
-                        } : nil,
-                        onJumpToMessage: { messageID in
-                            guard let turnID = vm.turnID(forRemoteMessageID: messageID) else { return }
-                            jumpToTurnID = turnID
-                            jumpToTurnNonce += 1
-                        },
-                        onOpenActivity: {
-                            navigation.inspectedActivityMessageID = message?.id
-                            if isTab, remote.selectedAgent != nil {
-                                navigation.agentInspectorSegment = .activity
-                            } else {
-                                navigation.inspectorSegment = .activity
-                            }
-                            navigation.showingInspector = true
-                        },
-                        onOpenReasoning: {
-                            navigation.inspectedActivityMessageID = message?.id
-                            if isTab, remote.selectedAgent != nil {
-                                navigation.agentInspectorSegment = .activity
-                            } else {
-                                navigation.inspectorSegment = .activity
-                            }
-                            navigation.showingInspector = true
-                        },
-                        onComposeReviewPrompt: { prompt in
-                            input = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? prompt
-                                : input + "\n\n" + prompt
-                            focusComposerField()
-                        },
-                        foldedConsultations: message.flatMap { foldedConsultations.byOwner[$0.id] } ?? [],
-                        isActivityInspected: navigation.showingInspector
-                            && ((isTab && remote.selectedAgent != nil && navigation.agentInspectorSegment == .activity)
-                                || navigation.inspectorSegment == .activity)
-                            && navigation.inspectedActivityMessageID == message?.id,
-                        isReasoningInspected: navigation.showingInspector
-                            && ((isTab && remote.selectedAgent != nil && navigation.agentInspectorSegment == .activity)
-                                || navigation.inspectorSegment == .activity)
-                            && navigation.inspectedActivityMessageID == message?.id,
-                        threadLine: message.flatMap { threadLines[$0.id] },
-                        isLatestBrowserReply: message != nil && message?.id == latestBrowserReplyID,
-                        threadReplyCount: message.flatMap { threadReplies[$0.id] } ?? 0,
-                        onInspectPage: canInspectPage ? {
-                            remote.openBrowserInspector(for: remote.selectedSessionID)
-                        } : nil,
-                        onAttachBrowserContext: canInspectPage ? { attachment in
-                            remote.setBrowserContextDraft(attachment, for: remote.selectedSessionID)
-                            focusComposerField()
-                        } : nil
-                    )
-                    .equatable()
-                    .id(turn.id)
-                    if let message, message.isPreview == true {
-                        CantripMessageDetailsButton(
-                            model: remote, message: message, sessionID: remote.selectedSessionID ?? ""
-                        )
-                    }
-                }
-            }
-            CantripOutboxTranscript(model: remote, sessionID: remote.selectedSessionID, style: .cantrip)
-            CantripInputTranscript(model: remote)
-        }
+        )
         // Mentions of open tabs open them in the sidebar's Tabs section.
         .cantripMentionLinks(remote: remote, onOpenTab: { navigation.openTab($0) })
         .environment(\.cantripStepDetails, remote.stepDetailsLoader)
         .environment(\.cantripProseMaxWidth, launcher.isActive ? nil : CantripHomeTheme.proseMaxWidth)
-        .contentMargins(.horizontal, sideMargin, for: .scrollContent)
         .textSelection(.enabled)
+    }
+
+    private func buildMacTranscriptRows() -> [CantripTranscriptRow] {
+        var rows: [CantripTranscriptRow] = []
+        let session = remote.selectedSession
+        let sessionID = remote.selectedSessionID
+
+        if session?.supportsPagedHistory == true {
+            var historyRev = Hasher()
+            historyRev.combine(session?.hasOlderMessages == true)
+            historyRev.combine(remote.isLoadingHistory)
+            historyRev.combine(remote.olderHistoryError)
+            historyRev.combine(remote.isMutating)
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("chrome.history"),
+                revision: historyRev.finalize(),
+                estimatedHeight: remote.olderHistoryError != nil ? 52 : 28,
+                isChrome: true
+            ) {
+                CantripHistoryControls(model: remote)
+            })
+        }
+
+        if isTab, let session, session.id == sessionID,
+           let child = session.child, let parentID = session.parentID {
+            var childRev = Hasher()
+            childRev.combine(parentID)
+            childRev.combine(child.parentTitle)
+            childRev.combine(child.stackedOnTitle)
+            childRev.combine(child.statusLine)
+            childRev.combine(child.state.rawValue)
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("chrome.childBanner"),
+                revision: childRev.finalize(),
+                estimatedHeight: 56,
+                isChrome: true
+            ) {
+                CantripChildTabBanner(
+                    child: child,
+                    onOpenParent: { navigation.openTab(parentID) },
+                    onOpenApproval: { remote.openApproval(forRepository: child.repoName) }
+                )
+            })
+        }
+
+        let outboxItems: [CantripOutboxItem] = sessionID.map { remote.outboxItems(forSession: $0) } ?? []
+        if vm.turns.isEmpty && outboxItems.isEmpty {
+            var emptyRev = Hasher()
+            emptyRev.combine(isTab)
+            emptyRev.combine(remote.isConfigured)
+            emptyRev.combine(session?.id)
+            emptyRev.combine(session?.title)
+            emptyRev.combine(remote.detailError)
+            emptyRev.combine(mascotName)
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("chrome.empty"),
+                revision: emptyRev.finalize(),
+                estimatedHeight: 280,
+                isChrome: true
+            ) {
+                emptyState
+            })
+        }
+
+        let transcriptMessages = session?.transcript ?? []
+        let derived = vm.transcriptCaches.derivations(of: transcriptMessages)
+        let threadLines = derived.threadLines
+        let foldedConsultations = derived.foldedConsultations
+        let canReply = session?.supportsMessageReplies == true
+        let latestBrowserReplyID = derived.latestBrowserReplyID
+        let canInspectPage = session?.isLocalPrivate != true
+            && session?.isMuse != true
+        let threadReplies = TurnThreadReplies.counts(in: remote)
+
+        rows.reserveCapacity(rows.count + vm.turns.count + outboxItems.count + 2)
+        for turn in vm.turns {
+            let message = vm.remoteMessage(for: turn.id)
+            if let message, foldedConsultations.foldedIDs.contains(message.id) {
+                continue
+            }
+            let folded = message.flatMap { foldedConsultations.byOwner[$0.id] } ?? []
+            let line = message.flatMap { threadLines[$0.id] }
+            let isActivityInspected = navigation.showingInspector
+                && ((isTab && remote.selectedAgent != nil && navigation.agentInspectorSegment == .activity)
+                    || navigation.inspectorSegment == .activity)
+                && navigation.inspectedActivityMessageID == message?.id
+            let isReasoningInspected = isActivityInspected
+            let isLatestBrowserReply = message != nil && message?.id == latestBrowserReplyID
+            let replyCount = message.flatMap { threadReplies[$0.id] } ?? 0
+
+            let rev = CantripTranscriptRow.revision(
+                forTurn: turn,
+                remoteMessage: message,
+                foldedConsultations: folded,
+                threadLine: line,
+                isActivityInspected: isActivityInspected,
+                isReasoningInspected: isReasoningInspected,
+                isLatestBrowserReply: isLatestBrowserReply,
+                canReply: canReply,
+                canInspectPage: canInspectPage,
+                threadReplyCount: replyCount
+            )
+            let renderKey = CantripTranscriptRenderKey(CantripTurnRowRenderKey(
+                turn: turn,
+                remoteMessage: message,
+                foldedConsultations: folded,
+                threadLine: line,
+                isActivityInspected: isActivityInspected,
+                isReasoningInspected: isReasoningInspected,
+                isLatestBrowserReply: isLatestBrowserReply,
+                canReply: canReply,
+                canInspectPage: canInspectPage,
+                threadReplyCount: replyCount
+            ))
+            let est = CantripTranscriptRow.estimateHeight(forTurn: turn, remoteMessage: message)
+
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable(turn.id),
+                revision: rev,
+                renderKey: renderKey,
+                estimatedHeight: est
+            ) {
+                TurnView(
+                    turn: turn,
+                    remote: remote,
+                    cantripSessionID: sessionID,
+                    remoteMessage: message,
+                    onAction: { vm.send($0.command) },
+                    onApproval: { vm.approveRun($0, for: turn.id) },
+                    // Handoff cards open the tab right here, in the sidebar's Tabs section.
+                    onOpenTab: { navigation.openTab($0) },
+                    onOpenSpace: isTab ? nil : { navigation.openSpace($0) },
+                    onReply: canReply ? { draft in
+                        guard let sid = remote.selectedSessionID else { return }
+                        replyDrafts[remoteDraftKey(sid)] = draft
+                        focusComposerField()
+                    } : nil,
+                    onJumpToMessage: { messageID in
+                        guard let turnID = vm.turnID(forRemoteMessageID: messageID) else { return }
+                        jumpToTurnID = turnID
+                        jumpToTurnNonce += 1
+                    },
+                    onOpenActivity: {
+                        navigation.inspectedActivityMessageID = message?.id
+                        if isTab, remote.selectedAgent != nil {
+                            navigation.agentInspectorSegment = .activity
+                        } else {
+                            navigation.inspectorSegment = .activity
+                        }
+                        navigation.showingInspector = true
+                    },
+                    onOpenReasoning: {
+                        navigation.inspectedActivityMessageID = message?.id
+                        if isTab, remote.selectedAgent != nil {
+                            navigation.agentInspectorSegment = .activity
+                        } else {
+                            navigation.inspectorSegment = .activity
+                        }
+                        navigation.showingInspector = true
+                    },
+                    onComposeReviewPrompt: { prompt in
+                        input = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? prompt
+                            : input + "\n\n" + prompt
+                        focusComposerField()
+                    },
+                    foldedConsultations: folded,
+                    isActivityInspected: isActivityInspected,
+                    isReasoningInspected: isReasoningInspected,
+                    threadLine: line,
+                    isLatestBrowserReply: isLatestBrowserReply,
+                    threadReplyCount: replyCount,
+                    onInspectPage: canInspectPage ? {
+                        remote.openBrowserInspector(for: remote.selectedSessionID)
+                    } : nil,
+                    onAttachBrowserContext: canInspectPage ? { attachment in
+                        remote.setBrowserContextDraft(attachment, for: remote.selectedSessionID)
+                        focusComposerField()
+                    } : nil
+                )
+                .equatable()
+            })
+
+            if let message, message.isPreview == true {
+                rows.append(CantripTranscriptRow(
+                    id: AnyHashable("preview:\(message.id)"),
+                    revision: message.id.hashValue,
+                    estimatedHeight: 44,
+                    isChrome: true
+                ) {
+                    CantripMessageDetailsButton(
+                        model: remote, message: message, sessionID: sessionID ?? ""
+                    )
+                })
+            }
+        }
+
+        for item in outboxItems {
+            var oRev = Hasher()
+            oRev.combine(item.id)
+            oRev.combine(item.status.rawValue)
+            oRev.combine(item.acceptedMessageID)
+            oRev.combine(item.lastError)
+            oRev.combine(item.postAckSyncFailureCount)
+            oRev.combine(item.postAckSyncError)
+            oRev.combine(item.text)
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("outbox:\(item.id.uuidString)"),
+                revision: oRev.finalize(),
+                renderKey: CantripTranscriptRenderKey(item),
+                estimatedHeight: 68
+            ) {
+                CantripOutboxItemView(model: remote, item: item, style: .cantrip)
+            })
+        }
+
+        let pendingInputs = remote.pendingInputRequests.filter { $0.kind != "question" }
+        if !pendingInputs.isEmpty {
+            var iRev = Hasher()
+            iRev.combine(remote.isMutating)
+            for req in pendingInputs {
+                iRev.combine(req.id)
+                iRev.combine(req.kind)
+            }
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("chrome.inputs"),
+                revision: iRev.finalize(),
+                estimatedHeight: CGFloat(pendingInputs.count) * 110,
+                isChrome: true
+            ) {
+                CantripInputTranscript(model: remote)
+            })
+        }
+        return rows
     }
 
     private var sideMargin: CGFloat {

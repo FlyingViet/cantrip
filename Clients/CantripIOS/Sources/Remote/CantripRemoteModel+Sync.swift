@@ -52,7 +52,19 @@ extension CantripRemoteModel {
                 guard let inHand else { throw CantripRemoteError.invalidResponse }
                 listing = inHand.listing
                 listIsCurrent = inHand.comparedAt == sessionsWrites
-            case .listing(let fresh, let etag):
+            case .listing(var fresh, let etag):
+                if fresh.sessions.contains(where: { $0.messages != nil }) {
+                    fresh.sessions = fresh.sessions.map(\.listingSummary)
+                }
+                if fresh.home?.messages != nil {
+                    fresh.home = fresh.home?.listingSummary
+                }
+                if fresh.familiar?.messages != nil {
+                    fresh.familiar = fresh.familiar?.listingSummary
+                }
+                if let agents = fresh.agentSessions, agents.values.contains(where: { $0.messages != nil }) {
+                    fresh.agentSessions = agents.mapValues(\.listingSummary)
+                }
                 listing = fresh
                 listingInHand = etag.map { ($0, fresh, nil) }
             }
@@ -596,9 +608,7 @@ extension CantripRemoteModel {
             transcriptRevision += 1
             onTranscriptRevisionDidChange?()
         }
-        if let index = sessions.firstIndex(where: { $0.id == session.id }) {
-            sessions[index] = session
-        }
+        updateListedSession(session)
         clearPostAckSyncFailures(forSession: session.id)
         reconcileOutbox(with: session)
         if session.id == selectedSessionID {
@@ -646,6 +656,104 @@ extension CantripRemoteModel {
         let prompts = messages.indices.filter { messages[$0].role == "user" }
         guard prompts.count > groups else { return messages }
         return Array(messages[prompts[prompts.count - groups]...])
+    }
+
+    /// Trims an expanded Cantrip transcript back to a bounded recent window while keeping clean
+    /// user-prompt boundaries where possible. Never trims more than necessary and reports whether
+    /// any leading messages were dropped so callers can preserve `hasOlderMessages = true`.
+    static func trimmedExpandedTranscript(
+        _ messages: [CantripRemoteMessage],
+        preferRecentExchanges: Bool
+    ) -> (messages: [CantripRemoteMessage], trimmed: Bool) {
+        var result = messages
+        if preferRecentExchanges {
+            result = historySuffix(result, groups: CantripHistoryWindow.recentExchanges)
+            if result.count > 120, !result.contains(where: { $0.role == "user" }) {
+                result = Array(result.suffix(120))
+            }
+        }
+        if result.count > CantripHistoryWindow.maximumShownMessages {
+            var start = result.count - CantripHistoryWindow.maximumShownMessages
+            if result[start].role != "user",
+               let nextPrompt = result[start...].firstIndex(where: { $0.role == "user" }),
+               nextPrompt < result.count - 1 {
+                start = nextPrompt
+            }
+            if start > 0 {
+                result = Array(result[start...])
+            }
+        }
+        return (result, result.count < messages.count)
+    }
+
+    /// Writes a metadata-only copy of `session` (`messages == nil`) into `sessions`, avoiding
+    /// duplicate transcript retention and redundant change notifications.
+    func updateListedSession(_ session: CantripRemoteSession, appendIfMissing: Bool = false) {
+        let summary = session.listingSummary
+        if let index = sessions.firstIndex(where: { $0.id == summary.id }) {
+            if sessions[index] != summary {
+                sessions[index] = summary
+            }
+        } else if appendIfMissing {
+            sessions.append(summary)
+        }
+    }
+
+    /// Safely collapses `expandedHistory` for the active Cantrip tab once the reader has returned
+    /// near the bottom and scrolling is idle. Never runs for Familiar and never trims while the
+    /// reader is scrolled up reading older history.
+    @discardableResult
+    func collapseExpandedHistoryIfAtBottom(sessionID: String? = nil, isAtBottomIdle: Bool) -> Bool {
+        guard isAtBottomIdle, !isLoadingHistory, !isMutating else { return false }
+        guard let id = sessionID ?? selectedSessionID, id == selectedSessionID else { return false }
+        guard expandedHistory.contains(id) else { return false }
+        guard id != CantripFamiliarIdentity.sessionID, id != familiarSummary?.id else { return false }
+        guard var session = detailCache[id] ?? (selectedSession?.id == id ? selectedSession : nil) else {
+            expandedHistory.remove(id)
+            return false
+        }
+        guard session.isFamiliar != true, session.supportsPagedHistory == true else { return false }
+
+        expandedHistory.remove(id)
+        let (trimmed, didTrim) = Self.trimmedExpandedTranscript(session.transcript, preferRecentExchanges: false)
+        guard didTrim else { return true }
+
+        session.messages = trimmed
+        session.hasOlderMessages = true
+        detailCache[id] = session
+        if selectedSession?.id == id {
+            selectedSession = session
+            historyPrependAnchor = nil
+            transcriptRevision += 1
+            onTranscriptRevisionDidChange?()
+        }
+        return true
+    }
+
+    /// Collapses `expandedHistory` for a Cantrip tab the reader just navigated away from, trimming
+    /// its cached transcript back to the recent window (`recentExchanges` / `maximumShownMessages`)
+    /// and preserving `hasOlderMessages = true`. Never touches Familiar.
+    @discardableResult
+    func collapseExpandedHistoryOnSwitchAway(from previousID: String) -> Bool {
+        guard previousID != selectedSessionID else { return false }
+        guard expandedHistory.contains(previousID) else { return false }
+        guard previousID != CantripFamiliarIdentity.sessionID, previousID != familiarSummary?.id else {
+            return false
+        }
+        guard var session = detailCache[previousID] ?? (selectedSession?.id == previousID ? selectedSession : nil) else {
+            expandedHistory.remove(previousID)
+            return false
+        }
+        guard session.isFamiliar != true, session.supportsPagedHistory == true else { return false }
+
+        expandedHistory.remove(previousID)
+        let (trimmed, didTrim) = Self.trimmedExpandedTranscript(session.transcript, preferRecentExchanges: true)
+        guard didTrim else { return true }
+
+        session.messages = trimmed
+        session.hasOlderMessages = true
+        detailCache[previousID] = session
+        return true
     }
 
     func startPolling() {
