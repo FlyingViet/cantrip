@@ -8,7 +8,9 @@ struct HarnessTelemetryView: View {
     @State private var groupBy: HarnessTelemetryGroupBy = .model
     @State private var summary: HarnessTelemetrySummary = HarnessTelemetryStore.shared.summary(days: 7, groupBy: .model)
     @State private var evalReport: HarnessEvalReport? = HarnessEvalRunner.shared.latestReport()
+    @State private var taskEvalReport: HarnessEvalReport? = HarnessEvalRunner.shared.latestTasksReport()
     @State private var codingEvalReport: HarnessEvalReport? = HarnessEvalRunner.shared.latestCodingReport()
+    @State private var archivedRuns: [ArchivedEvalRunMeta] = EvalRunArchive.shared.list(limit: 8)
     @State private var runningEvals = false
     @State private var evalError: String?
     @State private var expandedCases: Set<String> = []
@@ -31,8 +33,14 @@ struct HarnessTelemetryView: View {
                     HarnessProfileSection(summary: summary)
                     breakdownSection
                     evalSection
+                    if taskEvalReport != nil {
+                        replayEvalSection(title: "Task Eval Suite (opt-in)", report: taskEvalReport!)
+                    }
                     if codingEvalReport != nil {
-                        codingEvalSection
+                        replayEvalSection(title: "Coding Replay Suite (opt-in)", report: codingEvalReport!)
+                    }
+                    if !archivedRuns.isEmpty {
+                        archivedRunsSection
                     }
                 }
                 .padding(.vertical, 2)
@@ -350,43 +358,85 @@ struct HarnessTelemetryView: View {
         .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private var codingEvalSection: some View {
+    private func replayEvalSection(title: String, report: HarnessEvalReport) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let report = codingEvalReport {
-                HStack {
-                    Text("Coding Replay Suite (opt-in)").font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Text("\(report.passed ? "PASS" : "FAIL") · \(report.passedCount)/\(report.cases.count) · \(formatMS(report.durationMS) ?? "\(report.durationMS)ms") · \(report.ranAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(report.passed ? Color.green : Color.orange)
+            HStack {
+                Text(title).font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(report.passed ? "PASS" : "FAIL") · \(report.passedCount)/\(report.cases.count) · \(formatMS(report.durationMS) ?? "\(report.durationMS)ms") · \(report.ranAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(report.passed ? Color.green : Color.orange)
+            }
+            if let coding = report.codingSummary {
+                let trials = coding.trials ?? 1
+                let parts: [String] = [
+                    coding.passAt1.map { String(format: "pass@1 %.0f%%", $0 * 100) },
+                    (trials > 1 ? coding.passPowK : nil).map { String(format: "pass^%d %.0f%%", trials, $0 * 100) },
+                    coding.avgTurnsToDone.map { String(format: "avg %.1f turns/solved", $0) },
+                    coding.toolErrorRate.flatMap { $0 > 0 ? String(format: "toolErr %.0f%%", $0 * 100) : nil },
+                    coding.cacheHitRate.map { String(format: "cache %.1f%%", $0 * 100) },
+                    coding.costPerSolvedCaseUSD.map { "\(formatUSD($0))/solved" },
+                    coding.backend.map { coding.model != nil ? "\($0)/\(coding.model!)" : $0 }
+                ].compactMap { $0 }
+                if !parts.isEmpty {
+                    Text(parts.joined(separator: " · "))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-                if let coding = report.codingSummary {
-                    let parts: [String] = [
-                        coding.avgTurnsToDone.map { String(format: "avg %.1f turns/solved", $0) },
-                        coding.cacheHitRate.map { String(format: "cache %.1f%%", $0 * 100) },
-                        coding.costPerSolvedCaseUSD.map { "\(formatUSD($0))/solved" },
-                        coding.backend.map { coding.model != nil ? "\($0)/\(coding.model!)" : $0 }
-                    ].compactMap { $0 }
-                    if !parts.isEmpty {
-                        Text(parts.joined(separator: " · "))
+            }
+            ForEach(report.cases) { item in
+                HStack(spacing: 6) {
+                    Image(systemName: item.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(item.passed ? Color.green : Color.orange)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.label).font(.caption.weight(.medium))
+                        Text(item.detail).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Spacer()
+                    Text(formatMS(item.durationMS) ?? "\(item.durationMS)ms")
+                        .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(12)
+        .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var archivedRunsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Archived Eval Runs").font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("Compare with `cantrip eval compare <idA> <idB>`")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(archivedRuns) { run in
+                HStack(spacing: 8) {
+                    Image(systemName: run.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(run.passed ? Color.green : Color.orange)
+                    VStack(alignment: .leading, spacing: 1) {
+                        let modelLabel = [run.backend, run.model].compactMap { $0 }.joined(separator: "/")
+                        Text("\(run.suite) · \(modelLabel.isEmpty ? "dry-run" : modelLabel)")
+                            .font(.caption.weight(.semibold))
+                        Text("\(run.id) · \(run.ranAt.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        let p1 = run.passAt1.map { String(format: "pass@1 %.0f%%", $0 * 100) } ?? "\(run.passedCount)/\(run.totalCount)"
+                        let pk = (run.trials > 1 ? run.passPowK : nil).map { String(format: " · pass^%d %.0f%%", run.trials, $0 * 100) } ?? ""
+                        Text(p1 + pk)
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                        Text("\(run.passedCount)/\(run.totalCount) · \(formatMS(run.durationMS) ?? "\(run.durationMS)ms")")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
-                ForEach(report.cases) { item in
-                    HStack(spacing: 6) {
-                        Image(systemName: item.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundStyle(item.passed ? Color.green : Color.orange)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(item.label).font(.caption.weight(.medium))
-                            Text(item.detail).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer()
-                        Text(formatMS(item.durationMS) ?? "\(item.durationMS)ms")
-                            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 2)
-                }
+                .padding(.vertical, 2)
+                Divider().opacity(0.2)
             }
         }
         .padding(12)
@@ -396,7 +446,9 @@ struct HarnessTelemetryView: View {
     private func reload() {
         summary = HarnessTelemetryStore.shared.summary(days: days, groupBy: groupBy)
         evalReport = HarnessEvalRunner.shared.latestReport()
+        taskEvalReport = HarnessEvalRunner.shared.latestTasksReport()
         codingEvalReport = HarnessEvalRunner.shared.latestCodingReport()
+        archivedRuns = EvalRunArchive.shared.list(limit: 8)
     }
 
     private func runEvals() {

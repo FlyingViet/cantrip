@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // MARK: - Coding Regression Replay Manifest & Metrics
@@ -54,6 +55,11 @@ struct CodingReplayCase: Codable, Equatable, Identifiable, Sendable {
     var expectedTier: String? = nil
     /// Optional known-good fix commit SHA used only when `--verify-reference` validates the manifest itself.
     var referenceCommit: String? = nil
+    /// Optional difficulty tier (`easy`, `medium`, `hard`) for stratified pass-rate reporting.
+    var difficulty: EvalDifficulty? = nil
+    /// Optional repo-relative test file paths from `referenceCommit` applied before grading so
+    /// newly-added regression tests grade the model's fix accurately without leaking the solution.
+    var testPaths: [String]? = nil
 
     private static let idPattern = try! NSRegularExpression(pattern: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"#)
 
@@ -99,6 +105,18 @@ struct CodingReplayCase: Codable, Equatable, Identifiable, Sendable {
                 throw CodingReplayError.invalidManifest("Case '\(id)' verifyCwd must stay inside the worktree.")
             }
         }
+        if let paths = testPaths {
+            for rel in paths {
+                let trimmedPath = rel.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedPath.isEmpty,
+                      !trimmedPath.hasPrefix("/"),
+                      !trimmedPath.hasPrefix("-"),
+                      !trimmedPath.split(separator: "/").contains(".."),
+                      trimmedPath.rangeOfCharacter(from: .controlCharacters) == nil else {
+                    throw CodingReplayError.invalidManifest("Case '\(id)' has invalid testPath '\(rel)'.")
+                }
+            }
+        }
     }
 }
 
@@ -116,6 +134,17 @@ struct CodingReplayCaseMetrics: Codable, Equatable, Sendable {
     let tier: String?
     let filesChanged: Int
     let verifyExitCode: Int32
+    var difficulty: EvalDifficulty? = nil
+    var category: String? = nil
+    var trialsRun: Int? = nil
+    var trialsPassed: Int? = nil
+    var passAt1: Double? = nil
+    var passPowK: Double? = nil
+    var toolErrorCount: Int? = nil
+    var malformedToolCallCount: Int? = nil
+    var readBeforeEditViolations: Int? = nil
+    var policyDenials: Int? = nil
+    var trials: [EvalTrialResult]? = nil
 }
 
 struct CodingReplaySummary: Codable, Equatable, Sendable {
@@ -133,6 +162,20 @@ struct CodingReplaySummary: Codable, Equatable, Sendable {
     let model: String?
     let tier: String?
     let dryRun: Bool
+    var runID: String? = nil
+    var trials: Int? = nil
+    var passAt1: Double? = nil
+    var passPowK: Double? = nil
+    var totalToolCalls: Int? = nil
+    var avgToolCallsPerCase: Double? = nil
+    var totalToolErrors: Int? = nil
+    var totalMalformedToolCalls: Int? = nil
+    var toolErrorRate: Double? = nil
+    var malformedToolCallRate: Double? = nil
+    var totalReadBeforeEditViolations: Int? = nil
+    var totalPolicyDenials: Int? = nil
+    var perDifficultyPassRate: [String: Double]? = nil
+    var sampling: EvalSamplingConfig? = nil
 }
 
 struct CodingReplayOptions: Equatable, Sendable {
@@ -154,6 +197,12 @@ struct CodingReplayOptions: Equatable, Sendable {
     var sandboxMode: WorkspaceSandboxMode = .workspaceWrite
     /// Enforces `AgentPolicyGate` on verification commands before execution.
     var enforcePolicy: Bool = true
+    /// Number of independent trials per case for `pass@1` and `pass^k` consistency scoring (1...20).
+    var trials: Int = 1
+    /// Optional local OpenAI-compatible model endpoint and sampling overrides (`--backend local`).
+    var localConfig: LocalModelEvalConfig? = nil
+    /// Persist timestamped run report under `~/.cache/Cantrip/eval-runs/` for `cantrip eval list` / `compare`.
+    var archiveRun: Bool = true
 
     static func isValidModelOrEffortToken(_ value: String) -> Bool {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -190,6 +239,12 @@ struct CodingReplayExecutionResult: Equatable, Sendable {
     var tier: String? = nil
     var note: String? = nil
     var succeeded: Bool
+    var toolErrorCount: Int = 0
+    var malformedToolCallCount: Int = 0
+    var readBeforeEditViolations: Int = 0
+    var policyDenials: Int = 0
+    var finalReply: String? = nil
+    var toolTrace: [EvalToolTraceEntry] = []
 }
 
 enum CodingReplayError: Error, LocalizedError, Equatable {
@@ -389,12 +444,12 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
             return try runACP(evalCase: evalCase, worktreeURL: worktreeURL, model: model, tier: tierName)
         case .acp:
             throw CodingReplayError.backendUnavailable(
-                "Generic ACP stdio profiles are not yet wired into `--suite coding`; pass --backend copilot|claude|codex|antigravity|copilot-remote."
+                "Generic ACP stdio profiles are not yet wired into `--suite coding`; pass --backend copilot|claude|codex|antigravity|copilot-remote|local."
             )
         case .localModel:
-            throw CodingReplayError.backendUnavailable(
-                "Local Model does not provide an autonomous file-editing CLI for `--suite coding`; pass --backend copilot|claude|codex|antigravity|acp."
-            )
+            let localCfg = TaskEvalRunner.resolveLocalConfig(options: options)
+            let localExec = LocalModelEvalExecutor(config: localCfg, repoGitDirPath: repoGitDirPath)
+            return try localExec.execute(evalCase: evalCase, worktreeURL: worktreeURL, options: options)
         }
     }
 
@@ -520,6 +575,7 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
         var outputTokens: Int?
         var costUSD: Double?
         var reportedModel = requestedModel
+        var lastText = ""
 
         for line in output.split(separator: 0x0A) where !line.isEmpty {
             guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
@@ -530,10 +586,13 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
                     if let m = message["model"] as? String, !m.isEmpty { reportedModel = m }
                     if let content = message["content"] as? [[String: Any]] {
                         toolCalls += content.filter { ($0["type"] as? String) == "tool_use" }.count
+                        let texts = content.compactMap { ($0["type"] as? String) == "text" ? ($0["text"] as? String) : nil }
+                        if !texts.isEmpty { lastText = texts.joined(separator: "\n") }
                     }
                 }
             } else if type == "result" {
                 if let n = (event["num_turns"] as? NSNumber)?.intValue, n > 0 { turns = n }
+                if let r = event["result"] as? String, !r.isEmpty { lastText = r }
                 if let c = (event["total_cost_usd"] as? NSNumber)?.doubleValue, c.isFinite, c >= 0 {
                     costUSD = c
                 }
@@ -560,7 +619,8 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
             model: reportedModel.isEmpty ? nil : reportedModel,
             tier: tier,
             note: note,
-            succeeded: ok
+            succeeded: ok,
+            finalReply: lastText.isEmpty ? nil : lastText
         )
     }
 
@@ -623,6 +683,7 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
         var cachedTokens: Int?
         var outputTokens: Int?
         var reportedModel = requestedModel
+        var lastText = ""
 
         for line in output.split(separator: 0x0A) where !line.isEmpty {
             guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
@@ -632,6 +693,9 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
             case "assistant.message":
                 turns += 1
                 if let m = data["model"] as? String, !m.isEmpty { reportedModel = m }
+                if let content = (data["content"] as? String) ?? (data["text"] as? String), !content.isEmpty {
+                    lastText = content
+                }
             case "tool.execution_start":
                 toolCalls += 1
             case "assistant.usage", "session.usage_checkpoint", "result":
@@ -662,7 +726,8 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
             model: reportedModel.isEmpty ? nil : reportedModel,
             tier: tier,
             note: note,
-            succeeded: ok
+            succeeded: ok,
+            finalReply: lastText.isEmpty ? nil : lastText
         )
     }
 
@@ -703,6 +768,7 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
         var inputTokens: Int?
         var cachedTokens: Int?
         var outputTokens: Int?
+        var lastText = ""
         for line in proc.output.split(separator: 0x0A) where !line.isEmpty {
             guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                   let type = event["type"] as? String else { continue }
@@ -715,9 +781,13 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
                 }
             } else if type == "item.completed",
                       let item = event["item"] as? [String: Any],
-                      let itemType = item["type"] as? String,
-                      itemType.contains("command") || itemType.contains("tool") || itemType.contains("file") {
-                toolCalls += 1
+                      let itemType = item["type"] as? String {
+                if itemType.contains("command") || itemType.contains("tool") || itemType.contains("file") {
+                    toolCalls += 1
+                } else if itemType == "agent_message" || itemType == "message",
+                          let text = item["text"] as? String, !text.isEmpty {
+                    lastText = text
+                }
             }
         }
         let ok = !proc.timedOut && proc.status == 0
@@ -732,7 +802,8 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
             model: model.isEmpty ? nil : model,
             tier: tier,
             note: proc.timedOut ? "Codex timed out" : (ok ? nil : "Codex exited \(proc.status): \(proc.errorText.prefix(200))"),
-            succeeded: ok
+            succeeded: ok,
+            finalReply: lastText.isEmpty ? nil : lastText
         )
     }
 
@@ -761,13 +832,15 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
             timeout: evalCase.effectiveTimeout
         )
         let ok = !proc.timedOut && proc.status == 0
+        let rawText = proc.text
         return CodingReplayExecutionResult(
             turns: ok ? 1 : 0,
             backend: BackendKind.antigravity.rawValue,
             model: model.isEmpty ? nil : model,
             tier: tier,
             note: proc.timedOut ? "Antigravity timed out" : (ok ? nil : "Antigravity exited \(proc.status): \(proc.errorText.prefix(200))"),
-            succeeded: ok
+            succeeded: ok,
+            finalReply: rawText.isEmpty ? nil : rawText
         )
     }
 
@@ -792,6 +865,7 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
         var costUSD = 0.0
         var sawUsage = false
         var toolIDs = Set<String>()
+        var replyText = ""
 
         let request = BackendRequest(
             prompt: evalCase.prompt,
@@ -802,6 +876,8 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
             stateLock.lock()
             defer { stateLock.unlock() }
             switch event {
+            case .textDelta(let chunk):
+                replyText += chunk
             case .usage(let usage):
                 sawUsage = true
                 inputTokens += usage.inputTokens
@@ -829,7 +905,8 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
                 model: model.isEmpty ? nil : model,
                 tier: tier,
                 note: "ACP backend timed out",
-                succeeded: false
+                succeeded: false,
+                finalReply: replyText.isEmpty ? nil : replyText
             )
         }
         return stateLock.withLock {
@@ -844,7 +921,8 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
                 model: model.isEmpty ? nil : model,
                 tier: tier,
                 note: note,
-                succeeded: succeeded
+                succeeded: succeeded,
+                finalReply: replyText.isEmpty ? nil : replyText
             )
         }
     }
@@ -988,157 +1066,533 @@ enum CodingReplayRunner {
             )
         }
         let resolvedSHA = revCheck.text
+        let trials = min(max(options.trials, 1), 20)
 
-        let worktreeURL = tempRoot.appendingPathComponent(evalCase.id, isDirectory: true)
-        var worktreeCreated = false
-        defer {
-            if worktreeCreated {
+        var trialResults: [EvalTrialResult] = []
+        var reportedBackend: String?
+        var reportedModel: String?
+        var reportedTier: String?
+
+        for trialIdx in 1...trials {
+            let trialStart = Date()
+            let worktreeName = trials == 1 ? evalCase.id : "\(evalCase.id)-t\(trialIdx)"
+            let worktreeURL = tempRoot.appendingPathComponent(worktreeName, isDirectory: true)
+            var worktreeCreated = false
+            defer {
+                if worktreeCreated {
+                    _ = try? ProcessRunner.run(
+                        "/usr/bin/git",
+                        ["-C", repoRoot.path, "worktree", "remove", "--force", worktreeURL.path],
+                        errorOutput: .discard,
+                        timeout: 30
+                    )
+                }
+                if FileManager.default.fileExists(atPath: worktreeURL.path) {
+                    try? FileManager.default.removeItem(at: worktreeURL)
+                }
                 _ = try? ProcessRunner.run(
                     "/usr/bin/git",
-                    ["-C", repoRoot.path, "worktree", "remove", "--force", worktreeURL.path],
+                    ["-C", repoRoot.path, "worktree", "prune"],
                     errorOutput: .discard,
-                    timeout: 30
+                    timeout: 15
                 )
             }
-            if FileManager.default.fileExists(atPath: worktreeURL.path) {
-                try? FileManager.default.removeItem(at: worktreeURL)
-            }
-            _ = try? ProcessRunner.run(
+
+            let addResult = try ProcessRunner.run(
                 "/usr/bin/git",
-                ["-C", repoRoot.path, "worktree", "prune"],
-                errorOutput: .discard,
-                timeout: 15
+                ["-C", repoRoot.path, "worktree", "add", "--detach", worktreeURL.path, resolvedSHA],
+                errorOutput: .capture,
+                timeout: 120
             )
-        }
+            guard addResult.succeeded else {
+                throw CodingReplayError.worktreeCreationFailed(
+                    "Failed to create ephemeral worktree for '\(evalCase.id)' at \(resolvedSHA.prefix(9)): \(addResult.errorText.prefix(240))"
+                )
+            }
+            worktreeCreated = true
 
-        let addResult = try ProcessRunner.run(
-            "/usr/bin/git",
-            ["-C", repoRoot.path, "worktree", "add", "--detach", worktreeURL.path, resolvedSHA],
-            errorOutput: .capture,
-            timeout: 120
-        )
-        guard addResult.succeeded else {
-            throw CodingReplayError.worktreeCreationFailed(
-                "Failed to create ephemeral worktree for '\(evalCase.id)' at \(resolvedSHA.prefix(9)): \(addResult.errorText.prefix(240))"
+            // Step 1: Execute coding agent (or injected/dry-run executor) strictly inside the ephemeral worktree.
+            let execResult: CodingReplayExecutionResult
+            do {
+                execResult = try executor.execute(evalCase: evalCase, worktreeURL: worktreeURL, options: options)
+            } catch let err as CodingReplayError {
+                let wallMS = max(1, Int(Date().timeIntervalSince(trialStart) * 1_000))
+                trialResults.append(EvalTrialResult(
+                    trial: trialIdx,
+                    passed: false,
+                    turns: 0,
+                    wallClockMS: wallMS,
+                    verifyDurationMS: 0,
+                    filesChanged: countChangedFiles(in: worktreeURL),
+                    verifyExitCode: -1,
+                    detail: "Executor error: \(err.localizedDescription)"
+                ))
+                continue
+            } catch {
+                let wallMS = max(1, Int(Date().timeIntervalSince(trialStart) * 1_000))
+                trialResults.append(EvalTrialResult(
+                    trial: trialIdx,
+                    passed: false,
+                    turns: 0,
+                    wallClockMS: wallMS,
+                    verifyDurationMS: 0,
+                    filesChanged: countChangedFiles(in: worktreeURL),
+                    verifyExitCode: -1,
+                    detail: "Executor error (\(type(of: error)))"
+                ))
+                continue
+            }
+
+            if reportedBackend == nil { reportedBackend = execResult.backend ?? options.backend?.rawValue }
+            if reportedModel == nil { reportedModel = execResult.model ?? options.model }
+            if reportedTier == nil { reportedTier = execResult.tier ?? options.tier?.rawValue ?? evalCase.expectedTier }
+
+            let filesChanged = countChangedFiles(in: worktreeURL)
+
+            // For cases whose regression tests were added in referenceCommit, overlay those exact test files
+            // before verification (only when --verify-reference didn't already apply the full reference diff).
+            // Fail closed if any overlay fails so we never silently grade against stale base tests.
+            if !options.verifyReference,
+               let testPaths = evalCase.testPaths, !testPaths.isEmpty,
+               let refCommit = evalCase.referenceCommit {
+                let overlaid = overlayReferenceTestPaths(
+                    testPaths: testPaths,
+                    referenceCommit: refCommit,
+                    repoRoot: repoRoot,
+                    worktreeURL: worktreeURL
+                )
+                if !overlaid {
+                    let wallMS = max(1, Int(Date().timeIntervalSince(trialStart) * 1_000))
+                    trialResults.append(EvalTrialResult(
+                        trial: trialIdx,
+                        passed: false,
+                        turns: execResult.turns,
+                        wallClockMS: wallMS,
+                        verifyDurationMS: 0,
+                        inputTokens: execResult.inputTokens,
+                        cachedTokens: execResult.cachedTokens,
+                        outputTokens: execResult.outputTokens,
+                        costUSD: execResult.costUSD,
+                        toolCallCount: execResult.toolCallCount,
+                        toolErrorCount: execResult.toolErrorCount,
+                        malformedToolCallCount: execResult.malformedToolCallCount,
+                        readBeforeEditViolations: execResult.readBeforeEditViolations,
+                        policyDenials: execResult.policyDenials,
+                        filesChanged: filesChanged,
+                        verifyExitCode: 126,
+                        detail: "Failed to overlay reference testPaths from \(refCommit.prefix(9))"
+                    ))
+                    continue
+                }
+            }
+
+            // Stage any read-only node_modules COW snapshot AFTER agent execution (removing any
+            // agent-planted node_modules first) and fail closed on staging error so neither host
+            // mutation nor an untrusted agent can poison verification dependencies.
+            let snapshotRoot = tempRoot.appendingPathComponent(".nm-snapshots", isDirectory: true)
+            let extraRO: [String]
+            switch stageReadOnlyNodeModulesSnapshot(
+                evalCase: evalCase,
+                repoRoot: repoRoot,
+                worktreeURL: worktreeURL,
+                snapshotRoot: snapshotRoot
+            ) {
+            case .notNeeded:
+                extraRO = []
+            case .staged(let paths):
+                extraRO = paths
+            case .failed(let reason):
+                let wallMS = max(1, Int(Date().timeIntervalSince(trialStart) * 1_000))
+                trialResults.append(EvalTrialResult(
+                    trial: trialIdx,
+                    passed: false,
+                    turns: execResult.turns,
+                    wallClockMS: wallMS,
+                    verifyDurationMS: 0,
+                    inputTokens: execResult.inputTokens,
+                    cachedTokens: execResult.cachedTokens,
+                    outputTokens: execResult.outputTokens,
+                    costUSD: execResult.costUSD,
+                    toolCallCount: execResult.toolCallCount,
+                    toolErrorCount: execResult.toolErrorCount,
+                    malformedToolCallCount: execResult.malformedToolCallCount,
+                    readBeforeEditViolations: execResult.readBeforeEditViolations,
+                    policyDenials: execResult.policyDenials,
+                    filesChanged: filesChanged,
+                    verifyExitCode: 126,
+                    detail: "Failed to stage read-only node_modules snapshot: \(reason)"
+                ))
+                continue
+            }
+
+            // Step 2: Run the case's structured verification command inside the ephemeral worktree
+            // with AgentPolicyGate validation and Seatbelt kernel confinement when enabled.
+            let verifyStart = Date()
+            let verifyOutcome = runVerifyCommand(
+                evalCase: evalCase,
+                worktreeURL: worktreeURL,
+                repoRoot: repoRoot,
+                options: options,
+                extraReadOnlySubpaths: extraRO
             )
-        }
-        worktreeCreated = true
+            let verifyMS = max(1, Int(Date().timeIntervalSince(verifyStart) * 1_000))
+            let wallMS = max(1, Int(Date().timeIntervalSince(trialStart) * 1_000))
+            let trialPassed = execResult.succeeded && verifyOutcome.passed
 
-        // Step 1: Execute coding agent (or injected/dry-run executor) strictly inside the ephemeral worktree.
-        let execResult: CodingReplayExecutionResult
-        do {
-            execResult = try executor.execute(evalCase: evalCase, worktreeURL: worktreeURL, options: options)
-        } catch {
-            let wallMS = max(1, Int(Date().timeIntervalSince(caseStart) * 1_000))
-            let metrics = CodingReplayCaseMetrics(
-                turns: 0,
+            // Record strictly privacy-safe, real telemetry for live (non-dry-run) coding replay executions.
+            if options.recordTelemetry && !options.dryRun {
+                let anonymizedNamespaceID = stableEvalUUID(for: trials == 1 ? evalCase.id : "\(evalCase.id)#\(trialIdx)")
+                let recordedSandboxMode: WorkspaceSandboxMode = (options.sandboxMode.isActive && WorkspaceSandbox.isAvailableOnHost)
+                    ? options.sandboxMode
+                    : .off
+                telemetryStore.recordTurn(
+                    tabID: anonymizedNamespaceID,
+                    tabKind: .child,
+                    backend: reportedBackend ?? "other",
+                    model: reportedModel,
+                    modelTier: reportedTier,
+                    routingKind: "coding_eval",
+                    smartRouted: false,
+                    inputTokens: execResult.inputTokens,
+                    cachedTokens: execResult.cachedTokens,
+                    outputTokens: execResult.outputTokens,
+                    costUSD: execResult.costUSD,
+                    wallClockMS: wallMS,
+                    toolCallCount: execResult.toolCallCount ?? 0,
+                    fallbackCount: 0,
+                    sandboxMode: recordedSandboxMode,
+                    sandboxViolationCount: execResult.policyDenials,
+                    succeeded: trialPassed
+                )
+            }
+
+            var parts: [String] = [
+                "base=\(String(resolvedSHA.prefix(9)))",
+                "turns=\(execResult.turns)",
+                "files=\(filesChanged)",
+                "verify=\(verifyOutcome.passed ? "exit 0" : "exit \(verifyOutcome.exitCode)") (\(verifyMS)ms)",
+            ]
+            if let cost = execResult.costUSD {
+                parts.append(String(format: "cost=$%.4f", cost))
+            }
+            if let note = execResult.note, !note.isEmpty {
+                parts.append(note)
+            }
+            if !verifyOutcome.passed, !verifyOutcome.tail.isEmpty {
+                parts.append("tail: \(verifyOutcome.tail)")
+            }
+
+            trialResults.append(EvalTrialResult(
+                trial: trialIdx,
+                passed: trialPassed,
+                turns: execResult.turns,
                 wallClockMS: wallMS,
-                verifyDurationMS: 0,
-                inputTokens: nil,
-                cachedTokens: nil,
-                outputTokens: nil,
-                costUSD: nil,
-                toolCallCount: nil,
-                backend: options.backend?.rawValue,
-                model: options.model,
-                tier: options.tier?.rawValue ?? evalCase.expectedTier,
-                filesChanged: countChangedFiles(in: worktreeURL),
-                verifyExitCode: -1
-            )
-            return HarnessEvalCaseResult(
-                id: "coding.\(evalCase.id)",
-                suite: HarnessEvalSuite.coding.rawValue,
-                label: evalCase.label,
-                passed: false,
-                durationMS: wallMS,
-                detail: "Executor error: \(error.localizedDescription)",
-                metrics: metrics
-            )
+                verifyDurationMS: verifyMS,
+                inputTokens: execResult.inputTokens,
+                cachedTokens: execResult.cachedTokens,
+                outputTokens: execResult.outputTokens,
+                costUSD: execResult.costUSD,
+                toolCallCount: execResult.toolCallCount,
+                toolErrorCount: execResult.toolErrorCount,
+                malformedToolCallCount: execResult.malformedToolCallCount,
+                readBeforeEditViolations: execResult.readBeforeEditViolations,
+                policyDenials: execResult.policyDenials,
+                filesChanged: filesChanged,
+                verifyExitCode: verifyOutcome.exitCode,
+                detail: parts.joined(separator: " · ")
+            ))
         }
 
-        let filesChanged = countChangedFiles(in: worktreeURL)
+        let totalCaseMS = max(1, Int(Date().timeIntervalSince(caseStart) * 1_000))
+        let trialsPassed = trialResults.filter(\.passed).count
+        let passAt1 = EvalPassMath.passAt1(passed: trialsPassed, total: trials)
+        let passPowK = EvalPassMath.passPowK(passed: trialsPassed, total: trials, k: trials)
+        let overallPassed = trialsPassed == trials
 
-        // Step 2: Run the case's structured verification command inside the ephemeral worktree
-        // with AgentPolicyGate validation and Seatbelt kernel confinement when enabled.
-        let verifyStart = Date()
-        let verifyOutcome = runVerifyCommand(
-            evalCase: evalCase,
-            worktreeURL: worktreeURL,
-            repoRoot: repoRoot,
-            options: options
-        )
-        let verifyMS = max(1, Int(Date().timeIntervalSince(verifyStart) * 1_000))
-        let wallMS = max(1, Int(Date().timeIntervalSince(caseStart) * 1_000))
+        let sumTurns = trialResults.map(\.turns).reduce(0, +)
+        let avgTurns = trials > 0 ? Int((Double(sumTurns) / Double(trials)).rounded()) : 0
+        let totalVerifyMS = trialResults.map(\.verifyDurationMS).reduce(0, +)
+        let ins = trialResults.compactMap(\.inputTokens)
+        let cchs = trialResults.compactMap(\.cachedTokens)
+        let outs = trialResults.compactMap(\.outputTokens)
+        let costs = trialResults.compactMap(\.costUSD)
+        let toolCounts = trialResults.compactMap(\.toolCallCount)
+        let totalToolErrors = trialResults.map(\.toolErrorCount).reduce(0, +)
+        let totalMalformed = trialResults.map(\.malformedToolCallCount).reduce(0, +)
+        let totalUnread = trialResults.map(\.readBeforeEditViolations).reduce(0, +)
+        let totalPolicyDenials = trialResults.map(\.policyDenials).reduce(0, +)
 
-        let passed = execResult.succeeded && verifyOutcome.passed
         let metrics = CodingReplayCaseMetrics(
-            turns: execResult.turns,
-            wallClockMS: wallMS,
-            verifyDurationMS: verifyMS,
-            inputTokens: execResult.inputTokens,
-            cachedTokens: execResult.cachedTokens,
-            outputTokens: execResult.outputTokens,
-            costUSD: execResult.costUSD,
-            toolCallCount: execResult.toolCallCount,
-            backend: execResult.backend ?? options.backend?.rawValue,
-            model: execResult.model ?? options.model,
-            tier: execResult.tier ?? options.tier?.rawValue ?? evalCase.expectedTier,
-            filesChanged: filesChanged,
-            verifyExitCode: verifyOutcome.exitCode
+            turns: avgTurns,
+            wallClockMS: totalCaseMS,
+            verifyDurationMS: totalVerifyMS,
+            inputTokens: ins.isEmpty ? nil : ins.reduce(0, +),
+            cachedTokens: cchs.isEmpty ? nil : cchs.reduce(0, +),
+            outputTokens: outs.isEmpty ? nil : outs.reduce(0, +),
+            costUSD: costs.isEmpty ? nil : costs.reduce(0, +),
+            toolCallCount: toolCounts.isEmpty ? nil : toolCounts.reduce(0, +),
+            backend: reportedBackend ?? options.backend?.rawValue,
+            model: reportedModel ?? options.model,
+            tier: reportedTier ?? options.tier?.rawValue ?? evalCase.expectedTier,
+            filesChanged: trialResults.last?.filesChanged ?? 0,
+            verifyExitCode: trialResults.last?.verifyExitCode ?? -1,
+            difficulty: evalCase.difficulty,
+            category: nil,
+            trialsRun: trials,
+            trialsPassed: trialsPassed,
+            passAt1: passAt1,
+            passPowK: passPowK,
+            toolErrorCount: totalToolErrors,
+            malformedToolCallCount: totalMalformed,
+            readBeforeEditViolations: totalUnread,
+            policyDenials: totalPolicyDenials,
+            trials: trials > 1 ? trialResults : nil
         )
 
-        // Record strictly privacy-safe, real telemetry for live (non-dry-run) coding replay executions.
-        if options.recordTelemetry && !options.dryRun {
-            let anonymizedNamespaceID = stableEvalUUID(for: evalCase.id)
-            let recordedSandboxMode: WorkspaceSandboxMode = (options.sandboxMode.isActive && WorkspaceSandbox.isAvailableOnHost)
-                ? options.sandboxMode
-                : .off
-            telemetryStore.recordTurn(
-                tabID: anonymizedNamespaceID,
-                tabKind: .child,
-                backend: metrics.backend ?? "other",
-                model: metrics.model,
-                modelTier: metrics.tier,
-                routingKind: "coding_eval",
-                smartRouted: false,
-                inputTokens: metrics.inputTokens,
-                cachedTokens: metrics.cachedTokens,
-                outputTokens: metrics.outputTokens,
-                costUSD: metrics.costUSD,
-                wallClockMS: wallMS,
-                toolCallCount: metrics.toolCallCount ?? 0,
-                fallbackCount: 0,
-                sandboxMode: recordedSandboxMode,
-                sandboxViolationCount: 0,
-                succeeded: passed
-            )
-        }
-
-        var parts: [String] = [
-            "base=\(String(resolvedSHA.prefix(9)))",
-            "turns=\(metrics.turns)",
-            "files=\(filesChanged)",
-            "verify=\(verifyOutcome.passed ? "exit 0" : "exit \(verifyOutcome.exitCode)") (\(verifyMS)ms)",
-        ]
-        if let cost = metrics.costUSD {
-            parts.append(String(format: "cost=$%.4f", cost))
-        }
-        if let note = execResult.note, !note.isEmpty {
-            parts.append(note)
-        }
-        if !verifyOutcome.passed, !verifyOutcome.tail.isEmpty {
-            parts.append("tail: \(verifyOutcome.tail)")
+        let diffPrefix = evalCase.difficulty.map { "[\($0.rawValue)] " } ?? ""
+        let detailText: String
+        if trials == 1, let single = trialResults.first {
+            detailText = "\(diffPrefix)\(single.detail)"
+        } else {
+            let pct1 = String(format: "%.0f%%", passAt1 * 100)
+            let pctK = String(format: "%.0f%%", passPowK * 100)
+            let sampleNote = trialResults.first(where: { !$0.passed })?.detail ?? trialResults.last?.detail ?? ""
+            detailText = "\(diffPrefix)trials=\(trialsPassed)/\(trials) · pass@1=\(pct1) · pass^\(trials)=\(pctK) · \(sampleNote)"
         }
 
         return HarnessEvalCaseResult(
             id: "coding.\(evalCase.id)",
             suite: HarnessEvalSuite.coding.rawValue,
             label: evalCase.label,
-            passed: passed,
-            durationMS: wallMS,
-            detail: parts.joined(separator: " · "),
+            passed: overallPassed,
+            durationMS: totalCaseMS,
+            detail: detailText,
             metrics: metrics
         )
+    }
+
+    enum NodeModulesStageResult: Equatable {
+        case notNeeded
+        case staged([String])
+        case failed(String)
+    }
+
+    /// Recursively removes `name` beneath an already-pinned directory file descriptor `parentFD`
+    /// using strictly descriptor-relative `fstatat(..., AT_SYMLINK_NOFOLLOW)`, `openat(..., O_NOFOLLOW)`,
+    /// and `unlinkat`, so a concurrent rename/symlink swap on any ancestor path can never redirect
+    /// deletion outside the pinned directory inode.
+    private static func removeEntryAt(parentFD: Int32, name: String) -> Bool {
+        var st = stat()
+        guard fstatat(parentFD, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else {
+            return errno == ENOENT
+        }
+        if (st.st_mode & S_IFMT) != S_IFDIR {
+            return unlinkat(parentFD, name, 0) == 0
+        }
+        let childFD = openat(parentFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard childFD >= 0 else { return false }
+        // fdopendir takes ownership of childFD on success; close manually on failure.
+        guard let dir = fdopendir(childFD) else {
+            close(childFD)
+            return false
+        }
+        var ok = true
+        while let entryPtr = readdir(dir) {
+            let entryName = withUnsafePointer(to: entryPtr.pointee.d_name) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
+            }
+            if entryName == "." || entryName == ".." { continue }
+            if !removeEntryAt(parentFD: dirfd(dir), name: entryName) {
+                ok = false
+            }
+        }
+        closedir(dir)
+        guard ok else { return false }
+        return unlinkat(parentFD, name, AT_REMOVEDIR) == 0
+    }
+
+    /// Walks `relPath` beneath `rootFD` strictly with `openat(..., O_RDONLY | O_DIRECTORY | O_NOFOLLOW)`,
+    /// returning a pinned directory file descriptor (caller closes) or `-1` if any component is missing
+    /// or a symlink.
+    private static func openSubdirectoryNoFollow(rootPath: String, relPath: String) -> Int32 {
+        var currentFD = open(rootPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard currentFD >= 0 else { return -1 }
+        for rawComponent in relPath.split(separator: "/") {
+            let component = String(rawComponent)
+            guard !component.isEmpty, component != ".", component != ".." else {
+                close(currentFD)
+                return -1
+            }
+            let nextFD = openat(currentFD, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            close(currentFD)
+            guard nextFD >= 0 else { return -1 }
+            currentFD = nextFD
+        }
+        return currentFD
+    }
+
+    /// Stages an isolated `0700` APFS copy-on-write snapshot of `repoRoot/<verifyCwd>/node_modules`
+    /// under `snapshotRoot` (completely detached from the mutable host `node_modules` tree), then
+    /// pins `worktreeURL/<verifyCwd>` with descriptor-relative `openat(..., O_DIRECTORY | O_NOFOLLOW)`
+    /// and replaces `node_modules` solely via `unlinkat`/`mkdirat`/`symlinkat` so neither host mutation,
+    /// an agent-planted link farm, nor a concurrent directory-to-symlink swap can redirect writes or
+    /// deletions outside the worktree. Fails closed on ownership, mode, clone, symlink, or link errors.
+    static func stageReadOnlyNodeModulesSnapshot(
+        evalCase: CodingReplayCase,
+        repoRoot: URL,
+        worktreeURL: URL,
+        snapshotRoot: URL,
+        beforeDestMutationForTesting: (() -> Void)? = nil
+    ) -> NodeModulesStageResult {
+        guard let rel = evalCase.verifyCwd?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rel.isEmpty, rel != "." else { return .notNeeded }
+        let hostNM = repoRoot.appendingPathComponent(rel, isDirectory: true).appendingPathComponent("node_modules", isDirectory: true)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: hostNM.path, isDirectory: &isDir), isDir.boolValue else { return .notNeeded }
+
+        let canonicalHostNM = hostNM.resolvingSymlinksInPath()
+        // Verify host node_modules is owner-owned and not group/world-writable before snapshotting.
+        var st = stat()
+        guard lstat(canonicalHostNM.path, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFDIR,
+              st.st_uid == getuid(),
+              (st.st_mode & 0o022) == 0 else {
+            return .failed("host node_modules failed owner/mode check")
+        }
+
+        // Perform the potentially slow COW snapshot clone BEFORE pinning/mutating the worktree
+        // so the worktree mutation itself is strictly descriptor-pinned with zero path TOCTOU window.
+        let key = SHA256.hash(data: Data(canonicalHostNM.path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let snapshotBucket = snapshotRoot.appendingPathComponent("nm-\(key)", isDirectory: true)
+        // Leaf directory MUST be named `node_modules` so Node's ESM resolver finds sibling packages
+        // when walking ancestors of realpath-resolved symlinks inside the read-only snapshot.
+        let snapshotDir = snapshotBucket.appendingPathComponent("node_modules", isDirectory: true)
+        let fm = FileManager.default
+        let canonicalSnapshot: URL
+        let snapshotEntries: [String]
+        do {
+            try fm.createDirectory(at: snapshotBucket, withIntermediateDirectories: true)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: snapshotRoot.path)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: snapshotBucket.path)
+            for securedDir in [snapshotRoot.path, snapshotBucket.path] {
+                var dirSt = stat()
+                guard lstat(securedDir, &dirSt) == 0,
+                      (dirSt.st_mode & S_IFMT) == S_IFDIR,
+                      dirSt.st_uid == getuid(),
+                      (dirSt.st_mode & 0o077) == 0 else {
+                    return .failed("snapshot root failed 0700 owner/mode verification")
+                }
+            }
+            if !fm.fileExists(atPath: snapshotDir.path) {
+                // Prefer APFS clonefile copy-on-write (`/bin/cp -cR`); fall back to regular copyItem on non-APFS.
+                let clone = try? ProcessRunner.run(
+                    "/bin/cp",
+                    ["-cR", canonicalHostNM.path, snapshotDir.path],
+                    errorOutput: .discard,
+                    timeout: 60
+                )
+                if clone?.succeeded != true {
+                    try? fm.removeItem(at: snapshotDir)
+                    try fm.copyItem(at: canonicalHostNM, to: snapshotDir)
+                }
+            }
+            canonicalSnapshot = snapshotDir.resolvingSymlinksInPath()
+            snapshotEntries = try fm.contentsOfDirectory(atPath: canonicalSnapshot.path)
+        } catch {
+            return .failed("snapshot copy failed")
+        }
+
+        // Pin `worktreeURL/<rel>` strictly via O_NOFOLLOW directory descriptors; fail closed if any component is a symlink.
+        let canonicalWorktree = worktreeURL.resolvingSymlinksInPath().path
+        let destParentFD = openSubdirectoryNoFollow(rootPath: canonicalWorktree, relPath: rel)
+        guard destParentFD >= 0 else {
+            return .failed("verifyCwd '\(rel)' missing or symlinked inside worktree")
+        }
+        defer { close(destParentFD) }
+
+        // Test hook to simulate a concurrent directory->symlink swap AFTER openat pinned destParentFD.
+        beforeDestMutationForTesting?()
+
+        // Re-check that `rel` under `canonicalWorktree` still refers to the exact same (dev, ino)
+        // pinned by `destParentFD` before mutating, catching any race swap even before unlinkat/mkdirat.
+        var pinnedSt = stat()
+        var pathSt = stat()
+        let currentCheckFD = openSubdirectoryNoFollow(rootPath: canonicalWorktree, relPath: rel)
+        if currentCheckFD < 0 {
+            return .failed("verifyCwd '\(rel)' changed or replaced by symlink during staging")
+        }
+        let sameInode = fstat(destParentFD, &pinnedSt) == 0
+            && fstat(currentCheckFD, &pathSt) == 0
+            && pinnedSt.st_dev == pathSt.st_dev
+            && pinnedSt.st_ino == pathSt.st_ino
+        close(currentCheckFD)
+        guard sameInode else {
+            return .failed("verifyCwd '\(rel)' inode changed during staging (TOCTOU refusal)")
+        }
+
+        // Remove any agent-planted `node_modules` strictly relative to the pinned `destParentFD`.
+        guard removeEntryAt(parentFD: destParentFD, name: "node_modules") else {
+            return .failed("failed to clear pre-existing worktree node_modules")
+        }
+        guard mkdirat(destParentFD, "node_modules", 0o700) == 0 else {
+            return .failed("failed to create fresh worktree node_modules directory")
+        }
+        let destNMFD = openat(destParentFD, "node_modules", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard destNMFD >= 0 else {
+            return .failed("failed to open freshly created worktree node_modules")
+        }
+        defer { close(destNMFD) }
+
+        let skippedWritableCaches: Set<String> = [".vite", ".vite-temp", ".cache", ".vitest"]
+        for entry in snapshotEntries where !skippedWritableCaches.contains(entry) {
+            let src = canonicalSnapshot.appendingPathComponent(entry).path
+            guard symlinkat(src, destNMFD, entry) == 0 else {
+                _ = removeEntryAt(parentFD: destParentFD, name: "node_modules")
+                return .failed("failed to link snapshot entry '\(entry)'")
+            }
+        }
+        return .staged([canonicalSnapshot.path])
+    }
+
+    private static func overlayReferenceTestPaths(
+        testPaths: [String],
+        referenceCommit: String,
+        repoRoot: URL,
+        worktreeURL: URL
+    ) -> Bool {
+        guard let refRev = try? ProcessRunner.run(
+            "/usr/bin/git",
+            ["-C", repoRoot.path, "rev-parse", "--verify", "--quiet", "\(referenceCommit)^{commit}"],
+            errorOutput: .discard,
+            timeout: 15
+        ), refRev.succeeded, !refRev.text.isEmpty else { return false }
+        let canonicalRoot = worktreeURL.resolvingSymlinksInPath().path
+        var allOK = true
+        for rel in testPaths {
+            guard let shown = try? ProcessRunner.run(
+                "/usr/bin/git",
+                ["-C", repoRoot.path, "show", "\(refRev.text):\(rel)"],
+                errorOutput: .discard,
+                timeout: 15
+            ), shown.succeeded else {
+                allOK = false
+                continue
+            }
+            let dest = worktreeURL.appendingPathComponent(rel)
+            let parent = dest.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            let canonicalDestParent = parent.resolvingSymlinksInPath().path
+            guard canonicalDestParent == canonicalRoot || canonicalDestParent.hasPrefix(canonicalRoot + "/") else {
+                allOK = false
+                continue
+            }
+            do {
+                try shown.output.write(to: dest, options: .atomic)
+            } catch {
+                allOK = false
+            }
+        }
+        return allOK
     }
 
     private static func countChangedFiles(in worktreeURL: URL) -> Int {
@@ -1148,14 +1602,17 @@ enum CodingReplayRunner {
             errorOutput: .discard,
             timeout: 15
         ), res.succeeded else { return 0 }
-        return res.text.split(whereSeparator: \.isNewline).filter { !$0.isEmpty }.count
+        return res.text.split(whereSeparator: \.isNewline).filter { line in
+            !line.isEmpty && !line.hasSuffix("/node_modules") && !line.hasSuffix(" node_modules")
+        }.count
     }
 
-    private static func runVerifyCommand(
+    static func runVerifyCommand(
         evalCase: CodingReplayCase,
         worktreeURL: URL,
         repoRoot: URL,
-        options: CodingReplayOptions
+        options: CodingReplayOptions,
+        extraReadOnlySubpaths: [String] = []
     ) -> (passed: Bool, exitCode: Int32, tail: String) {
         let canonicalRoot = worktreeURL.resolvingSymlinksInPath().path
         let targetDir: URL
@@ -1201,28 +1658,79 @@ enum CodingReplayRunner {
         }
 
         var baseEnv = ProcessInfo.processInfo.environment
-        baseEnv["PATH"] = ToolPath.value(inherited: baseEnv["PATH"])
+        // Strip Cantrip build-queue wrapper shims from PATH so Seatbelt-confined verification
+        // commands resolve directly to /usr/bin/swiftc, /usr/bin/swift, /usr/bin/make, etc.
+        baseEnv["PATH"] = Self.sandboxSafePATH(inherited: baseEnv["PATH"])
         baseEnv["NO_COLOR"] = "1"
         baseEnv["PYTHONDONTWRITEBYTECODE"] = "1"
 
         do {
             let res: ProcessRunner.Result
-            if options.sandboxMode.isActive && WorkspaceSandbox.isAvailableOnHost {
-                let extraRO = [repoRoot.appendingPathComponent(".git").resolvingSymlinksInPath().path]
+            if options.sandboxMode.isActive {
+                guard WorkspaceSandbox.isAvailableOnHost else {
+                    return (false, 126, "Seatbelt sandbox is required when sandbox mode is active.")
+                }
+                var extraRO = [repoRoot.appendingPathComponent(".git").resolvingSymlinksInPath().path]
+                extraRO.append(contentsOf: extraReadOnlySubpaths)
+                var launchArgs = args
+                var extraEnvKeys: Set<String> = [
+                    "NO_COLOR", "PYTHONDONTWRITEBYTECODE",
+                    "CLANG_MODULE_CACHE_PATH", "SWIFTPM_MODULECACHE_OVERRIDE",
+                ]
+                var extraWritableSubpaths: [String] = []
+                var extraExecSubpaths: [String] = []
+                var extraWritableRegexes: [String] = []
+                var allowManifestExec = false
+                if URL(fileURLWithPath: executable).lastPathComponent == "swift",
+                   let sub = args.first, (sub == "build" || sub == "test"),
+                   let aug = try? TieredGatesEngine.toolchainSandboxAugmentation(
+                       executable: executable,
+                       arguments: args,
+                       repoRoot: worktreeURL.path,
+                       workdir: targetDir.path
+                   ) {
+                    launchArgs = aug.arguments
+                    for (k, v) in aug.extraEnvironment { baseEnv[k] = v }
+                    extraEnvKeys.formUnion(aug.extraAllowedEnvKeys)
+                    extraRO.append(contentsOf: aug.extraReadOnlySubpaths)
+                    extraWritableSubpaths.append(contentsOf: aug.extraWritableSubpaths)
+                    extraExecSubpaths.append(contentsOf: aug.extraExecSubpaths)
+                    extraWritableRegexes.append(contentsOf: aug.extraWritableRegexes)
+                    allowManifestExec = aug.allowPrivateTempManifestExec
+                }
                 let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
                     executable: executable,
-                    arguments: args,
+                    arguments: launchArgs,
                     baseEnvironment: baseEnv,
                     workspace: worktreeURL.path,
                     mode: options.sandboxMode,
-                    extraAllowedEnvKeys: ["NO_COLOR", "PYTHONDONTWRITEBYTECODE"],
-                    extraReadOnlySubpaths: extraRO
+                    extraAllowedEnvKeys: extraEnvKeys,
+                    extraReadOnlySubpaths: extraRO,
+                    extraWritableSubpaths: extraWritableSubpaths,
+                    extraWritableRegexes: extraWritableRegexes,
+                    extraExecSubpaths: extraExecSubpaths,
+                    includeDirHelperMachLookup: false,
+                    allowPrivateTempManifestExec: allowManifestExec
                 )
                 defer { wrapped.materializedProfile.cleanup() }
+                let privateTmpURL = URL(fileURLWithPath: wrapped.materializedProfile.profile.privateTempDir, isDirectory: true)
+                let scratchHome = privateTmpURL.appendingPathComponent("home", isDirectory: true)
+                let modCache = privateTmpURL.appendingPathComponent("mod-cache", isDirectory: true)
+                try? FileManager.default.createDirectory(at: scratchHome, withIntermediateDirectories: true)
+                try? FileManager.default.createDirectory(at: modCache, withIntermediateDirectories: true)
+                var verifyEnv = wrapped.environment
+                verifyEnv["HOME"] = scratchHome.path
+                verifyEnv["CFFIXED_USER_HOME"] = scratchHome.path
+                if verifyEnv["CLANG_MODULE_CACHE_PATH"] == nil {
+                    verifyEnv["CLANG_MODULE_CACHE_PATH"] = modCache.path
+                }
+                if verifyEnv["SWIFTPM_MODULECACHE_OVERRIDE"] == nil {
+                    verifyEnv["SWIFTPM_MODULECACHE_OVERRIDE"] = modCache.path
+                }
                 res = try ProcessRunner.run(
                     wrapped.executableURL.path,
                     wrapped.arguments,
-                    environment: wrapped.environment,
+                    environment: verifyEnv,
                     directory: targetDir,
                     errorOutput: .merge,
                     timeout: evalCase.effectiveTimeout
@@ -1232,12 +1740,16 @@ enum CodingReplayRunner {
                     .appendingPathComponent("cantrip-verify-tmp-\(UUID().uuidString)", isDirectory: true)
                 try FileManager.default.createDirectory(at: ptmp, withIntermediateDirectories: true)
                 defer { try? FileManager.default.removeItem(at: ptmp) }
-                let safeEnv = WorkspaceSandbox.sanitizedEnvironment(
+                let scratchHome = ptmp.appendingPathComponent("home", isDirectory: true)
+                try? FileManager.default.createDirectory(at: scratchHome, withIntermediateDirectories: true)
+                var safeEnv = WorkspaceSandbox.sanitizedEnvironment(
                     from: baseEnv,
                     mode: .workspaceWrite,
                     privateTempDir: ptmp.path,
                     extraAllowedKeys: ["NO_COLOR", "PYTHONDONTWRITEBYTECODE"]
                 )
+                safeEnv["HOME"] = scratchHome.path
+                safeEnv["CFFIXED_USER_HOME"] = scratchHome.path
                 res = try ProcessRunner.run(
                     executable,
                     args,
@@ -1257,6 +1769,15 @@ enum CodingReplayRunner {
         }
     }
 
+    static func sandboxSafePATH(inherited: String?) -> String {
+        let full = ToolPath.value(inherited: inherited)
+        let filtered = full.split(separator: ":").filter { entry in
+            let s = String(entry)
+            return !s.contains("/.cache/Cantrip/build-queue") && !s.hasSuffix("/build-queue/bin")
+        }
+        return filtered.isEmpty ? "/usr/bin:/bin:/usr/sbin:/sbin" : filtered.joined(separator: ":")
+    }
+
     private static func resolveExecutable(_ name: String) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
@@ -1267,7 +1788,7 @@ enum CodingReplayRunner {
         }
         // Bare command names must never contain path separators (prevents ../../ traversal via PATH).
         guard !trimmed.contains("/") else { return nil }
-        let searchPath = ToolPath.value(inherited: ProcessInfo.processInfo.environment["PATH"])
+        let searchPath = sandboxSafePATH(inherited: ProcessInfo.processInfo.environment["PATH"])
         for dir in searchPath.split(separator: ":") {
             let candidate = URL(fileURLWithPath: String(dir)).appendingPathComponent(trimmed).path
             if FileManager.default.isExecutableFile(atPath: candidate) {
@@ -1298,8 +1819,21 @@ enum CodingReplayRunner {
         totalWallClockMS: Int,
         options: CodingReplayOptions
     ) -> CodingReplaySummary {
+        let trials = min(max(options.trials, 1), 20)
         let passedCases = results.filter(\.passed)
         let passRate = results.isEmpty ? 0.0 : Double(passedCases.count) / Double(results.count)
+
+        let perCasePassAt1: [Double] = results.map { item in
+            if let p1 = item.metrics?.passAt1 { return p1 }
+            return item.passed ? 1.0 : 0.0
+        }
+        let perCasePassPowK: [Double] = results.map { item in
+            if let pk = item.metrics?.passPowK { return pk }
+            return item.passed ? 1.0 : 0.0
+        }
+        let avgPassAt1 = perCasePassAt1.isEmpty ? 0.0 : perCasePassAt1.reduce(0, +) / Double(perCasePassAt1.count)
+        let avgPassPowK = perCasePassPowK.isEmpty ? 0.0 : perCasePassPowK.reduce(0, +) / Double(perCasePassPowK.count)
+
         let solvedTurns = passedCases.compactMap { $0.metrics?.turns }.filter { $0 > 0 }
         let avgTurnsToDone: Double? = solvedTurns.isEmpty
             ? nil
@@ -1328,6 +1862,53 @@ enum CodingReplayRunner {
             ? totalCost! / Double(solvedCosted)
             : nil
 
+        let toolCounts = metricsList.compactMap(\.toolCallCount)
+        let totalToolCalls: Int? = toolCounts.isEmpty ? nil : toolCounts.reduce(0, +)
+        let avgToolCalls: Double? = (totalToolCalls != nil && !results.isEmpty)
+            ? Double(totalToolCalls!) / Double(results.count)
+            : nil
+        let toolErrors = metricsList.compactMap(\.toolErrorCount).reduce(0, +)
+        let malformedCalls = metricsList.compactMap(\.malformedToolCallCount).reduce(0, +)
+        let unreadEdits = metricsList.compactMap(\.readBeforeEditViolations).reduce(0, +)
+        let policyDenials = metricsList.compactMap(\.policyDenials).reduce(0, +)
+
+        let toolDenominator = max(totalToolCalls ?? 0, toolErrors + malformedCalls)
+        let toolErrorRate: Double? = totalToolCalls == nil ? nil : (toolDenominator > 0 ? Double(toolErrors) / Double(toolDenominator) : 0.0)
+        let malformedRate: Double? = totalToolCalls == nil ? nil : (toolDenominator > 0 ? Double(malformedCalls) / Double(toolDenominator) : 0.0)
+
+        var diffBuckets: [String: [Double]] = [:]
+        for item in results {
+            guard let diff = item.metrics?.difficulty else { continue }
+            let rate = item.metrics?.passAt1 ?? (item.passed ? 1.0 : 0.0)
+            diffBuckets[diff.rawValue, default: []].append(rate)
+        }
+        let perDifficulty: [String: Double]? = diffBuckets.isEmpty
+            ? nil
+            : diffBuckets.mapValues { vals in vals.reduce(0, +) / Double(vals.count) }
+
+        let reportedBackend = metricsList.compactMap(\.backend).first ?? options.backend?.rawValue
+        let reportedModel = metricsList.compactMap(\.model).first ?? options.model
+        let reportedTier = metricsList.compactMap(\.tier).first ?? options.tier?.rawValue
+        let sampling: EvalSamplingConfig?
+        if let localCfg = options.localConfig {
+            sampling = localCfg.toSamplingConfig(trials: trials, effort: options.effort, tier: reportedTier)
+        } else if !options.dryRun || trials > 1 || reportedModel != nil {
+            sampling = EvalSamplingConfig(
+                endpoint: nil,
+                model: reportedModel,
+                temperature: nil,
+                maxTokens: nil,
+                promptProfile: nil,
+                systemPromptHash: nil,
+                toolMode: nil,
+                trials: trials,
+                effort: options.effort,
+                tier: reportedTier
+            )
+        } else {
+            sampling = nil
+        }
+
         return CodingReplaySummary(
             passRate: passRate,
             avgTurnsToDone: avgTurnsToDone,
@@ -1339,10 +1920,24 @@ enum CodingReplayRunner {
             cacheHitRate: cacheHitRate,
             totalCostUSD: totalCost,
             costPerSolvedCaseUSD: costPerSolved,
-            backend: metricsList.compactMap(\.backend).first ?? options.backend?.rawValue,
-            model: metricsList.compactMap(\.model).first ?? options.model,
-            tier: metricsList.compactMap(\.tier).first ?? options.tier?.rawValue,
-            dryRun: options.dryRun
+            backend: reportedBackend,
+            model: reportedModel,
+            tier: reportedTier,
+            dryRun: options.dryRun,
+            runID: nil,
+            trials: trials,
+            passAt1: avgPassAt1,
+            passPowK: avgPassPowK,
+            totalToolCalls: totalToolCalls,
+            avgToolCallsPerCase: avgToolCalls,
+            totalToolErrors: totalToolCalls == nil ? nil : toolErrors,
+            totalMalformedToolCalls: totalToolCalls == nil ? nil : malformedCalls,
+            toolErrorRate: toolErrorRate,
+            malformedToolCallRate: malformedRate,
+            totalReadBeforeEditViolations: unreadEdits > 0 ? unreadEdits : nil,
+            totalPolicyDenials: policyDenials > 0 ? policyDenials : nil,
+            perDifficultyPassRate: perDifficulty,
+            sampling: sampling
         )
     }
 }

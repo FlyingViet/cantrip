@@ -1,0 +1,6 @@
+{
+ "id": "suite-task-eval-and-comparison",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "TaskEvalAndComparisonXCTests: validates LocalModelEvalExecutor tool loop, HTTP 400 text-tool fallback, malformed-call recovery, read-before-edit violations, AgentPolicyGate denials, symlink escape refusal, credential redaction, 12-case TaskEvalRunner reference pass vs 0/12 untouched negative control, multi-trial pass@1/pass^k math, EvalRunArchive, EvalRunComparison, CLI flags, 14-case coding manifest, and zero-LLM --suite all"
+}

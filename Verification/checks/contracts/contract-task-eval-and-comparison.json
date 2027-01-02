@@ -1,0 +1,46 @@
+{
+ "id": "contract-task-eval-and-comparison",
+ "summary": "remote /api/v1/eval/compare rejects arbitrary file paths, EvalSamplingConfig strips embedded credentials before archiving, and HarnessEvalRunner keeps default --suite all zero-LLM",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/RemoteControl/RemoteTelemetryRoutes.swift",
+   "snippets": [
+    "if ref.contains(\"/\") || ref.contains(\"..\") || ref.lowercased().hasSuffix(\".json\") {"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/EvalArchiveAndCompare.swift",
+   "snippets": [
+    "components.user = nil",
+    "components.password = nil",
+    "components.query = nil"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/LocalModelEvalExecutor.swift",
+   "snippets": [
+    "Plaintext http:// endpoints are restricted to loopback hosts",
+    "guard WorkspaceSandbox.isAvailableOnHost else {"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/CodingReplayEval.swift",
+   "snippets": [
+    "if !overlaid {",
+    "guard WorkspaceSandbox.isAvailableOnHost else {"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/HarnessEvalRunner.swift",
+   "snippets": [
+    "if suite == .all || suite == .protocol {",
+    "results.append(contentsOf: runProtocolSuite())"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/RemoteControl/RemoteTelemetryRoutes.swift",
+  "old": "                if ref.contains(\"/\") || ref.contains(\"..\") || ref.lowercased().hasSuffix(\".json\") {\n",
+  "new": ""
+ }
+}

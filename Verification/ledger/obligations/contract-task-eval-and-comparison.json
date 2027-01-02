@@ -1,0 +1,6 @@
+{
+ "id": "contract-task-eval-and-comparison",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "remote /api/v1/eval/compare refuses file-path traversal references, EvalSamplingConfig redacts endpoint credentials and query strings before archiving, and HarnessEvalRunner keeps --suite all strictly deterministic"
+}

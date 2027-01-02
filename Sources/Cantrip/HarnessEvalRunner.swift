@@ -9,6 +9,8 @@ enum HarnessEvalSuite: String, Codable, CaseIterable, Sendable {
     case sandbox
     case hooks
     case `protocol`
+    /// Explicitly opt-in fast repo-isolated harness & tool-use task suite. Never run by `.all`.
+    case tasks
     /// Explicitly opt-in isolated worktree coding regression replay suite. Never run by `.all`.
     case coding
 }
@@ -32,30 +34,43 @@ struct HarnessEvalReport: Codable, Equatable, Sendable {
     let durationMS: Int
     let cases: [HarnessEvalCaseResult]
     var codingSummary: CodingReplaySummary? = nil
+    var runID: String? = nil
 }
 
 // MARK: - Deterministic Replay & Regression Eval Runner
 
 /// Fast, deterministic, zero-LLM, zero-network regression eval runner for `cantrip eval run` and
 /// the Efficiency Scoreboard. Catches regressions in AgentPolicy, Seatbelt sandboxing, CantripHooks,
-/// and Home protocol/context-bloat rules in < 2 seconds. Also hosts the opt-in worktree-isolated
-/// `--suite coding` regression replay runner (`CodingReplayRunner`).
+/// and Home protocol/context-bloat rules in < 2 seconds. Also hosts the opt-in `--suite tasks`
+/// harness/tool-use task runner (`TaskEvalRunner`) and `--suite coding` worktree replay runner
+/// (`CodingReplayRunner`), persisting timestamped archives via `EvalRunArchive`.
 final class HarnessEvalRunner: @unchecked Sendable {
     static let shared = HarnessEvalRunner()
 
     let reportURL: URL
     let codingReportURL: URL
+    let tasksReportURL: URL
+    let archive: EvalRunArchive
     private let lock = NSLock()
     private var running = false
     private var codingRunning = false
+    private var tasksRunning = false
 
-    init(reportURL: URL? = nil, codingReportURL: URL? = nil) {
+    init(
+        reportURL: URL? = nil,
+        codingReportURL: URL? = nil,
+        tasksReportURL: URL? = nil,
+        archive: EvalRunArchive = .shared
+    ) {
         self.reportURL = reportURL ?? CantripPaths.cache("harness-eval-latest.json")
         self.codingReportURL = codingReportURL ?? CantripPaths.cache("harness-eval-coding-latest.json")
+        self.tasksReportURL = tasksReportURL ?? CantripPaths.cache("harness-eval-tasks-latest.json")
+        self.archive = archive
     }
 
     var isRunning: Bool { lock.withLock { running } }
     var isCodingRunning: Bool { lock.withLock { codingRunning } }
+    var isTasksRunning: Bool { lock.withLock { tasksRunning } }
 
     func latestReport() -> HarnessEvalReport? {
         loadReport(from: reportURL)
@@ -63,6 +78,10 @@ final class HarnessEvalRunner: @unchecked Sendable {
 
     func latestCodingReport() -> HarnessEvalReport? {
         loadReport(from: codingReportURL)
+    }
+
+    func latestTasksReport() -> HarnessEvalReport? {
+        loadReport(from: tasksReportURL)
     }
 
     private func loadReport(from url: URL) -> HarnessEvalReport? {
@@ -76,12 +95,16 @@ final class HarnessEvalRunner: @unchecked Sendable {
 
     /// Runs the selected deterministic eval suite and persists the report. Prevents duplicate concurrent runs.
     /// Note: `.all` strictly runs deterministic zero-LLM suites (`policy`, `sandbox`, `hooks`, `protocol`).
-    /// `.coding` is explicitly opt-in and executes via `runCoding(options:...)`.
+    /// `.tasks` and `.coding` are explicitly opt-in and execute via `runTasks(...)` / `runCoding(...)`.
     @MainActor
     func run(suite: HarnessEvalSuite = .all, persist: Bool = true) throws -> HarnessEvalReport {
         if suite == .coding {
             let repoURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
             return try runCoding(options: CodingReplayOptions(repoURL: repoURL), persist: persist)
+        }
+        if suite == .tasks {
+            let repoURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+            return try runTasks(options: CodingReplayOptions(repoURL: repoURL), persist: persist)
         }
         let acquired: Bool = lock.withLock {
             if running { return false }
@@ -130,6 +153,43 @@ final class HarnessEvalRunner: @unchecked Sendable {
         return report
     }
 
+    /// Runs the opt-in fast repo-isolated harness & tool-use task suite off-MainActor safely.
+    func runTasks(
+        options: CodingReplayOptions,
+        executor: CodingReplayExecutor? = nil,
+        localTransport: LocalModelHTTPTransport = URLSessionLocalModelTransport(),
+        telemetryStore: HarnessTelemetryStore = .shared,
+        persist: Bool = true
+    ) throws -> HarnessEvalReport {
+        let acquired: Bool = lock.withLock {
+            if tasksRunning { return false }
+            tasksRunning = true
+            return true
+        }
+        guard acquired else {
+            throw WorkspaceSandboxError(409, "A task eval run is already in progress.")
+        }
+        defer { lock.withLock { tasksRunning = false } }
+
+        var report = try TaskEvalRunner.run(
+            options: options,
+            executor: executor,
+            localTransport: localTransport,
+            telemetryStore: telemetryStore
+        )
+        if persist {
+            if options.archiveRun, let saved = archive.save(report) {
+                report.runID = saved.runID
+                if var summary = report.codingSummary {
+                    summary.runID = saved.runID
+                    report.codingSummary = summary
+                }
+            }
+            saveReport(report, to: tasksReportURL)
+        }
+        return report
+    }
+
     /// Runs the opt-in isolated-worktree coding regression replay suite off-MainActor safely.
     func runCoding(
         options: CodingReplayOptions,
@@ -147,12 +207,19 @@ final class HarnessEvalRunner: @unchecked Sendable {
         }
         defer { lock.withLock { codingRunning = false } }
 
-        let report = try CodingReplayRunner.run(
+        var report = try CodingReplayRunner.run(
             options: options,
             executor: executor,
             telemetryStore: telemetryStore
         )
         if persist {
+            if options.archiveRun, let saved = archive.save(report) {
+                report.runID = saved.runID
+                if var summary = report.codingSummary {
+                    summary.runID = saved.runID
+                    report.codingSummary = summary
+                }
+            }
             saveReport(report, to: codingReportURL)
         }
         return report

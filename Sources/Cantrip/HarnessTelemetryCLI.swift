@@ -12,15 +12,26 @@ extension CantripCLI {
 
     static let evalUsage = """
     Usage:
-      cantrip eval run [--suite all|policy|sandbox|hooks|protocol|coding] [--json]
+      cantrip eval run [--suite all|policy|sandbox|hooks|protocol|tasks|coding] [--json]
                        [--manifest PATH] [--repo PATH] [--case ID]...
-                       [--backend copilot|claude|codex|antigravity|acp]
+                       [--backend copilot|claude|codex|antigravity|acp|local]
                        [--model MODEL] [--effort LEVEL] [--tier fast|standard|deep]
-                       [--dry-run] [--verify-reference] [--no-telemetry]
+                       [--endpoint URL] [--api-key-env VAR]
+                       [--temperature FLOAT] [--max-tokens N]
+                       [--prompt-profile default|concise|strict-tools|local-compact]
+                       [--system-prompt TEXT | --system-prompt-file PATH]
+                       [--tool-mode auto|native|text|none]
+                       [--trials K] [--dry-run] [--verify-reference]
+                       [--no-telemetry] [--no-archive]
+      cantrip eval list [--suite tasks|coding|all] [--limit N] [--json]
+      cantrip eval compare <runA> <runB> [<runC>...] [--json]
 
     Notes:
       - Default `--suite all` runs ONLY deterministic zero-LLM suites (policy, sandbox, hooks, protocol) in <2s.
-      - `--suite coding` is explicitly opt-in and replays manifest tasks inside clean ephemeral git worktrees.
+      - `--suite tasks` runs the fast repo-isolated harness & tool-use suite (`.cantrip/task-evals.json`).
+      - `--suite coding` replays real historical commits inside clean ephemeral git worktrees (`.cantrip/coding-evals.json`).
+      - Archived runs live in `~/.cache/Cantrip/eval-runs/`; pass run IDs, unique prefixes, file paths,
+        or aliases (`latest`, `latest-tasks`, `latest-coding`) to `cantrip eval compare`.
     """
 
     static func telemetry(_ arguments: [String]) throws -> Int32 {
@@ -119,10 +130,47 @@ extension CantripCLI {
             print(evalUsage)
             return 0
         }
+        if first == "list" {
+            return try evalList(Array(arguments.dropFirst()))
+        }
+        if first == "compare" {
+            return try evalCompare(Array(arguments.dropFirst()))
+        }
         guard first == "run" || first.hasPrefix("--") else {
             throw Failure(message: "Unknown eval action \(first).\n\(evalUsage)", code: 2)
         }
         let rest = first == "run" ? Array(arguments.dropFirst()) : arguments
+        let parsed = try parseEvalRunArguments(rest)
+
+        let report: HarnessEvalReport
+        if parsed.suite == .tasks {
+            report = try HarnessEvalRunner.shared.runTasks(options: parsed.options, persist: true)
+        } else if parsed.suite == .coding {
+            report = try HarnessEvalRunner.shared.runCoding(options: parsed.options, persist: true)
+        } else {
+            report = try HarnessEvalRunner.shared.run(suite: parsed.suite, persist: true)
+        }
+        if parsed.json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            if let data = try? encoder.encode(report), let text = String(data: data, encoding: .utf8) {
+                print(text)
+            }
+        } else {
+            print(Self.formatEvalReport(report))
+        }
+        return report.passed ? 0 : 1
+    }
+
+    struct ParsedEvalRunArguments {
+        let suite: HarnessEvalSuite
+        let json: Bool
+        let options: CodingReplayOptions
+    }
+
+    @MainActor
+    static func parseEvalRunArguments(_ rest: [String]) throws -> ParsedEvalRunArguments {
         var suite: HarnessEvalSuite = .all
         var json = false
         var manifestPath: String?
@@ -132,16 +180,26 @@ extension CantripCLI {
         var model: String?
         var effort: String?
         var tier: ModelTier?
+        var endpoint: String?
+        var apiKey: String?
+        var temperature: Double?
+        var maxTokens: Int?
+        var promptProfile: LocalEvalPromptProfile?
+        var systemPrompt: String?
+        var toolMode: EvalToolMode?
+        var trials = 1
         var dryRun = false
         var verifyReference = false
         var recordTelemetry = true
+        var archiveRun = true
+
         var idx = 0
         while idx < rest.count {
             switch rest[idx] {
             case "--suite":
                 idx += 1
                 guard idx < rest.count, let parsed = HarnessEvalSuite(rawValue: rest[idx].lowercased()) else {
-                    throw Failure(message: "--suite must be all, policy, sandbox, hooks, protocol, or coding.", code: 2)
+                    throw Failure(message: "--suite must be all, policy, sandbox, hooks, protocol, tasks, or coding.", code: 2)
                 }
                 suite = parsed
             case "--manifest":
@@ -159,7 +217,7 @@ extension CantripCLI {
             case "--backend":
                 idx += 1
                 guard idx < rest.count, let parsed = CodingReplayOptions.parseBackend(rest[idx]) else {
-                    throw Failure(message: "--backend must be copilot, claude, codex, antigravity, or acp.", code: 2)
+                    throw Failure(message: "--backend must be copilot, claude, codex, antigravity, acp, or local.", code: 2)
                 }
                 backend = parsed
             case "--model":
@@ -176,6 +234,71 @@ extension CantripCLI {
                     throw Failure(message: "--tier must be fast, standard, or deep.", code: 2)
                 }
                 tier = parsed
+            case "--endpoint", "--base-url":
+                idx += 1
+                guard idx < rest.count else { throw Failure(message: "--endpoint requires an OpenAI-compatible base URL.", code: 2) }
+                endpoint = rest[idx]
+            case "--api-key":
+                throw Failure(
+                    message: "--api-key is disallowed to avoid exposing secrets in process listings and shell history; set CANTRIP_LOCAL_API_KEY or pass --api-key-env <VAR>.",
+                    code: 2
+                )
+            case "--api-key-env":
+                idx += 1
+                guard idx < rest.count else { throw Failure(message: "--api-key-env requires an environment variable name.", code: 2) }
+                let envName = rest[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                let envRange = NSRange(envName.startIndex..., in: envName)
+                let envRx = try? NSRegularExpression(pattern: #"^[A-Za-z_][A-Za-z0-9_]{0,63}$"#)
+                guard envRx?.firstMatch(in: envName, range: envRange) != nil else {
+                    throw Failure(message: "--api-key-env must be a valid environment variable name.", code: 2)
+                }
+                guard let resolvedKey = ProcessInfo.processInfo.environment[envName]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !resolvedKey.isEmpty else {
+                    throw Failure(message: "Environment variable '\(envName)' is not set or empty.", code: 2)
+                }
+                apiKey = resolvedKey
+            case "--temperature":
+                idx += 1
+                guard idx < rest.count, let parsed = Double(rest[idx]), parsed.isFinite, parsed >= 0.0, parsed <= 2.0 else {
+                    throw Failure(message: "--temperature must be a number between 0.0 and 2.0.", code: 2)
+                }
+                temperature = parsed
+            case "--max-tokens":
+                idx += 1
+                guard idx < rest.count, let parsed = Int(rest[idx]), parsed >= 64, parsed <= 65_536 else {
+                    throw Failure(message: "--max-tokens must be an integer between 64 and 65536.", code: 2)
+                }
+                maxTokens = parsed
+            case "--prompt-profile":
+                idx += 1
+                guard idx < rest.count, let parsed = LocalEvalPromptProfile(rawValue: rest[idx].lowercased()) else {
+                    throw Failure(message: "--prompt-profile must be default, concise, strict-tools, or local-compact.", code: 2)
+                }
+                promptProfile = parsed
+            case "--system-prompt":
+                idx += 1
+                guard idx < rest.count else { throw Failure(message: "--system-prompt requires prompt text.", code: 2) }
+                systemPrompt = rest[idx]
+            case "--system-prompt-file":
+                idx += 1
+                guard idx < rest.count else { throw Failure(message: "--system-prompt-file requires a file path.", code: 2) }
+                let expanded = (rest[idx] as NSString).expandingTildeInPath
+                guard let text = try? String(contentsOfFile: expanded, encoding: .utf8) else {
+                    throw Failure(message: "Could not read --system-prompt-file at \(rest[idx]).", code: 2)
+                }
+                systemPrompt = text
+            case "--tool-mode":
+                idx += 1
+                guard idx < rest.count, let parsed = EvalToolMode(rawValue: rest[idx].lowercased()) else {
+                    throw Failure(message: "--tool-mode must be auto, native, text, or none.", code: 2)
+                }
+                toolMode = parsed
+            case "--trials":
+                idx += 1
+                guard idx < rest.count, let parsed = Int(rest[idx]), parsed >= 1, parsed <= 20 else {
+                    throw Failure(message: "--trials must be an integer between 1 and 20.", code: 2)
+                }
+                trials = parsed
             case "--dry-run":
                 dryRun = true
             case "--verify-reference":
@@ -183,6 +306,8 @@ extension CantripCLI {
                 verifyReference = true
             case "--no-telemetry":
                 recordTelemetry = false
+            case "--no-archive":
+                archiveRun = false
             case "--json":
                 json = true
             default:
@@ -191,25 +316,119 @@ extension CantripCLI {
             idx += 1
         }
 
-        let report: HarnessEvalReport
-        if suite == .coding {
-            let cwd = repoPath.map { ($0 as NSString).expandingTildeInPath } ?? FileManager.default.currentDirectoryPath
-            let options = CodingReplayOptions(
-                repoURL: URL(fileURLWithPath: cwd, isDirectory: true),
-                manifestURL: manifestPath.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) },
-                caseFilterIDs: caseIDs,
-                backend: backend,
-                model: model,
-                effort: effort,
-                tier: tier,
-                dryRun: dryRun,
-                verifyReference: verifyReference,
-                recordTelemetry: recordTelemetry
-            )
-            report = try HarnessEvalRunner.shared.runCoding(options: options, persist: true)
-        } else {
-            report = try HarnessEvalRunner.shared.run(suite: suite, persist: true)
+        let hasLocalOverride = endpoint != nil || apiKey != nil || temperature != nil || maxTokens != nil
+            || promptProfile != nil || systemPrompt != nil || toolMode != nil
+        var localConfig: LocalModelEvalConfig?
+        if backend == .localModel || hasLocalOverride {
+            var cfg = LocalModelEvalConfig.current()
+            if let endpoint { cfg.baseURL = endpoint }
+            if let apiKey { cfg.apiKey = apiKey }
+            if let model, !model.isEmpty { cfg.model = model }
+            if let temperature { cfg.temperature = temperature }
+            if let maxTokens { cfg.maxTokens = maxTokens }
+            if let promptProfile { cfg.promptProfile = promptProfile }
+            if let systemPrompt { cfg.systemPromptOverride = systemPrompt }
+            if let toolMode { cfg.toolMode = toolMode }
+            localConfig = cfg
         }
+
+        let cwd = repoPath.map { ($0 as NSString).expandingTildeInPath } ?? FileManager.default.currentDirectoryPath
+        let options = CodingReplayOptions(
+            repoURL: URL(fileURLWithPath: cwd, isDirectory: true),
+            manifestURL: manifestPath.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) },
+            caseFilterIDs: caseIDs,
+            backend: backend,
+            model: model,
+            effort: effort,
+            tier: tier,
+            dryRun: dryRun,
+            verifyReference: verifyReference,
+            recordTelemetry: recordTelemetry,
+            trials: trials,
+            localConfig: localConfig,
+            archiveRun: archiveRun
+        )
+        return ParsedEvalRunArguments(suite: suite, json: json, options: options)
+    }
+
+    static func evalList(_ arguments: [String], archive: EvalRunArchive = .shared) throws -> Int32 {
+        var suiteFilter: String?
+        var limit = 20
+        var json = false
+        var idx = 0
+        while idx < arguments.count {
+            switch arguments[idx] {
+            case "--suite":
+                idx += 1
+                guard idx < arguments.count else { throw Failure(message: "--suite requires a suite name.", code: 2) }
+                suiteFilter = arguments[idx].lowercased()
+            case "--limit":
+                idx += 1
+                guard idx < arguments.count, let parsed = Int(arguments[idx]), parsed >= 1, parsed <= 500 else {
+                    throw Failure(message: "--limit must be an integer between 1 and 500.", code: 2)
+                }
+                limit = parsed
+            case "--json":
+                json = true
+            case "help", "--help", "-h":
+                print(evalUsage)
+                return 0
+            default:
+                throw Failure(message: "Unknown option \(arguments[idx]).\n\(evalUsage)", code: 2)
+            }
+            idx += 1
+        }
+        let runs = archive.list(suite: suiteFilter, limit: limit)
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            if let data = try? encoder.encode(runs), let text = String(data: data, encoding: .utf8) {
+                print(text)
+            }
+        } else {
+            print(formatEvalList(runs, archiveURL: archive.directoryURL))
+        }
+        return 0
+    }
+
+    static func formatEvalList(_ runs: [ArchivedEvalRunMeta], archiveURL: URL) -> String {
+        guard !runs.isEmpty else {
+            return "No archived eval runs in \(archiveURL.path). Run `cantrip eval run --suite tasks` or `--suite coding` first."
+        }
+        var lines: [String] = ["Archived Cantrip eval runs (\(runs.count)) — \(archiveURL.path):"]
+        for run in runs {
+            let mark = run.passed ? "PASS" : "FAIL"
+            let modelStr = [run.backend, run.model].compactMap { $0 }.joined(separator: "/")
+            let p1 = run.passAt1.map { String(format: "pass@1=%.0f%%", $0 * 100) } ?? ""
+            let pk = (run.trials > 1 ? run.passPowK : nil).map { String(format: " pass^%d=%.0f%%", run.trials, $0 * 100) } ?? ""
+            let temp = run.temperature.map { String(format: " t=%.2g", $0) } ?? ""
+            let profile = run.promptProfile.flatMap { $0 == "default" ? nil : " profile=\($0)" } ?? ""
+            lines.append("  [\(mark)] \(run.id) · \(run.suite) · \(run.passedCount)/\(run.totalCount) \(p1)\(pk) · \(modelStr.isEmpty ? "dry-run" : modelStr)\(temp)\(profile) · \(fmtMS(run.durationMS))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func evalCompare(_ arguments: [String], archive: EvalRunArchive = .shared) throws -> Int32 {
+        var refs: [String] = []
+        var json = false
+        for arg in arguments {
+            if arg == "--json" {
+                json = true
+            } else if arg == "help" || arg == "--help" || arg == "-h" {
+                print(evalUsage)
+                return 0
+            } else if arg.hasPrefix("-") {
+                throw Failure(message: "Unknown option \(arg).\n\(evalUsage)", code: 2)
+            } else {
+                refs.append(arg)
+            }
+        }
+        guard refs.count >= 2 else {
+            throw Failure(message: "Usage: cantrip eval compare <runA> <runB> [<runC>...] [--json]", code: 2)
+        }
+        let loaded = try refs.map { try archive.load(reference: $0) }
+        let report = try EvalRunComparison.compare(runs: loaded)
         if json {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -218,21 +437,42 @@ extension CantripCLI {
                 print(text)
             }
         } else {
-            print(Self.formatEvalReport(report))
+            print(EvalRunComparison.formatText(report))
         }
-        return report.passed ? 0 : 1
+        return 0
     }
 
     static func formatEvalReport(_ report: HarnessEvalReport) -> String {
         var lines: [String] = []
         if let coding = report.codingSummary {
+            let suiteTitle = report.suite == HarnessEvalSuite.tasks.rawValue ? "task evals" : "coding replay evals"
             let mode = coding.dryRun ? "dry-run" : (coding.backend ?? "default")
             let modelTag = coding.model.map { "/\($0)" } ?? ""
             let tierTag = coding.tier.map { " [\($0)]" } ?? ""
-            lines.append("Cantrip coding replay evals (\(mode)\(modelTag)\(tierTag)) — \(report.passed ? "PASS" : "FAIL") · \(report.passedCount)/\(report.cases.count) (\(String(format: "%.1f%%", coding.passRate * 100))) in \(fmtMS(report.durationMS))")
+            let trials = coding.trials ?? 1
+            let trialsTag = trials > 1 ? " · k=\(trials)" : ""
+            lines.append("Cantrip \(suiteTitle) (\(mode)\(modelTag)\(tierTag)\(trialsTag)) — \(report.passed ? "PASS" : "FAIL") · \(report.passedCount)/\(report.cases.count) (\(String(format: "%.1f%%", coding.passRate * 100))) in \(fmtMS(report.durationMS))")
+            if let runID = report.runID ?? coding.runID {
+                lines.append("  Run ID: \(runID)")
+            }
             var scoreParts: [String] = []
+            if let p1 = coding.passAt1 {
+                scoreParts.append(String(format: "pass@1=%.1f%%", p1 * 100))
+            }
+            if let pk = coding.passPowK, trials > 1 {
+                scoreParts.append(String(format: "pass^%d=%.1f%%", trials, pk * 100))
+            }
             if let avgTurns = coding.avgTurnsToDone {
                 scoreParts.append(String(format: "avg turns/solved=%.1f", avgTurns))
+            }
+            if let avgTools = coding.avgToolCallsPerCase {
+                scoreParts.append(String(format: "tools/case=%.1f", avgTools))
+            }
+            if let errRate = coding.toolErrorRate, errRate > 0 {
+                scoreParts.append(String(format: "toolErr=%.1f%%", errRate * 100))
+            }
+            if let malRate = coding.malformedToolCallRate, malRate > 0 {
+                scoreParts.append(String(format: "malformed=%.1f%%", malRate * 100))
             }
             if let medianMS = coding.medianWallClockMS {
                 scoreParts.append("median=\(fmtMS(medianMS))")
@@ -248,6 +488,27 @@ extension CantripCLI {
             }
             if !scoreParts.isEmpty {
                 lines.append("  Scores: \(scoreParts.joined(separator: " · "))")
+            }
+            if let diffs = coding.perDifficultyPassRate, !diffs.isEmpty {
+                let ordered = EvalDifficulty.allCases.compactMap { d -> String? in
+                    guard let rate = diffs[d.rawValue] else { return nil }
+                    return String(format: "%@=%.0f%%", d.rawValue, rate * 100)
+                }
+                if !ordered.isEmpty {
+                    lines.append("  By difficulty: \(ordered.joined(separator: " · "))")
+                }
+            }
+            if let sampling = coding.sampling {
+                let cfgParts = [
+                    sampling.endpoint.map { "endpoint=\($0)" },
+                    sampling.temperature.map { String(format: "temp=%.2g", $0) },
+                    sampling.maxTokens.map { "maxTokens=\($0)" },
+                    sampling.promptProfile.map { "profile=\($0)" },
+                    sampling.toolMode.map { "tools=\($0.rawValue)" }
+                ].compactMap { $0 }
+                if !cfgParts.isEmpty {
+                    lines.append("  Config: \(cfgParts.joined(separator: " · "))")
+                }
             }
         } else {
             lines.append("Cantrip deterministic evals (\(report.suite)) — \(report.passed ? "PASS" : "FAIL") · \(report.passedCount)/\(report.cases.count) passed in \(report.durationMS)ms")

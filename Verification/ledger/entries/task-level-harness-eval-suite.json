@@ -1,0 +1,18 @@
+{
+ "id": "task-level-harness-eval-suite",
+ "title": "Cantrip's eval runner previously offered only 16 deterministic contract checks (--suite all) and 3 heavy Swift coding cases with no local-model tuning backend, no multi-trial pass@1/pass^k scoring, no archived run history, and no side-by-side comparison. Added --suite tasks (12 fast repo-isolated harness/tool-use/protocol tasks), expanded --suite coding to 14 tiered real historical commits, added --backend local with configurable OpenAI-compatible endpoint/sampling/prompt overrides and auto tool fallback, added --trials K pass@1/pass^k tracking, archived runs in ~/.cache/Cantrip/eval-runs/, and added cantrip eval list/compare CLI, remote API routes, and Efficiency UI summary (behaviour change)",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2027-01-01: TaskEvalAndComparisonXCTests 9/9 and HarnessTelemetryAndEvalXCTests 13/13 pass; --suite tasks --verify-reference passes 12/12 while untouched --dry-run negative control fails 0/12; --suite coding --verify-reference passes 14/14 inside Seatbelt while 11/11 fast cases fail 0/11 untouched; --suite all stays 16/16 zero-LLM (<1s). Negative control: removing the path-traversal guard in RemoteTelemetryRoutes.swift fails contract-task-eval-and-comparison."
+ },
+ "obligations": [
+  "suite-task-eval-and-comparison",
+  "contract-task-eval-and-comparison"
+ ]
+}

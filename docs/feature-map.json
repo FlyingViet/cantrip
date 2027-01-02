@@ -2476,6 +2476,9 @@
       "title": "Worktree Coding Regression Replay Suite & Telemetry-Driven Smart ModelTiers Routing",
       "ownerPaths": [
         "Sources/Cantrip/CodingReplayEval.swift",
+        "Sources/Cantrip/TaskEvalSuite.swift",
+        "Sources/Cantrip/LocalModelEvalExecutor.swift",
+        "Sources/Cantrip/EvalArchiveAndCompare.swift",
         "Sources/Cantrip/HarnessEvalRunner.swift",
         "Sources/Cantrip/HarnessTelemetry.swift",
         "Sources/Cantrip/HarnessTelemetryCLI.swift",
@@ -2512,6 +2515,7 @@
         "Tests/SessionTabTests/CantripHomeDoneWhenRecheckTests.swift",
         "Tests/SessionTabTests/ModelTierTests.swift",
         "Tests/DuplexVoiceTests/HarnessTelemetryAndEvalXCTests.swift",
+        "Tests/DuplexVoiceTests/TaskEvalAndComparisonXCTests.swift",
         "Tests/SessionTabTests/HomeHandoffChildTabTests.swift",
         "Sources/Cantrip/HarnessProbeReport.swift",
         "Sources/Cantrip/SmartTierRouter.swift",
@@ -2521,6 +2525,7 @@
         "Sources/Cantrip/ModelTiers.swift",
         "Sources/Cantrip/ModelTierSettingsView.swift",
         "Clients/CantripIOS/Sources/CantripEfficiencyView.swift",
+        ".cantrip/task-evals.json",
         ".cantrip/coding-evals.json",
         "Scripts/coding-pilot/run.py",
         "Scripts/coding-pilot/cases.py",
@@ -2534,10 +2539,10 @@
         "Tests/DuplexVoiceTests/BenchmarkV2XCTests.swift",
         "Tests/DuplexVoiceTests/CodingPilotXCTests.swift"
       ],
-      "navigation": "Run `cantrip eval run --suite coding` (opt-in isolated worktree replay), or see `Scripts/coding-pilot/README.md` for the separate paired Codex pilot. Run `cantrip telemetry summary --by tier|model`, toggle Smart tier routing in Settings -> Models, run `cantrip tab model TAB_ID`, or open Efficiency & Evals across macOS, iOS/Duo, Web, and Windows.",
+      "navigation": "Run `cantrip eval run --suite tasks` (12 fast repo-isolated harness/tool-use/protocol tasks) or `--suite coding` (14 tiered real historical commits), tune local models with `--backend local --endpoint URL --model ID --temperature T --prompt-profile P --trials K`, and compare archived runs via `cantrip eval list` / `cantrip eval compare <runA> <runB>` or macOS Efficiency & Evals. Also supports `cantrip telemetry summary --by tier|model`, Smart tier routing in Settings -> Models, and `cantrip tab model TAB_ID`.",
       "driver": "shell-test",
       "spec": {
-        "command": ["swift", "test", "-j", "3", "--filter", "HarnessTelemetryAndEvalXCTests|SmartTierRoutingXCTests|TabModelCLIXCTests|MainTabGateAndCIAutoHealXCTests|AdaptivePromptXCTests|PromptReplayXCTests|CorrectnessReplayXCTests|HomeContextBloatXCTests|HomeFTS5RetrievalXCTests|ScopedContextXCTests|MCPRelayAndRemoteServerXCTests/testHomeStatusPreviewReachesExternalToolConsumerOnly"]
+        "command": ["swift", "test", "-j", "3", "--filter", "HarnessTelemetryAndEvalXCTests|TaskEvalAndComparisonXCTests|SmartTierRoutingXCTests|TabModelCLIXCTests|MainTabGateAndCIAutoHealXCTests|AdaptivePromptXCTests|PromptReplayXCTests|CorrectnessReplayXCTests|HomeContextBloatXCTests|HomeFTS5RetrievalXCTests|ScopedContextXCTests|MCPRelayAndRemoteServerXCTests/testHomeStatusPreviewReachesExternalToolConsumerOnly"]
       },
       "proof": {
         "assertions": [
@@ -2547,7 +2552,7 @@
           "Opt-in scoped context resolves only owner-authorized layers, honors linked worktrees and role boundaries, rechecks grants at dispatch, and requires verified evidence before learning or promotion. The separate on-device trial is never run by this gate.",
           "Home telemetry separates configured options from observed reductions and never credits a delayed status reply to a different run. Interrupted handoffs retain acceptance criteria; verification excludes unrelated replies and conflicting success claims.",
           "`cantrip telemetry turns --json` and macOS Efficiency & Evals show anonymous turn timing, availability and independent verification; matched public probes reject false completions and stop repeated repairs.",
-          "`cantrip eval run --suite coding` replays manifest cases in clean ephemeral detached git worktrees, records pass/turns/time/cache/cost scores, and cleans up all worktrees on pass, fail, or error without mutating the live repo",
+          "`cantrip eval run --suite tasks` runs 12 repo-isolated harness/tool-use/protocol tasks and `--suite coding` replays 14 tiered real historical commits in clean ephemeral git worktrees under Seatbelt + AgentPolicyGate, supporting `--backend local` (custom OpenAI-compatible endpoint, temperature, max-tokens, prompt-profile, auto tool fallback), `--trials K` unbiased pass@1/pass^k scoring, timestamped archives in `~/.cache/Cantrip/eval-runs/`, and `cantrip eval list`/`compare` side-by-side reports",
           "Smart tier reserves Fast downgrades for simple lookups and prefers available Copilot GPT-6.3 Astra for status, comparison and ambiguous requests. It also routes automated turns (handoffs, child tabs, scheduled steps), a child tab's inherited pin and the Mac's concrete default, and moves a model at its own usage limit to the next one on the same backend before the backup chain. An owner's own pin, privacy, resumes, backups and council mode take precedence. Telemetry records allowlisted categories only.",
           "`cantrip tab model TAB_ID [MODEL|TIER|default] [--effort E] [--backend NAME]` reads and sets a tab's model over the local CLI socket with no pairing token (revision-checked like the Remote API); Home can do the same with a `cantrip-tab-control` block (`\"action\":\"model\"`). Tab Settings on Mac, iPhone/Duo, web and Gateway Windows shows \"Pinned by you\" or \"Routed\".",
           "Run python3 -B Scripts/prompt-efficiency.py --correctness for matched development and holdout evidence, recovery and handoff probes. A successful command alone is not acceptance. Failed checks, missing evidence and external waits remain distinct."

@@ -158,6 +158,8 @@ extension RemoteControlServer {
                 || request.path == "/api/v1/telemetry/summary"
                 || request.path == "/api/v1/eval/latest"
                 || request.path == "/api/v1/eval/run"
+                || request.path == "/api/v1/eval/runs"
+                || request.path == "/api/v1/eval/compare"
                 || request.path == "/api/v1/hooks"
                 || request.path == "/api/v1/muse"
                 || request.path.hasPrefix("/api/v1/muse/")
@@ -221,7 +223,9 @@ extension RemoteControlServer {
         }
         if request.path == "/api/v1/telemetry/summary"
             || request.path == "/api/v1/eval/latest"
-            || request.path == "/api/v1/eval/run" {
+            || request.path == "/api/v1/eval/run"
+            || request.path == "/api/v1/eval/runs"
+            || request.path == "/api/v1/eval/compare" {
             handleTelemetryAndEval(request, json: json, on: connection)
             return
         }

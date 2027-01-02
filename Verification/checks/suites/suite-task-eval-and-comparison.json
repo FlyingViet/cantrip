@@ -1,0 +1,7 @@
+{
+ "id": "suite-task-eval-and-comparison",
+ "classes": [
+  "TaskEvalAndComparisonXCTests"
+ ],
+ "what": "proves the three-layer task-level harness eval suite end to end: LocalModelEvalExecutor native OpenAI tool calls, auto-fallback to fenced cantrip-tool blocks on HTTP 400, malformed JSON argument recovery, read-before-edit tracking, AgentPolicyGate refusal of unsafe run_shell commands, symlink escape refusal, API-key and endpoint credential redaction in EvalSamplingConfig and archived JSON, 12-case TaskEvalRunner positive reference pass vs 0/12 untouched negative control, multi-trial pass@1 and pass^k consistency math, EvalRunArchive persistence/aliases/prefix/symlink safety, EvalRunComparison deltas/regressions/improvements, CLI parsing, 14-case tiered coding manifest validation, and zero-LLM default --suite all preservation"
+}
