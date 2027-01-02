@@ -1,0 +1,6 @@
+{
+ "id": "contract-child-tab-worktree-repo-root",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "ChildTabGit resolves linked git worktrees via --git-common-dir and .git/commondir back to the primary checkout, ChildTabCoordinator.repository checks worktreeRoot against worktreesRoot before returning primaryRoot, and ChildTabRepositories.all() includes only .git directories while mapping linked worktree aliases and mentions to primary"
+}

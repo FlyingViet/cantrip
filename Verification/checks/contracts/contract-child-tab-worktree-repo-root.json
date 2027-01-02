@@ -1,0 +1,46 @@
+{
+ "id": "contract-child-tab-worktree-repo-root",
+ "summary": "ChildTabGit resolves linked git worktrees via --git-common-dir and .git/commondir to the primary checkout, ChildTabCoordinator.repository guards worktreesRoot before returning primaryRoot, and ChildTabRepositories.all() admits only .git directories while mapping linked worktree aliases and mentions to primary",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ChildTabs.swift",
+   "snippets": [
+    "static func lstatFileType(_ path: String) -> mode_t? {",
+    "static func primaryCheckout(fromCommonGitDir commonDir: String) -> String? {",
+    "static func verifiedLinkedWorktreePrimary(",
+    "guard URL(fileURLWithPath: resolvedGitDir).deletingLastPathComponent().path == resolvedWorktreesDir else {",
+    "guard StorageUpkeep.resolved(rawReversePath) == StorageUpkeep.resolved(dotGit) else { return nil }",
+    "static func primaryCheckoutFromDotGitFile(at directory: String) -> String? {",
+    "private static func verifiedSubmodule(worktreeRoot: String, gitDir: String) -> Bool {",
+    "static func checkoutInfo(_ path: String) -> CheckoutInfo? {",
+    "\"rev-parse\", \"--path-format=absolute\",",
+    "guard resolvedPath == resolvedTop || resolvedPath.hasPrefix(resolvedTop + \"/\") else { return nil }",
+    "guard verifiedSubmodule(worktreeRoot: worktreeTop, gitDir: resolvedGitDir) else { return nil }",
+    "checkoutInfo(path)?.primaryRoot"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/ChildTabCoordinator.swift",
+   "snippets": [
+    "if let info = ChildTabGit.checkoutInfo(workdir) {",
+    "guard let primary = info.primaryRoot else { return nil }"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/ChildTabRepositories.swift",
+   "snippets": [
+    "guard let dotGitType = ChildTabGit.lstatFileType(path + \"/.git\") else { continue }",
+    "if dotGitType == S_IFDIR {",
+    "guard let primary = ChildTabGit.primaryCheckoutFromDotGitFile(at: worktreePath),",
+    "let recognizedPrimary = canonicalToPrimary[canonicalPath(primary)] else { continue }",
+    "static func all() -> [String] { snapshot().primaryPaths }",
+    "for pair in matchPairs where mentionsPath(expanded, path: pair.path) {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ChildTabs.swift",
+  "old": "        checkoutInfo(path)?.primaryRoot",
+  "new": "        checkoutInfo(path)?.worktreeRoot"
+ }
+}

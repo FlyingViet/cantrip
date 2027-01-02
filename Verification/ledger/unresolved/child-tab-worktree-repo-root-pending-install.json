@@ -1,0 +1,8 @@
+{
+ "id": "child-tab-worktree-repo-root-pending-install",
+ "entry": "child-tab-worktree-repo-root",
+ "kind": "external wait",
+ "summary": "No installed host has the linked-worktree primary-checkout repository resolution fix yet.",
+ "evidence": "2027-01-01: not in an installed build.",
+ "closes_when": "After the next Mac host install, linked git worktrees under ~/Coding or ~/Projects are excluded from ChildTabRepositories.all() and child tabs forked from workdirs or mentions inside linked worktrees target the primary checkout."
+}

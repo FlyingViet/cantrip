@@ -360,20 +360,43 @@ final class ChildTabCoordinator {
     }
 
     /// The repository the child branches from: the parent's folder, the one the plan named, or
-    /// the one the parent's recent commands used. Runs git; keep it off the main actor.
+    /// the one the parent's recent commands used. Always resolves linked git worktrees back to
+    /// their primary checkout so child tabs never fork from or merge into a linked worktree's
+    /// feature branch, while still refusing to fork from Cantrip's own child worktrees.
+    /// Runs git; keep it off the main actor.
     nonisolated static func repository(workdir: String, planRepo: String?, activity: [String],
                                        worktreesRoot: URL) -> (root: String, subpath: String)? {
-        if let top = ChildTabGit.toplevel(workdir) {
-            let resolvedTop = (top as NSString).resolvingSymlinksInPath
-            let resolvedDir = (workdir as NSString).resolvingSymlinksInPath
-            let subpath = resolvedDir.hasPrefix(resolvedTop + "/") ? String(resolvedDir.dropFirst(resolvedTop.count + 1)) : ""
-            return top.hasPrefix(worktreesRoot.path + "/") ? nil : (top, subpath)
+        if let info = ChildTabGit.checkoutInfo(workdir) {
+            let resolvedWorktreesRoot = StorageUpkeep.resolved(worktreesRoot.path)
+            let resolvedWorktreeTop = StorageUpkeep.resolved(info.worktreeRoot)
+            if resolvedWorktreeTop == resolvedWorktreesRoot
+                || resolvedWorktreeTop.hasPrefix(resolvedWorktreesRoot + "/") {
+                return nil
+            }
+            guard let primary = info.primaryRoot else { return nil }
+            let resolvedDir = StorageUpkeep.resolved(workdir)
+            let rawSubpath = resolvedDir.hasPrefix(resolvedWorktreeTop + "/")
+                ? String(resolvedDir.dropFirst(resolvedWorktreeTop.count + 1)) : ""
+            if info.isLinkedWorktree {
+                var isDir: ObjCBool = false
+                let subpath = !rawSubpath.isEmpty
+                    && FileManager.default.fileExists(
+                        atPath: (primary as NSString).appendingPathComponent(rawSubpath),
+                        isDirectory: &isDir
+                    ) && isDir.boolValue
+                    ? rawSubpath : ""
+                return (primary, subpath)
+            }
+            return (primary, rawSubpath)
         }
         if let name = planRepo, let path = ChildTabRepositories.path(named: name),
            let top = ChildTabGit.toplevel(path) {
             return (top, "")
         }
-        if let top = ChildTabRepositories.repository(mentionedIn: activity) { return (top, "") }
+        if let mentioned = ChildTabRepositories.repository(mentionedIn: activity),
+           let top = ChildTabGit.toplevel(mentioned) {
+            return (top, "")
+        }
         return nil
     }
 
@@ -2117,76 +2140,6 @@ enum ChildTabMerge {
         record.note = nil
         record.heldSignature = nil
         return record
-    }
-}
-
-/// Repositories the planner can name, and the one a tab's recent commands worked in.
-enum ChildTabRepositories {
-    private static let lock = NSLock()
-    private static var cache: (date: Date, paths: [String])?
-
-    /// Git repositories directly inside ~/Coding and ~/Projects.
-    static func all() -> [String] {
-        if let cached = lock.withLock({ cache }), Date().timeIntervalSince(cached.date) < 600 { return cached.paths }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        var paths: [String] = []
-        for root in ["Coding", "Projects"] {
-            let folder = home.appendingPathComponent(root)
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            for name in names.sorted() where !name.hasPrefix(".") {
-                let path = folder.appendingPathComponent(name).path
-                if FileManager.default.fileExists(atPath: path + "/.git") { paths.append(path) }
-            }
-        }
-        lock.withLock { cache = (Date(), paths) }
-        return paths
-    }
-
-    static func invalidate() { lock.withLock { cache = nil } }
-
-    static func names() -> [String] { all().map { ($0 as NSString).lastPathComponent } }
-
-    static func path(named name: String) -> String? {
-        let wanted = name.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !wanted.isEmpty else { return nil }
-        return all().first { ($0 as NSString).lastPathComponent.lowercased() == wanted }
-    }
-
-    /// The repository the tab's recent commands and edits used most.
-    @MainActor
-    static func recentRepository(in session: ChatSession) -> String? {
-        repository(mentionedIn: recentActivityTexts(in: session))
-    }
-
-    /// The commands and edited paths of the tab's recent replies.
-    @MainActor
-    static func recentActivityTexts(in session: ChatSession) -> [String] {
-        var texts: [String] = []
-        for message in session.messages.suffix(12) {
-            for activity in message.activities + message.activities.flatMap(\.children) {
-                if let command = activity.terminalCommand { texts.append(command) }
-                texts += activity.fileChanges.map(\.path)
-            }
-        }
-        return texts
-    }
-
-    /// The most often mentioned repository among absolute or ~ paths in `texts` (latest wins ties).
-    static func repository(mentionedIn texts: [String]) -> String? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let repos = all()
-        var counts: [String: (count: Int, last: Int)] = [:]
-        for (index, text) in texts.enumerated() {
-            let expanded = text.replacingOccurrences(of: "~/", with: home + "/")
-            for repo in repos where expanded.contains(repo + "/") || expanded.hasSuffix(repo)
-                || expanded.contains(repo + " ") || expanded.contains(repo + "\"") || expanded.contains(repo + "'") {
-                counts[repo, default: (0, 0)].count += 1
-                counts[repo]?.last = index
-            }
-        }
-        return counts.max { a, b in
-            a.value.count != b.value.count ? a.value.count < b.value.count : a.value.last < b.value.last
-        }?.key
     }
 }
 

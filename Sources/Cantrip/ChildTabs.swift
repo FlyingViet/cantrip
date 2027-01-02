@@ -471,11 +471,188 @@ enum ChildTabGit {
         StorageUpkeep.Git.run(git, ["-C", directory] + arguments, timeout: timeout)
     }
 
-    static func toplevel(_ path: String) -> String? {
+    /// Resolved checkout metadata for a directory inside a git working tree.
+    struct CheckoutInfo: Equatable {
+        /// Top-level directory of the checkout containing `path` (for a linked worktree, this is
+        /// the linked worktree itself; for a primary checkout or submodule, this equals `primaryRoot`).
+        let worktreeRoot: String
+        /// Primary repository checkout (whose `.git` is a directory) when `path` is inside a
+        /// linked git worktree, or `worktreeRoot` when `--git-dir == --git-common-dir`.
+        /// Nil when `path` is inside a linked worktree attached to a bare repository (no primary checkout).
+        let primaryRoot: String?
+        /// True when `worktreeRoot` is a linked git worktree (`--git-dir != --git-common-dir`).
+        let isLinkedWorktree: Bool
+    }
+
+    /// File type bits from `lstat` (never follows symlinks).
+    static func lstatFileType(_ path: String) -> mode_t? {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return nil }
+        return st.st_mode & S_IFMT
+    }
+
+    /// Resolves the primary non-bare checkout directory from a repository's shared `--git-common-dir`.
+    /// Returns nil for bare repositories or missing/symlinked/non-directory `.git` folders.
+    static func primaryCheckout(fromCommonGitDir commonDir: String) -> String? {
+        guard !commonDir.isEmpty else { return nil }
+        let resolvedCommonPath = StorageUpkeep.resolved(commonDir)
+        let resolvedCommon = URL(fileURLWithPath: resolvedCommonPath)
+        guard resolvedCommon.lastPathComponent == ".git" else { return nil }
+        let candidate = resolvedCommon.deletingLastPathComponent().path
+        guard !candidate.isEmpty, candidate != "/" else { return nil }
+        let candidateDotGit = (candidate as NSString).appendingPathComponent(".git")
+        guard lstatFileType(candidateDotGit) == S_IFDIR else { return nil }
+        guard StorageUpkeep.resolved(candidateDotGit) == resolvedCommonPath else { return nil }
+        return candidate
+    }
+
+    /// Proves that `worktreeRoot` is a real Git-registered linked worktree of the primary checkout:
+    /// 1. `<worktreeRoot>/.git` is a regular, non-symlink file.
+    /// 2. `gitDir` is a direct child directory beneath `<primary>/.git/worktrees/`.
+    /// 3. `<gitDir>/gitdir` is a regular file whose resolved path points back to `<worktreeRoot>/.git`.
+    static func verifiedLinkedWorktreePrimary(
+        worktreeRoot: String,
+        gitDir: String,
+        commonDir: String
+    ) -> String? {
+        let dotGit = (worktreeRoot as NSString).appendingPathComponent(".git")
+        guard lstatFileType(dotGit) == S_IFREG else { return nil }
+        guard let primary = primaryCheckout(fromCommonGitDir: commonDir) else { return nil }
+        let resolvedCommonPath = StorageUpkeep.resolved(commonDir)
+        let worktreesContainer = (resolvedCommonPath as NSString).appendingPathComponent("worktrees")
+        guard lstatFileType(worktreesContainer) == S_IFDIR else { return nil }
+        let resolvedWorktreesDir = StorageUpkeep.resolved(worktreesContainer)
+        let resolvedGitDir = StorageUpkeep.resolved(gitDir)
+        guard lstatFileType(resolvedGitDir) == S_IFDIR else { return nil }
+        guard URL(fileURLWithPath: resolvedGitDir).deletingLastPathComponent().path == resolvedWorktreesDir else {
+            return nil
+        }
+        let reverseGitDirFile = (resolvedGitDir as NSString).appendingPathComponent("gitdir")
+        guard lstatFileType(reverseGitDirFile) == S_IFREG,
+              let rawReverse = try? String(contentsOfFile: reverseGitDirFile, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawReverse.isEmpty else { return nil }
+        let rawReversePath = rawReverse.hasPrefix("/")
+            ? rawReverse
+            : (resolvedGitDir as NSString).appendingPathComponent(rawReverse)
+        guard StorageUpkeep.resolved(rawReversePath) == StorageUpkeep.resolved(dotGit) else { return nil }
+        return primary
+    }
+
+    /// Pure-filesystem resolution of a linked git worktree's primary checkout from its `.git` file
+    /// (`gitdir: <path>`), `<gitdir>/commondir`, and reverse `<gitdir>/gitdir` pointer. Never spawns
+    /// `git`, so it is safe on directory scans and `@MainActor` callers. Returns nil when
+    /// `directory/.git` is a directory, symlink, submodule, bare-repo worktree, or spoofed metadata.
+    static func primaryCheckoutFromDotGitFile(at directory: String) -> String? {
+        let dotGit = (directory as NSString).appendingPathComponent(".git")
+        guard lstatFileType(dotGit) == S_IFREG else { return nil }
+        guard let dotGitText = try? String(contentsOfFile: dotGit, encoding: .utf8),
+              let gitdirLine = dotGitText.components(separatedBy: .newlines)
+                .first(where: { $0.hasPrefix("gitdir:") }) else { return nil }
+        let rawGitDir = gitdirLine.dropFirst("gitdir:".count)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawGitDir.isEmpty else { return nil }
+        let resolvedDirectory = StorageUpkeep.resolved(directory)
+        let rawGitDirPath = rawGitDir.hasPrefix("/")
+            ? rawGitDir
+            : (resolvedDirectory as NSString).appendingPathComponent(rawGitDir)
+        let resolvedGitDir = StorageUpkeep.resolved(rawGitDirPath)
+        let commonFile = (resolvedGitDir as NSString).appendingPathComponent("commondir")
+        guard lstatFileType(commonFile) == S_IFREG,
+              let rawCommon = try? String(contentsOfFile: commonFile, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawCommon.isEmpty else { return nil }
+        let rawCommonPath = rawCommon.hasPrefix("/")
+            ? rawCommon
+            : (resolvedGitDir as NSString).appendingPathComponent(rawCommon)
+        return verifiedLinkedWorktreePrimary(
+            worktreeRoot: directory,
+            gitDir: resolvedGitDir,
+            commonDir: rawCommonPath
+        )
+    }
+
+    /// Proves that `worktreeRoot` (whose `.git` is a regular file with `--git-dir == --git-common-dir`)
+    /// is a genuine Git submodule rather than a crafted `.git` file pointing at an unrelated repository:
+    /// 1. `worktreeRoot` sits inside a superproject whose `<superGitDir>/modules/` contains `gitDir`.
+    /// 2. `<gitDir>/config` is a regular file whose `core.worktree` resolves reciprocally to `worktreeRoot`.
+    private static func verifiedSubmodule(worktreeRoot: String, gitDir: String) -> Bool {
+        let resolvedWorktree = StorageUpkeep.resolved(worktreeRoot)
+        let resolvedGitDir = StorageUpkeep.resolved(gitDir)
+        guard lstatFileType(resolvedGitDir) == S_IFDIR else { return false }
+
+        guard let superRes = run(worktreeRoot, ["rev-parse", "--path-format=absolute",
+                                                "--show-superproject-working-tree"], timeout: 10),
+              superRes.succeeded else { return false }
+        let superproject = superRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !superproject.isEmpty else { return false }
+        let resolvedSuper = StorageUpkeep.resolved(superproject)
+        guard resolvedWorktree.hasPrefix(resolvedSuper + "/") else { return false }
+        guard let superGitRes = run(superproject, ["rev-parse", "--path-format=absolute", "--git-dir"], timeout: 10),
+              superGitRes.succeeded else { return false }
+        let superGitDir = superGitRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !superGitDir.isEmpty else { return false }
+        let superModulesDir = StorageUpkeep.resolved((superGitDir as NSString).appendingPathComponent("modules"))
+        guard lstatFileType(superModulesDir) == S_IFDIR,
+              resolvedGitDir.hasPrefix(superModulesDir + "/") else { return false }
+
+        let configFile = (resolvedGitDir as NSString).appendingPathComponent("config")
+        guard lstatFileType(configFile) == S_IFREG,
+              let wtRes = StorageUpkeep.Git.run(git, ["config", "--file", configFile, "--get", "core.worktree"], timeout: 10),
+              wtRes.succeeded else { return false }
+        let rawCoreWorktree = wtRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawCoreWorktree.isEmpty else { return false }
+        let coreWorktreePath = rawCoreWorktree.hasPrefix("/")
+            ? rawCoreWorktree
+            : (resolvedGitDir as NSString).appendingPathComponent(rawCoreWorktree)
+        return StorageUpkeep.resolved(coreWorktreePath) == resolvedWorktree
+    }
+
+    /// Inspects `path` with a single `git rev-parse` call, distinguishing linked git worktrees
+    /// (`--git-dir != --git-common-dir`) from primary checkouts and verified submodules.
+    static func checkoutInfo(_ path: String) -> CheckoutInfo? {
         guard FileManager.default.fileExists(atPath: path),
-              let result = run(path, ["rev-parse", "--show-toplevel"], timeout: 10), result.succeeded,
-              !result.output.isEmpty else { return nil }
-        return result.output
+              let result = run(path, ["rev-parse", "--path-format=absolute",
+                                      "--show-toplevel", "--git-dir", "--git-common-dir"], timeout: 10),
+              result.succeeded else { return nil }
+        let lines = result.output.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        guard lines.count >= 3 else { return nil }
+        let worktreeTop = lines[0]
+        let gitDir = lines[1]
+        let commonDir = lines[2]
+        guard !worktreeTop.isEmpty, !gitDir.isEmpty, !commonDir.isEmpty else { return nil }
+        let resolvedPath = StorageUpkeep.resolved(path)
+        let resolvedTop = StorageUpkeep.resolved(worktreeTop)
+        guard resolvedPath == resolvedTop || resolvedPath.hasPrefix(resolvedTop + "/") else { return nil }
+        let topDotGit = (worktreeTop as NSString).appendingPathComponent(".git")
+        guard let dotGitType = lstatFileType(topDotGit),
+              dotGitType == S_IFDIR || dotGitType == S_IFREG else { return nil }
+        let resolvedGitDir = StorageUpkeep.resolved(gitDir)
+        let resolvedCommonDir = StorageUpkeep.resolved(commonDir)
+        if resolvedGitDir == resolvedCommonDir {
+            if dotGitType == S_IFDIR {
+                guard StorageUpkeep.resolved(topDotGit) == resolvedGitDir else { return nil }
+                return CheckoutInfo(worktreeRoot: worktreeTop, primaryRoot: worktreeTop, isLinkedWorktree: false)
+            }
+            guard verifiedSubmodule(worktreeRoot: worktreeTop, gitDir: resolvedGitDir) else { return nil }
+            return CheckoutInfo(worktreeRoot: worktreeTop, primaryRoot: worktreeTop, isLinkedWorktree: false)
+        }
+        return CheckoutInfo(
+            worktreeRoot: worktreeTop,
+            primaryRoot: verifiedLinkedWorktreePrimary(
+                worktreeRoot: worktreeTop,
+                gitDir: gitDir,
+                commonDir: commonDir
+            ),
+            isLinkedWorktree: true
+        )
+    }
+
+    /// The primary repository checkout containing `path`. Linked git worktrees (where `.git` is a
+    /// regular file with `--git-dir != --git-common-dir`) resolve via `--git-common-dir` back to
+    /// their primary checkout rather than returning the linked worktree itself.
+    static func toplevel(_ path: String) -> String? {
+        checkoutInfo(path)?.primaryRoot
     }
 
     static func currentBranch(_ repo: String) -> String? {

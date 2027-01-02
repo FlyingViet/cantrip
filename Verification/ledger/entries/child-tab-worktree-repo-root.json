@@ -1,0 +1,18 @@
+{
+ "id": "child-tab-worktree-repo-root",
+ "title": "ChildTabRepositories.all() previously checked fileExists(atPath: path + '/.git') without verifying .git is a directory, causing linked git worktrees directly inside ~/Coding or ~/Projects to be registered as standalone top-level repositories and selected as a child tab's fork/merge repoRoot instead of the primary checkout; linked worktrees are now excluded from all()/names() and resolved via .git / --git-common-dir back to the primary checkout across ChildTabRepositories, ChildTabCoordinator.repository(...), and ChildTabGit.toplevel",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2027-01-01: ChildTabWorktreeRepoResolutionXCTests 5/5 pass covering all()/names()/path(named:) filtering (including relative gitdir and bare-repo worktrees), boundary-safe repository(mentionedIn:) and handoffRepo mapping (including prefix collisions and external uncached linked worktrees), ChildTabGit.toplevel and ChildTabCoordinator.repository(...) (preserving submodules and Cantrip worktreesRoot nesting protection), end-to-end child-tab fork and auto-merge targeting primary main instead of a linked worktree feature branch, and adversarial rejection of spoofed commondir/impostor-gitdir/symlinked-.git/out-of-scan-root metadata. Negative control: mutating ChildTabGit.toplevel to return worktreeRoot fails contract-child-tab-worktree-repo-root."
+ },
+ "obligations": [
+  "suite-child-tab-worktree-repo-root",
+  "contract-child-tab-worktree-repo-root"
+ ]
+}

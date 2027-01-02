@@ -1,0 +1,7 @@
+{
+ "id": "suite-child-tab-worktree-repo-root",
+ "classes": [
+  "ChildTabWorktreeRepoResolutionXCTests"
+ ],
+ "what": "linked git worktrees (.git regular files) are excluded from ChildTabRepositories.all()/names(), mapped back to their primary checkout across path(named:), repository(mentionedIn:), handoffRepo, ChildTabGit.toplevel, and ChildTabCoordinator.repository(...) without prefix collisions or breaking submodules/Cantrip worktree nesting guards, and child-tab fork and auto-merge target the primary checkout rather than a linked worktree's feature branch"
+}
