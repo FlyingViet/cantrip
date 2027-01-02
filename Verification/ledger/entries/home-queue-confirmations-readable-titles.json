@@ -1,0 +1,18 @@
+{
+ "id": "home-queue-confirmations-readable-titles",
+ "title": "User-facing Cantrip Home cantrip-queue confirmations (edit, merge, reorder, remove) printed raw item/handoff/tab UUIDs instead of the work item's handoff summary or concise prompt preview; Home notices now reference the readable work item with zero raw UUIDs while CLI and JSON outputs keep IDs intact",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2027-01-01: QueueConfirmationXCTests passes (5 tests) covering handoff-backed and plain-prompt edit/merge/reorder/remove Home notices, end-to-end processCantripHomeBlocks rendering, preview/reorder edge cases, and CLI/JSON ID preservation. Negative control observed failing on unmodified QueueManagement.swift (3/4 tests failed with 28 assertion failures due to raw item, handoff, and tab UUIDs in Home notices)."
+ },
+ "obligations": [
+  "suite-queue-confirmations",
+  "contract-home-queue-confirmations"
+ ]
+}

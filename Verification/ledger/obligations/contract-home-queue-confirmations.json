@@ -1,0 +1,6 @@
+{
+ "id": "contract-home-queue-confirmations",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "QueueManagementService builds separate UUID-free ActionResult.homeNotice strings via readableItemLabel/concisePromptPreview and CantripHomeQueueBlocks.apply returns result.homeNotice rather than CLI reply text"
+}

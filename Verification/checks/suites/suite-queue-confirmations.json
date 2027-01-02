@@ -1,0 +1,7 @@
+{
+ "id": "suite-queue-confirmations",
+ "classes": [
+  "QueueConfirmationXCTests"
+ ],
+ "what": "Home cantrip-queue edit, merge, reorder, and remove confirmations name the handoff summary or concise single-line prompt preview with zero raw UUIDs while CLI stdout and JSON replies keep IDs intact"
+}

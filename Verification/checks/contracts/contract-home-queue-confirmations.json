@@ -1,0 +1,28 @@
+{
+ "id": "contract-home-queue-confirmations",
+ "summary": "QueueManagementService produces UUID-free homeNotice strings for edit, merge, reorder, and remove, and CantripHomeQueueBlocks.apply returns result.homeNotice",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/QueueManagement.swift",
+   "snippets": [
+    "struct ActionResult {",
+    "let homeNotice = \"Updated queued item #\\(result.index + 1) (“\\(label)”) in “\\(tabTitle)”.\"",
+    "let homeNotice = \"Merged \\(outcome.originalItems.count) queued items into #\\(outcome.targetIndex + 1) (“\\(label)”) in “\\(tabTitle)”.\"",
+    "return ActionResult(reply: reply, homeNotice: formatHomeQueueOrderNotice(session: session))",
+    "let homeNotice = \"Removed queued item “\\(label)” from “\\(tabTitle)”.\"",
+    "static func readableItemLabel(",
+    "static func concisePromptPreview(_ text: String, maxLength: Int = homePromptPreviewLimit) -> String {",
+    "result = try QueueManagementService.editAction(",
+    "result = try QueueManagementService.mergeAction(",
+    "result = try QueueManagementService.reorderAction(",
+    "result = try QueueManagementService.removeAction(",
+    "return result.homeNotice"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/QueueManagement.swift",
+  "old": "return result.homeNotice",
+  "new": "return result.reply[\"text\"] as? String ?? \"Queue updated.\""
+ }
+}

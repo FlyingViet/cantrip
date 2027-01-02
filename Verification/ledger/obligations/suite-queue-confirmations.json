@@ -1,0 +1,6 @@
+{
+ "id": "suite-queue-confirmations",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "QueueConfirmationXCTests: Home cantrip-queue edit, merge, reorder, and remove confirmations show handoff summaries or boilerplate-stripped prompt previews with zero raw UUIDs while CLI and JSON outputs keep item, handoff, and tab IDs intact"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "home-queue-confirmations-pending-install",
+ "entry": "home-queue-confirmations-readable-titles",
+ "kind": "external wait",
+ "summary": "No installed host has the readable Home cantrip-queue confirmations yet.",
+ "evidence": "2027-01-01: not in an installed build.",
+ "closes_when": "After the next Mac host install, Cantrip Home cantrip-queue edit, merge, reorder, and remove confirmations display the handoff summary or concise prompt preview without raw item or handoff UUIDs."
+}

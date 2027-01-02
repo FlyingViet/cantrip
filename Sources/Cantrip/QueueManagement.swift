@@ -99,9 +99,10 @@ extension CantripHomeDelegations {
         return (updatedPrimary, updatedAbsorbed)
     }
 
-    /// Marks any queued handoff backed by `item` as cleanly removed.
-    func syncRemovedQueuedItem(tabID: UUID, item: QueuedPrompt, now: Date = Date()) {
-        guard let handoff = queuedDelegation(inTab: tabID, for: item) else { return }
+    /// Marks any queued handoff backed by `item` as cleanly removed and returns it if matched.
+    @discardableResult
+    func syncRemovedQueuedItem(tabID: UUID, item: QueuedPrompt, now: Date = Date()) -> CantripHomeDelegation? {
+        guard let handoff = queuedDelegation(inTab: tabID, for: item) else { return nil }
         update(handoff.id) { delegation in
             delegation.status = .cancelled
             delegation.queueItemID = nil
@@ -111,6 +112,7 @@ extension CantripHomeDelegations {
             delegation.error = "Removed from the queue before it ran."
         }
         refresh(now: now)
+        return allHandoffs.first { $0.id == handoff.id } ?? handoff
     }
 }
 
@@ -365,6 +367,17 @@ enum QueueManagementService {
 
     // MARK: - Edit, Merge, Reorder, Remove
 
+    /// Pairs the machine/CLI reply dictionary (which keeps item, handoff, and tab UUIDs intact for
+    /// follow-up commands and `--json`) with a concise, UUID-free notice for Cantrip Home chat.
+    struct ActionResult {
+        let reply: [String: Any]
+        let homeNotice: String
+    }
+
+    private static let homePromptPreviewLimit = 88
+    private static let homeSummaryLimit = 120
+    private static let homeReorderMaxItems = 12
+
     static func edit(
         tabReference: String,
         itemReference: String,
@@ -373,6 +386,24 @@ enum QueueManagementService {
         from callerID: UUID?,
         manager: SessionManager
     ) throws -> [String: Any] {
+        try editAction(
+            tabReference: tabReference,
+            itemReference: itemReference,
+            text: text,
+            summary: summary,
+            from: callerID,
+            manager: manager
+        ).reply
+    }
+
+    static func editAction(
+        tabReference: String,
+        itemReference: String,
+        text: String,
+        summary: String? = nil,
+        from callerID: UUID?,
+        manager: SessionManager
+    ) throws -> ActionResult {
         let session = try resolveOpenSession(tabReference, manager: manager, from: callerID, mutating: true)
         let itemID = try resolveItemID(itemReference, in: session)
         let result = try session.editQueued(id: itemID, text: text)
@@ -394,7 +425,15 @@ enum QueueManagementService {
                 + (handoff.map { " Synced handoff \($0.id.uuidString) (“\($0.summary)”)." } ?? ""),
         ]
         if let handoff { reply["handoffID"] = handoff.id.uuidString }
-        return reply
+        let label = readableItemLabel(
+            for: result.updated,
+            in: session,
+            handoff: handoff,
+            fallbackSummary: summary
+        )
+        let tabTitle = TabInsight.oneLine(session.title, 80)
+        let homeNotice = "Updated queued item #\(result.index + 1) (“\(label)”) in “\(tabTitle)”."
+        return ActionResult(reply: reply, homeNotice: homeNotice)
     }
 
     static func merge(
@@ -406,6 +445,26 @@ enum QueueManagementService {
         from callerID: UUID?,
         manager: SessionManager
     ) throws -> [String: Any] {
+        try mergeAction(
+            tabReference: tabReference,
+            itemReferences: itemReferences,
+            text: text,
+            summary: summary,
+            clearDependsOn: clearDependsOn,
+            from: callerID,
+            manager: manager
+        ).reply
+    }
+
+    static func mergeAction(
+        tabReference: String,
+        itemReferences: [String],
+        text: String? = nil,
+        summary: String? = nil,
+        clearDependsOn: Bool = false,
+        from callerID: UUID?,
+        manager: SessionManager
+    ) throws -> ActionResult {
         let session = try resolveOpenSession(tabReference, manager: manager, from: callerID, mutating: true)
         guard itemReferences.count >= 2 else {
             throw QueueManagementError(400, "Specify at least two queued item or handoff IDs to merge.")
@@ -431,7 +490,15 @@ enum QueueManagementService {
         ]
         if let primary = synced.primary { reply["handoffID"] = primary.id.uuidString }
         if !synced.absorbed.isEmpty { reply["absorbedHandoffIDs"] = synced.absorbed.map(\.id.uuidString) }
-        return reply
+        let label = readableItemLabel(
+            for: outcome.mergedItem,
+            in: session,
+            handoff: synced.primary,
+            fallbackSummary: summary
+        )
+        let tabTitle = TabInsight.oneLine(session.title, 80)
+        let homeNotice = "Merged \(outcome.originalItems.count) queued items into #\(outcome.targetIndex + 1) (“\(label)”) in “\(tabTitle)”."
+        return ActionResult(reply: reply, homeNotice: homeNotice)
     }
 
     static func reorder(
@@ -445,6 +512,30 @@ enum QueueManagementService {
         from callerID: UUID?,
         manager: SessionManager
     ) throws -> [String: Any] {
+        try reorderAction(
+            tabReference: tabReference,
+            orderedReferences: orderedReferences,
+            moveReference: moveReference,
+            toPosition: toPosition,
+            beforeReference: beforeReference,
+            afterReference: afterReference,
+            frontReference: frontReference,
+            from: callerID,
+            manager: manager
+        ).reply
+    }
+
+    static func reorderAction(
+        tabReference: String,
+        orderedReferences: [String]? = nil,
+        moveReference: String? = nil,
+        toPosition: Int? = nil,
+        beforeReference: String? = nil,
+        afterReference: String? = nil,
+        frontReference: String? = nil,
+        from callerID: UUID?,
+        manager: SessionManager
+    ) throws -> ActionResult {
         let session = try resolveOpenSession(tabReference, manager: manager, from: callerID, mutating: true)
         if let orderedReferences, !orderedReferences.isEmpty {
             let ids = try orderedReferences.map { try resolveItemID($0, in: session) }
@@ -469,13 +560,14 @@ enum QueueManagementService {
             throw QueueManagementError(400, "Specify --order ID1,ID2,..., --move ID --to POS|--before ID|--after ID, or --front ID.")
         }
         Log.write("queue: reordered \(session.queued.count) items in \(session.id.uuidString.prefix(8))")
-        return [
+        let reply: [String: Any] = [
             "ok": true,
             "action": "reorder",
             "order": session.queued.map(\.id.uuidString),
             "tab": tabQueueSnapshot(session),
             "text": "Reordered queue in “\(session.title)” (\(session.queued.count) item(s)).\n" + formatTabQueue(session, full: false),
         ]
+        return ActionResult(reply: reply, homeNotice: formatHomeQueueOrderNotice(session: session))
     }
 
     static func remove(
@@ -484,23 +576,211 @@ enum QueueManagementService {
         from callerID: UUID?,
         manager: SessionManager
     ) throws -> [String: Any] {
+        try removeAction(
+            tabReference: tabReference,
+            itemReference: itemReference,
+            from: callerID,
+            manager: manager
+        ).reply
+    }
+
+    static func removeAction(
+        tabReference: String,
+        itemReference: String,
+        from callerID: UUID?,
+        manager: SessionManager
+    ) throws -> ActionResult {
         let session = try resolveOpenSession(tabReference, manager: manager, from: callerID, mutating: true)
         let itemID = try resolveItemID(itemReference, in: session)
         guard !session.isDeliveringQueued(itemID) else {
             throw QueueManagementError(409, "This queued message is already being delivered to the running turn.")
         }
+        let existingItem = session.queued.first { $0.id == itemID }
+        let existingPlanTitle = session.queuePlans[itemID]?.title
+        let existingHandoff = existingItem.flatMap {
+            CantripHomeDelegations.shared.queuedDelegation(inTab: session.id, for: $0)
+        }
         guard let removed = session.removeQueued(id: itemID) else {
             throw QueueManagementError(409, "This message is no longer queued.")
         }
-        CantripHomeDelegations.shared.syncRemovedQueuedItem(tabID: session.id, item: removed)
+        let syncedHandoff = CantripHomeDelegations.shared.syncRemovedQueuedItem(tabID: session.id, item: removed)
         Log.write("queue: removed item \(removed.id.uuidString.prefix(8)) from \(session.id.uuidString.prefix(8))")
-        return [
+        let reply: [String: Any] = [
             "ok": true,
             "action": "remove",
             "removedItemID": removed.id.uuidString,
             "tab": tabQueueSnapshot(session),
             "text": "Removed queued item \(removed.id.uuidString) from “\(session.title)”.",
         ]
+        let label = readableItemLabel(
+            for: removed,
+            in: session,
+            handoff: syncedHandoff ?? existingHandoff,
+            planTitle: existingPlanTitle
+        )
+        let tabTitle = TabInsight.oneLine(session.title, 80)
+        let homeNotice = "Removed queued item “\(label)” from “\(tabTitle)”."
+        return ActionResult(reply: reply, homeNotice: homeNotice)
+    }
+
+    // MARK: - Human-Readable Home Confirmation Formatting
+
+    /// Resolves the best human-readable label for a queued item without raw item/handoff UUIDs.
+    static func readableItemLabel(
+        for item: QueuedPrompt,
+        in session: ChatSession,
+        handoff: CantripHomeDelegation? = nil,
+        fallbackSummary: String? = nil,
+        planTitle: String? = nil
+    ) -> String {
+        if let waitTitle = item.waitNotice?.title {
+            let cleaned = sanitizePreviewLine(TabMentions.plain(waitTitle), maxLength: homeSummaryLimit)
+            if !cleaned.isEmpty { return cleaned }
+        }
+        let resolvedHandoff = handoff ?? CantripHomeDelegations.shared.queuedDelegation(inTab: session.id, for: item)
+        if let summary = resolvedHandoff?.summary {
+            let cleaned = sanitizePreviewLine(TabMentions.plain(summary), maxLength: homeSummaryLimit)
+            if !cleaned.isEmpty { return cleaned }
+        }
+        if let fallbackSummary {
+            let cleaned = sanitizePreviewLine(TabMentions.plain(fallbackSummary), maxLength: homeSummaryLimit)
+            if !cleaned.isEmpty { return cleaned }
+        }
+        let resolvedPlanTitle = planTitle ?? session.queuePlans[item.id]?.title
+        if let resolvedPlanTitle {
+            let cleaned = sanitizePreviewLine(TabMentions.plain(resolvedPlanTitle), maxLength: homeSummaryLimit)
+            if !cleaned.isEmpty { return cleaned }
+        }
+        return concisePromptPreview(item.text, maxLength: homePromptPreviewLimit)
+    }
+
+    /// Derives a single-line human-readable preview from a queued prompt, converting tab mention
+    /// tokens to `@Label` and stripping leading `(Handed off by ...)` boilerplate and `Goal:` prefixes.
+    static func concisePromptPreview(_ text: String, maxLength: Int = homePromptPreviewLimit) -> String {
+        let plain = TabMentions.plain(text)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plain.isEmpty else { return "queued item" }
+
+        if let notice = AutomatedNotice.parse(plain) {
+            let preview = sanitizePreviewLine(notice.compactPreview, maxLength: maxLength)
+            if !preview.isEmpty { return preview }
+        }
+
+        let remaining = stripLeadingHandoffBoilerplate(plain)
+        let paragraphs = remaining.components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        var candidate = ""
+        for paragraph in paragraphs {
+            let lines = paragraph.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            var keptLines: [String] = []
+            for line in lines {
+                if isLeadingDependencyLine(line) && keptLines.isEmpty { continue }
+                if let goalBody = extractGoalLineBody(line), keptLines.isEmpty {
+                    if !goalBody.isEmpty {
+                        keptLines = [goalBody]
+                        break
+                    }
+                    continue
+                }
+                if !keptLines.isEmpty && isBriefSectionHeadingLine(line) {
+                    break
+                }
+                keptLines.append(line)
+            }
+            let joined = keptLines.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty {
+                candidate = joined
+                break
+            }
+        }
+
+        if candidate.isEmpty {
+            candidate = remaining
+        }
+        let cleaned = sanitizePreviewLine(candidate, maxLength: maxLength)
+        return cleaned.isEmpty ? "queued item" : cleaned
+    }
+
+    private static func formatHomeQueueOrderNotice(session: ChatSession) -> String {
+        let tabTitle = TabInsight.oneLine(session.title, 80)
+        let count = session.queued.count
+        let countLabel = count == 1 ? "1 item" : "\(count) items"
+        guard count > 0 else {
+            return "Reordered queue in “\(tabTitle)” (0 items)."
+        }
+        var lines = ["Reordered queue in “\(tabTitle)” (\(countLabel)):"]
+        for (index, item) in session.queued.prefix(homeReorderMaxItems).enumerated() {
+            let label = readableItemLabel(for: item, in: session)
+            lines.append("- #\(index + 1) “\(label)”")
+        }
+        if count > homeReorderMaxItems {
+            lines.append("- …and \(count - homeReorderMaxItems) more")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func stripLeadingHandoffBoilerplate(_ text: String) -> String {
+        var remaining = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while remaining.lowercased().hasPrefix("(handed off by") {
+            var depth = 0
+            var endIndex: String.Index?
+            for idx in remaining.indices {
+                let ch = remaining[idx]
+                if ch == "(" {
+                    depth += 1
+                } else if ch == ")" {
+                    depth -= 1
+                    if depth == 0 {
+                        endIndex = remaining.index(after: idx)
+                        break
+                    }
+                }
+            }
+            guard let endIndex else { break }
+            remaining = String(remaining[endIndex...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return remaining
+    }
+
+    private static func extractGoalLineBody(_ line: String) -> String? {
+        let prefixes = ["**goal:**", "**goal**:", "goal:"]
+        let lowered = line.lowercased()
+        for prefix in prefixes where lowered.hasPrefix(prefix) {
+            return String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
+
+    private static func isLeadingDependencyLine(_ line: String) -> Bool {
+        let lowered = line.lowercased()
+        return lowered.hasPrefix("depends on:")
+            || lowered.hasPrefix("**depends on:**")
+            || lowered.hasPrefix("**depends on**:")
+    }
+
+    private static func isBriefSectionHeadingLine(_ line: String) -> Bool {
+        let lowered = line.lowercased()
+        let headings = [
+            "context:", "**context:**", "**context**:",
+            "constraints:", "**constraints:**", "**constraints**:",
+            "done when:", "**done when:**", "**done when**:",
+            "depends on:", "**depends on:**", "**depends on**:",
+        ]
+        return headings.contains { lowered.hasPrefix($0) }
+    }
+
+    private static func sanitizePreviewLine(_ text: String, maxLength: Int) -> String {
+        let collapsed = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard collapsed.count > maxLength else { return collapsed }
+        let limit = max(1, maxLength - 1)
+        let prefix = String(collapsed.prefix(limit)).trimmingCharacters(in: .whitespaces)
+        return (prefix.isEmpty ? String(collapsed.prefix(limit)) : prefix) + "…"
     }
 
     private static func moveRelative(id: UUID, anchor: UUID, after: Bool, in session: ChatSession) throws {
@@ -669,7 +949,7 @@ enum CantripHomeQueueBlocks {
         }
         let proposal = try CantripHomeProtocol.decode(CantripHomeQueueProposal.self, from: payload)
         do {
-            let reply: [String: Any]
+            let result: QueueManagementService.ActionResult
             switch proposal.action {
             case "edit":
                 guard let itemID = proposal.itemID else {
@@ -678,7 +958,7 @@ enum CantripHomeQueueBlocks {
                 guard let text = proposal.text else {
                     throw CantripHomeError(422, "`cantrip-queue` edit requires `text` (or `prompt`).")
                 }
-                reply = try QueueManagementService.edit(
+                result = try QueueManagementService.editAction(
                     tabReference: proposal.tabID,
                     itemReference: itemID,
                     text: text,
@@ -690,7 +970,7 @@ enum CantripHomeQueueBlocks {
                 guard let ids = proposal.itemIDs, ids.count >= 2 else {
                     throw CantripHomeError(422, "`cantrip-queue` merge requires `itemIDs` with at least two queued item or handoff IDs.")
                 }
-                reply = try QueueManagementService.merge(
+                result = try QueueManagementService.mergeAction(
                     tabReference: proposal.tabID,
                     itemReferences: ids,
                     text: proposal.text,
@@ -700,7 +980,7 @@ enum CantripHomeQueueBlocks {
                     manager: manager
                 )
             case "reorder":
-                reply = try QueueManagementService.reorder(
+                result = try QueueManagementService.reorderAction(
                     tabReference: proposal.tabID,
                     orderedReferences: proposal.order,
                     moveReference: proposal.front == true ? nil : proposal.itemID,
@@ -715,7 +995,7 @@ enum CantripHomeQueueBlocks {
                 guard let itemID = proposal.itemID else {
                     throw CantripHomeError(422, "`cantrip-queue` remove requires `itemID` (or `handoffID`).")
                 }
-                reply = try QueueManagementService.remove(
+                result = try QueueManagementService.removeAction(
                     tabReference: proposal.tabID,
                     itemReference: itemID,
                     from: callerID,
@@ -724,7 +1004,7 @@ enum CantripHomeQueueBlocks {
             default:
                 throw CantripHomeError(422, "`cantrip-queue` action must be edit, merge, reorder, or remove.")
             }
-            return reply["text"] as? String ?? "Queue updated."
+            return result.homeNotice
         } catch let error as QueueManagementError {
             throw CantripHomeError(error.status, error.message)
         }
