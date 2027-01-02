@@ -1,0 +1,7 @@
+{
+ "id": "suite-remote-request-quiet",
+ "classes": [
+  "RemoteRequestQuietXCTests"
+ ],
+ "what": "idle keep-alive sockets do not arm the slow-request watchdog until request bytes arrive, cluster and API routes get fixed labels without leaking IDs, and fast 2xx/3xx on routine routes stay quiet while slow, error, and non-routine responses still log"
+}

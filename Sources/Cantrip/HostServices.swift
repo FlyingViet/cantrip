@@ -200,6 +200,7 @@ final class HostServices {
         MCPHost.shared.start(remote: remoteControlServer, postsMacNotifications: postsMacNotifications)
         BackendStatusMonitor.shared.remote = remoteControlServer
         TabPin.begin()
+        ClusterShareApprovalCards.shared.attach(home: { [weak manager] in manager?.homeSession })
         ClusterSettings.start()
         StorageUpkeepStatus.shared.remote = remoteControlServer
         WatchInternetRoute.shared.start(server: remoteControlServer)

@@ -1,0 +1,28 @@
+{
+ "id": "contract-session-event-retention-off-main",
+ "summary": "SQLite session_events retention and space reclamation refuse the main thread, protect active queue_* rows, bound incremental_vacuum, and guard legacy VACUUM against low disk space",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/State/StateDatabase.swift",
+   "snippets": [
+    "guard !Thread.isMainThread else { throw Failure.mainThreadForbidden }",
+    "PRAGMA incremental_vacuum(\\(chunk))",
+    "guard let available, available >= requiredNow else {",
+    "try execute(\"PRAGMA auto_vacuum = INCREMENTAL\")",
+    "try execute(\"VACUUM\")"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/State/StateStore+SessionEventRetention.swift",
+   "snippets": [
+    "guard !Thread.isMainThread else { throw StateDatabase.Failure.mainThreadForbidden }",
+    "if !hasRecentQueueActivity, event.kind.hasPrefix(\"queue_\"), event.timestamp >= generalCutoff {"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/State/StateDatabase.swift",
+  "old": "guard !Thread.isMainThread else { throw Failure.mainThreadForbidden }",
+  "new": "// main-thread check removed"
+ }
+}

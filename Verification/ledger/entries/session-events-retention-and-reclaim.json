@@ -1,0 +1,18 @@
+{
+ "id": "session-events-retention-and-reclaim",
+ "title": "session_events in state.sqlite grew to 3.13 GB with unbounded raw tool_activity, sse_step_delta, and output rows and never reclaimed freed pages to APFS; StorageUpkeep now prunes aged high-volume rows and reclaims SQLite space off the main thread while preserving recent replay, active tab queues, messages, handoffs, and workspace_records",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2027-01-01: SessionEventRetentionXCTests pass (5 tests) and make test-storage-upkeep passes. Negative controls seen failing against deliberately broken implementations: running prune or reclaim on the main thread, dropping active queue_* or recent replay rows, skipping incremental_vacuum / legacy VACUUM disk reclaim, and running VACUUM when free disk space is below the 2x live-data + headroom safety margin."
+ },
+ "obligations": [
+  "suite-session-event-retention",
+  "contract-session-event-retention-off-main"
+ ]
+}

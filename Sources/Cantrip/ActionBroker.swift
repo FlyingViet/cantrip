@@ -18,6 +18,10 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
     /// its merge check depends on (`ProtectedFileApproval`). Only the host raises it
     /// (`GatesApprovalCards`); nothing an agent can call proposes, edits or cancels one.
     case gatesTrust = "gates_trust"
+    /// Pending signed cluster-bundle or signed-setting changes (`ClusterSettings.share()`).
+    /// Only the coordinator host raises it (`ClusterShareApprovalCards`), and approval requires
+    /// verified owner biometric confirmation (Touch ID/Mac password or Face ID + App Attest).
+    case clusterShare = "cluster_share"
 
     var verbTitle: String {
         switch self {
@@ -29,6 +33,7 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
         case .serviceRestart: return "Restart service"
         case .safeScript: return "Run safe script"
         case .gatesTrust: return "Approve merge checks"
+        case .clusterShare: return "Share cluster settings"
         }
     }
 
@@ -42,12 +47,13 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
         case .serviceRestart: return "arrow.clockwise.circle.fill"
         case .safeScript: return "terminal.fill"
         case .gatesTrust: return "checkmark.shield.fill"
+        case .clusterShare: return "person.2.badge.key.fill"
         }
     }
 
     var isHighRisk: Bool {
         switch self {
-        case .mailSend, .messageSend, .serviceRestart, .safeScript, .gatesTrust: return true
+        case .mailSend, .messageSend, .serviceRestart, .safeScript, .gatesTrust, .clusterShare: return true
         case .mailDraft, .calendarCreate, .reminderCreate: return false
         }
     }
@@ -59,6 +65,7 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
         case .serviceRestart: return "Restarts local service"
         case .safeScript: return "Runs allowlisted local script"
         case .gatesTrust: return "These commands run on this Mac before child tabs merge"
+        case .clusterShare: return "Signs and pushes shared settings to every device in your cluster"
         case .calendarCreate: return "Modifies Calendar (invites send externally)"
         case .reminderCreate: return "Adds Reminder on this Mac"
         case .mailDraft: return "Creates unsent Mail draft"
@@ -67,7 +74,7 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
 
     var requiresExplicitConfirm: Bool {
         switch self {
-        case .mailSend, .messageSend, .serviceRestart, .safeScript, .gatesTrust: return true
+        case .mailSend, .messageSend, .serviceRestart, .safeScript, .gatesTrust, .clusterShare: return true
         case .mailDraft, .calendarCreate, .reminderCreate: return false
         }
     }
@@ -245,6 +252,8 @@ struct ActionBrokerPayload: Codable, Equatable, Sendable {
             return scriptID ?? "Script"
         case .gatesTrust:
             return title ?? "a repository"
+        case .clusterShare:
+            return title ?? "cluster settings"
         }
     }
 
@@ -284,7 +293,7 @@ struct ActionBrokerPayload: Codable, Equatable, Sendable {
                 lines.append("Arguments: \(pairs)")
             }
             if let reason { lines.append("Reason: \(reason)") }
-        case .gatesTrust:
+        case .gatesTrust, .clusterShare:
             if let subject { lines.append(subject) }
             if let body { lines.append(body) }
         }
@@ -352,6 +361,8 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
         case .safeScript: return "Run script: \(targetSummary)"
         case .gatesTrust:
             return payload.args?["path"].map { "Approve the changed \($0) for \(targetSummary)" } ?? "Approve the new merge checks for \(targetSummary)"
+        case .clusterShare:
+            return "Share updated \(targetSummary) with all devices"
         }
     }
 
@@ -370,7 +381,11 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
 
     /// What Cancel means where it does more than leave this card unrun.
     var cancelNote: String? {
-        guard isOpen, kind == .gatesTrust else { return nil }
+        guard isOpen else { return nil }
+        if kind == .clusterShare {
+            return "If you cancel, Cantrip won't ask again for this exact change. You can still share it later in Settings › Devices."
+        }
+        guard kind == .gatesTrust else { return nil }
         if payload.args?["path"] != nil { return "If you cancel, the child tab doesn't land with this change. Try Again on the child tab asks again." }
         return "If you cancel, Cantrip won't ask again about this version, and merges that need it keep waiting. "
             + "You can still approve it later with \"cantrip gates trust\" in a terminal."
@@ -422,7 +437,7 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
             "expiresAt": expiresAt.timeIntervalSince1970,
             "createdAt": createdAt.timeIntervalSince1970,
             "updatedAt": updatedAt.timeIntervalSince1970,
-            "actions": isOpen ? (kind == .gatesTrust ? ["approve", "cancel"] : ["approve", "edit", "cancel"]) : [String](),
+            "actions": isOpen ? ((kind == .gatesTrust || kind == .clusterShare) ? ["approve", "cancel"] : ["approve", "edit", "cancel"]) : [String](),
         ]
         if includeApprovalNonce && isOpen {
             obj["approvalNonce"] = approvalNonce
@@ -539,6 +554,8 @@ struct DefaultActionBrokerExecutor: ActionBrokerExecutor {
             return try runSafeScript(payload: card.payload, config: config)
         case .gatesTrust:
             return try GatesApproval.approve(card.payload)
+        case .clusterShare:
+            return try await ClusterShareApproval.approve(card.payload)
         }
     }
 
@@ -869,6 +886,7 @@ final class ActionBroker {
         self.executor = executor
         self.cards = [:]
         self.asking = nil
+        self.confirmingClusterShare.removeAll()
     }
 
     func allCards(limit: Int = 50) -> [ActionBrokerCard] {
@@ -934,13 +952,16 @@ final class ActionBroker {
         guard proposal.kind != .gatesTrust || fromHost else {
             throw ActionBrokerError(403, "Only Cantrip itself asks for approval of merge checks.")
         }
+        guard proposal.kind != .clusterShare || fromHost else {
+            throw ActionBrokerError(403, "Only Cantrip itself asks to share changed cluster settings.")
+        }
         let payload = proposal.payload.normalized()
         try validate(kind: proposal.kind, payload: payload)
         let config = configProvider()
         let manifest = try resolveExecutionManifest(kind: proposal.kind, payload: payload, config: config)
         let currentTime = now()
         let id = UUID()
-        let ttlMinutes = proposal.kind == .gatesTrust ? 30 * 24 * 60 : min(max(proposal.expiresInMinutes ?? 60, 5), 24 * 60)
+        let ttlMinutes = (proposal.kind == .gatesTrust || proposal.kind == .clusterShare) ? 30 * 24 * 60 : min(max(proposal.expiresInMinutes ?? 60, 5), 24 * 60)
         let digest = payload.canonicalDigest(actionID: id, revision: 1, kind: proposal.kind, manifest: manifest)
         let nonce = try Self.generateApprovalNonce()
         let findings = scanOutboundPrivacy(kind: proposal.kind, payload: payload)
@@ -992,6 +1013,7 @@ final class ActionBroker {
         guard var card = cards[id] else { throw ActionBrokerError(404, "Action card not found.") }
         guard card.isOpen else { throw ActionBrokerError(409, "Action card is already \(card.state.rawValue) and cannot be edited.") }
         guard card.kind != .gatesTrust else { throw ActionBrokerError(422, "This card can't be edited: it approves the file as committed.") }
+        guard card.kind != .clusterShare else { throw ActionBrokerError(422, "This card can't be edited: it shares the exact pending cluster settings.") }
         let normalized = newPayload.normalized()
         try validate(kind: card.kind, payload: normalized)
         let manifest = try resolveExecutionManifest(kind: card.kind, payload: normalized, config: configProvider())
@@ -1032,6 +1054,8 @@ final class ActionBroker {
     var presencePrompt: @Sendable (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt
     /// The card this Mac is asking about: one dialog at a time.
     private(set) var asking: UUID?
+    /// Cluster share cards currently awaiting Touch ID / password confirmation on this Mac.
+    private var confirmingClusterShare: Set<UUID> = []
 
     /// Puts the question on this Mac's screen and returns at once. Yes approves exactly the revision that was
     /// asked about; the card says when nobody answered.
@@ -1107,7 +1131,8 @@ final class ActionBroker {
         payloadDigest: String,
         approvalNonce: String,
         gesture: String,
-        executorLabel: String
+        executorLabel: String,
+        phoneProofVerified: Bool = false
     ) async throws -> ActionBrokerCard {
         expireOverdue()
         guard Self.allowedHumanGestures.contains(gesture) else {
@@ -1136,6 +1161,40 @@ final class ActionBroker {
         let currentManifest = try resolveExecutionManifest(kind: card.kind, payload: card.payload, config: config)
         guard currentManifest == card.resolvedManifest else {
             throw ActionBrokerError(409, "Local adapter configuration changed since this action was proposed. Propose a fresh action card.")
+        }
+
+        // Signed cluster setting shares NEVER bypass owner biometric/password confirmation.
+        if card.kind == .clusterShare {
+            if gesture == "watch" {
+                throw ActionBrokerError(403, "Cluster setting approvals require Touch ID or Face ID on your Mac or iPhone.")
+            }
+            if gesture == "phone" {
+                guard phoneProofVerified else {
+                    throw ActionBrokerError(403, "Cluster setting approval from a phone requires a verified Face ID or Touch ID proof.")
+                }
+                try ClusterShareApproval.verifyNoDrift(card.payload)
+            } else {
+                try ClusterShareApproval.verifyNoDrift(card.payload)
+                guard !confirmingClusterShare.contains(id) else {
+                    throw ActionBrokerError(409, "Already waiting for Touch ID or password confirmation for this card.")
+                }
+                confirmingClusterShare.insert(id)
+                defer { confirmingClusterShare.remove(id) }
+                let confirmed = await ClusterSettings.confirmOwner("share changed settings with all your devices")
+                guard confirmed else {
+                    throw ActionBrokerError(403, "Not confirmed, so nothing changed.")
+                }
+                expireOverdue()
+                guard let refreshed = cards[id], refreshed.isOpen,
+                      refreshed.expiresAt > now(),
+                      refreshed.revision == revision,
+                      DefaultActionBrokerExecutor.constantTimeEquals(refreshed.payloadDigest, payloadDigest),
+                      DefaultActionBrokerExecutor.constantTimeEquals(refreshed.approvalNonce, approvalNonce) else {
+                    throw ActionBrokerError(409, "Action card changed while waiting for confirmation. Review the updated preview before approving.")
+                }
+                try ClusterShareApproval.verifyNoDrift(refreshed.payload)
+                card = refreshed
+            }
         }
 
         // Single-consumption state transition before awaiting adapter I/O; burn nonce immediately.
@@ -1190,6 +1249,7 @@ final class ActionBroker {
         appendAudit(event: "cancelled", card: card, actor: actor)
         resolved(card)
         if card.kind == .gatesTrust, !["host", "owner_cli"].contains(actor) { GatesApprovalCards.shared.declined(card) }
+        if card.kind == .clusterShare, !["host", "owner_cli"].contains(actor) { ClusterShareApprovalCards.shared.declined(card) }
         return card
     }
 
@@ -1210,6 +1270,8 @@ final class ActionBroker {
             guard let id = payload.scriptID, !id.isEmpty else { throw ActionBrokerError(422, "safe_script requires an allowlisted `scriptID`.") }
         case .gatesTrust:
             guard GatesApproval.Version(payload) != nil || ProtectedFileApproval.Edit(payload) != nil else { throw ActionBrokerError(422, "gates_trust requires a repository, commit and hash.") }
+        case .clusterShare:
+            guard ClusterShareApproval.BoundShare(payload) != nil else { throw ActionBrokerError(422, "cluster_share requires valid bound setting keys and fingerprint.") }
         }
     }
 
@@ -1293,15 +1355,16 @@ final class ActionBroker {
         if let mid = card.messageID, let idx = session.messages.firstIndex(where: { $0.id == mid }) {
             session.messages[idx].actionCard = card
             session.messages[idx].text = card.fallbackText
-            if card.kind == .gatesTrust, !session.isStreaming { session.persistTranscript() }
+            if (card.kind == .gatesTrust || card.kind == .clusterShare), !session.isStreaming { session.persistTranscript() }
         }
     }
 
     /// Older builds can't read a list that has a kind they don't know, so these cards have their own file.
     private var gatesCardsURL: URL { storageURL.deletingLastPathComponent().appendingPathComponent("gates-cards.json") }
+    private var clusterShareCardsURL: URL { storageURL.deletingLastPathComponent().appendingPathComponent("cluster-share-cards.json") }
 
     func loadFromDisk() {
-        let list = [storageURL, gatesCardsURL].flatMap { url in
+        let list = [storageURL, gatesCardsURL, clusterShareCardsURL].flatMap { url in
             (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([ActionBrokerCard].self, from: $0) } ?? []
         }
         for var card in list {
@@ -1318,14 +1381,19 @@ final class ActionBroker {
         scheduleExpiry()
         let dir = storageURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        for (url, gates) in [(storageURL, false), (gatesCardsURL, true)] {
+        let buckets: [(url: URL, optional: Bool, matches: (ActionBrokerCard) -> Bool)] = [
+            (storageURL, false, { $0.kind != .gatesTrust && $0.kind != .clusterShare }),
+            (gatesCardsURL, true, { $0.kind == .gatesTrust }),
+            (clusterShareCardsURL, true, { $0.kind == .clusterShare }),
+        ]
+        for bucket in buckets {
             // Open cards are always kept: one may be older than 200 finished ones.
-            let mine = cards.values.filter { ($0.kind == .gatesTrust) == gates }.sorted { $0.updatedAt > $1.updatedAt }
+            let mine = cards.values.filter(bucket.matches).sorted { $0.updatedAt > $1.updatedAt }
             let recent = mine.filter(\.isOpen) + mine.filter { !$0.isOpen }.prefix(200)
-            if gates, recent.isEmpty, !FileManager.default.fileExists(atPath: url.path) { continue }
+            if bucket.optional, recent.isEmpty, !FileManager.default.fileExists(atPath: bucket.url.path) { continue }
             guard let data = try? JSONEncoder().encode(Array(recent)) else { continue }
-            try? data.write(to: url, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try? data.write(to: bucket.url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bucket.url.path)
         }
     }
 
@@ -1385,7 +1453,10 @@ final class ActionBroker {
                 guard let raw = request["id"] as? String, let id = UUID(uuidString: raw) else {
                     throw ActionBrokerError(400, "Provide an action card UUID.")
                 }
-                guard card(id: id)?.kind != .gatesTrust else {
+                guard let targetCard = card(id: id),
+                      targetCard.kind != .gatesTrust,
+                      targetCard.kind != .clusterShare else {
+                    if card(id: id) == nil { throw ActionBrokerError(404, "Action card not found.") }
                     throw ActionBrokerError(403, "Only the owner answers this card, in Cantrip.")
                 }
                 let updated = try cancel(id: id, actor: "cli")

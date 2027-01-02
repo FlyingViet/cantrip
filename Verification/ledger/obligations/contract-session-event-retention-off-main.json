@@ -1,0 +1,6 @@
+{
+ "id": "contract-session-event-retention-off-main",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "StateDatabase.reclaimSpace and StateStore.pruneSessionEvents refuse the main thread, protect active queue_* events, run bounded incremental_vacuum, and guard legacy VACUUM with a free-disk-space check"
+}

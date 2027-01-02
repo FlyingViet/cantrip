@@ -1,0 +1,6 @@
+{
+ "id": "contract-remote-request-keepalive-and-quiet",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "RemoteRequestConnection gates trace timing and watchdog arming on noteRequestBytesArrived(), and RemoteRequestTrace suppresses only fast (<500ms) 2xx/3xx responses on routine routes"
+}

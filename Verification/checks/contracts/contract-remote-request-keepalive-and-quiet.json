@@ -1,0 +1,36 @@
+{
+ "id": "contract-remote-request-keepalive-and-quiet",
+ "summary": "RemoteRequestConnection waits for first request bytes before resetting timing and arming the watchdog, and RemoteRequestTrace quiets only fast (<500ms) 2xx/3xx on routine routes",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/RemoteRequestTrace.swift",
+   "snippets": [
+    "if path.hasPrefix(\"/cluster/v1/\") {",
+    "case \"/cluster/v1/relay/intent\": return (\"cluster_relay_intent\", false)",
+    "case \"/cluster/v1/relay/ship\": return (\"cluster_relay_ship\", false)",
+    "case \"/cluster/v1/relay/tool\": return (\"cluster_relay_tool\", false)",
+    "case \"/cluster/v1/join\": return (\"cluster_join\", false)",
+    "if path.hasPrefix(\"/cluster/v1/secret/\") { return (\"cluster_secret\", false) }",
+    "return (\"cluster_other\", false)",
+    "if quietRoutineSuccess,",
+    "outcome == \"sent\",",
+    "(200..<400).contains(status),",
+    "total < Self.routineSuccessSlowThresholdMs {",
+    "func noteRequestBytesArrived() {",
+    "trace.startRequestTiming()",
+    "armWatchdog()"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/RemoteControlServer.swift",
+   "snippets": [
+    "connection.noteRequestBytesArrived()"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/RemoteRequestTrace.swift",
+  "old": "total < Self.routineSuccessSlowThresholdMs {",
+  "new": "true {"
+ }
+}

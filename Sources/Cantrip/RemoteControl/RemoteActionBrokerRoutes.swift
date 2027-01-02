@@ -124,7 +124,8 @@ extension RemoteControlServer {
                         payloadDigest: payloadDigest,
                         approvalNonce: effectiveNonce,
                         gesture: gesture,
-                        executorLabel: executorLabel
+                        executorLabel: executorLabel,
+                        phoneProofVerified: gesture == "phone"
                     )
                     self.sendJSON(["ok": true, "action": updated.snapshot(includeApprovalNonce: includeNonce)], on: connection)
                 } catch let error as ActionBrokerError {

@@ -165,6 +165,7 @@ enum ClusterSettings {
         TabMoves.shared.refresh()
         OutageWatch.shared.refresh(host, coordinates: membership == nil && host.withKernel { $0.devices().count > 1 } == true)
         WatchInternetRoute.shared.clusterChanged()
+        ClusterShareApprovalCards.shared.sync()
         RemoteControlServer.activeServer?.syncClusterPush()
         RemoteControlServer.activeServer?.publishMVCCSnapshot()
     }
@@ -271,6 +272,7 @@ enum ClusterSettings {
             Log.write("cluster: \(key) needs an approval to change; put it back")
             _ = applyValue(key, text, s)
         }
+        ClusterShareApprovalCards.shared.sync()
     }
 
     // MARK: Manifest
@@ -718,7 +720,7 @@ enum ClusterSettings {
     }
 
     /// Tool-server credentials replaced by references: sealed for this Mac only. The owner widens scopes, never this.
-    private static func sealCredentials() {
+    static func sealCredentials() {
         guard let key = try? host.deviceKey() else { return }
         let credentials = bundles.servers().credentials
         _ = host.withKernel { k in
@@ -922,6 +924,7 @@ enum ClusterSettings {
     nonisolated static func announce() {}
     static var isClustered: Bool { false }
     static var followsCoordinator: Bool { false }
+    static var confirmOwner: (String) async -> Bool = { _ in false }
     static func start(_ s: AppSettings = .shared) {}
     static func stamp() -> String? { nil }
     static func decorate(_ object: [String: Any], _ s: AppSettings, local: Bool) -> [String: Any] { object }

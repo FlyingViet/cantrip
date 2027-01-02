@@ -23,6 +23,7 @@ final class StateDatabase: @unchecked Sendable {
         case unsupportedFutureSchema(version: Int32, supported: Int32)
         case closed
         case corruptBlob(String)
+        case mainThreadForbidden
 
         var description: String {
             switch self {
@@ -31,6 +32,7 @@ final class StateDatabase: @unchecked Sendable {
                 return "state.sqlite schema version \(found) is newer than supported version \(supported)."
             case .closed: return "StateDatabase is closed."
             case .corruptBlob(let hash): return "Referenced state blob \(hash.prefix(12)) could not be read."
+            case .mainThreadForbidden: return "SQLite maintenance cannot run on the main thread."
             }
         }
 
@@ -423,6 +425,197 @@ final class StateDatabase: @unchecked Sendable {
         return sqlite3_wal_checkpoint_v2(db, nil, mode, nil, nil) == SQLITE_OK
     }
 
+    struct ReclaimReport: Equatable, Sendable {
+        enum Mode: String, Equatable, Sendable {
+            case none
+            case checkpoint
+            case incremental
+            case vacuum
+        }
+
+        var mode: Mode = .none
+        var bytesBefore: Int64 = 0
+        var bytesAfter: Int64 = 0
+        var bytesReclaimed: Int64 { max(0, bytesBefore - bytesAfter) }
+        var freelistPagesBefore: Int64 = 0
+        var freelistPagesAfter: Int64 = 0
+        var pageSize: Int64 = 0
+        var autoVacuumBefore: Int32 = 0
+        var autoVacuumAfter: Int32 = 0
+        var skippedReason: String?
+    }
+
+    /// Total on-disk size of the main SQLite file plus active `-wal` and `-shm` sidecars.
+    func totalDiskBytes() -> Int64 {
+        let fm = FileManager.default
+        var total: Int64 = 0
+        for path in [url.path, url.path + "-wal", url.path + "-shm"] {
+            if let attrs = try? fm.attributesOfItem(atPath: path),
+               let size = attrs[.size] as? NSNumber {
+                total += max(0, size.int64Value)
+            }
+        }
+        return total
+    }
+
+    /// Closes the cached read-only connection so WAL truncation and `VACUUM` aren't pinned by our
+    /// own reader snapshot. The next `readQuery` reopens it lazily.
+    func closeReadConnectionTemporarily() {
+        readLock.lock()
+        defer { readLock.unlock() }
+        if let readDB {
+            sqlite3_close(readDB)
+            self.readDB = nil
+        }
+    }
+
+    /// Reclaims freed SQLite pages back to the filesystem without running on the main thread.
+    ///
+    /// - When `auto_vacuum == INCREMENTAL` (2), runs bounded `PRAGMA incremental_vacuum(chunk)`
+    ///   steps, releasing `lock` between chunks so concurrent writers aren't starved, followed by a
+    ///   truncating WAL checkpoint.
+    /// - On legacy (`auto_vacuum == NONE`) databases whose freelist exceeds `vacuumMinFreelistBytes`,
+    ///   checks available disk headroom before switching to `PRAGMA auto_vacuum = INCREMENTAL` and
+    ///   running a one-time `VACUUM` so future sweeps stay incremental.
+    @discardableResult
+    func reclaimSpace(
+        incrementalChunkPages: Int = 2_048,
+        maxIncrementalChunks: Int = 512,
+        vacuumMinFreelistBytes: Int64 = 64 * 1024 * 1024,
+        minFreeDiskBytes: Int64 = 1 * 1024 * 1024 * 1024,
+        freeSpaceProvider: (() -> Int64?)? = nil,
+        dryRun: Bool = false
+    ) throws -> ReclaimReport {
+        guard !Thread.isMainThread else { throw Failure.mainThreadForbidden }
+        let bytesBefore = totalDiskBytes()
+        let pageSize = Int64(max(0, (try? pragmaInt("page_size")) ?? 0))
+        let effectivePageSize = max(pageSize, 4_096)
+        let pageCountBefore = Int64(max(0, (try? pragmaInt("page_count")) ?? 0))
+        let freelistBefore = Int64(max(0, (try? pragmaInt("freelist_count")) ?? 0))
+        let autoVacuumBefore = (try? pragmaInt("auto_vacuum")) ?? 0
+
+        var report = ReclaimReport(
+            mode: .none,
+            bytesBefore: bytesBefore,
+            bytesAfter: bytesBefore,
+            freelistPagesBefore: freelistBefore,
+            freelistPagesAfter: freelistBefore,
+            pageSize: pageSize,
+            autoVacuumBefore: autoVacuumBefore,
+            autoVacuumAfter: autoVacuumBefore
+        )
+
+        let freelistBytes = freelistBefore * effectivePageSize
+        let liveBytes = max(0, pageCountBefore - freelistBefore) * effectivePageSize
+        let headroom = min(max(0, minFreeDiskBytes) / 2, 512 * 1024 * 1024)
+        let requiredFree = max(liveBytes * 2 + headroom, max(0, minFreeDiskBytes))
+
+        if dryRun {
+            if autoVacuumBefore == 2, freelistBefore > 0 {
+                report.mode = .incremental
+            } else if autoVacuumBefore == 0, freelistBytes >= vacuumMinFreelistBytes {
+                let available = freeSpaceProvider?() ?? Self.volumeAvailableBytes(at: url)
+                if let available, available >= requiredFree {
+                    report.mode = .vacuum
+                } else {
+                    report.skippedReason = available == nil ? "unknown-disk-space" : "insufficient-disk-space"
+                }
+            }
+            return report
+        }
+
+        closeReadConnectionTemporarily()
+        _ = checkpointWAL(truncate: true)
+
+        let currentFreelist = Int64(max(0, (try? pragmaInt("freelist_count")) ?? 0))
+        let currentPageCount = Int64(max(0, (try? pragmaInt("page_count")) ?? 0))
+        let currentAutoVacuum = (try? pragmaInt("auto_vacuum")) ?? autoVacuumBefore
+
+        if currentAutoVacuum == 2 {
+            if currentFreelist > 0 {
+                let chunk = max(1, incrementalChunkPages)
+                let limit = max(1, maxIncrementalChunks)
+                var remaining = currentFreelist
+                var ranStep = false
+                for _ in 0..<limit {
+                    do {
+                        try execute("PRAGMA incremental_vacuum(\(chunk))")
+                        ranStep = true
+                    } catch Failure.sqlite(let code, _) where code == SQLITE_BUSY || code == SQLITE_LOCKED {
+                        report.skippedReason = "database-busy"
+                        break
+                    }
+                    let nextRemaining = Int64(max(0, (try? pragmaInt("freelist_count")) ?? 0))
+                    if nextRemaining == 0 || nextRemaining >= remaining {
+                        break
+                    }
+                    remaining = nextRemaining
+                }
+                report.mode = ranStep ? .incremental : .checkpoint
+                closeReadConnectionTemporarily()
+                _ = checkpointWAL(truncate: true)
+            } else {
+                report.mode = .checkpoint
+            }
+        } else {
+            let liveFreelistBytes = currentFreelist * effectivePageSize
+            let liveDataBytes = max(0, currentPageCount - currentFreelist) * effectivePageSize
+            let requiredNow = max(liveDataBytes * 2 + headroom, max(0, minFreeDiskBytes))
+            if currentAutoVacuum == 0, liveFreelistBytes >= vacuumMinFreelistBytes {
+                let available = freeSpaceProvider?() ?? Self.volumeAvailableBytes(at: url)
+                guard let available, available >= requiredNow else {
+                    report.mode = .checkpoint
+                    report.skippedReason = available == nil ? "unknown-disk-space" : "insufficient-disk-space"
+                    report.bytesAfter = totalDiskBytes()
+                    report.freelistPagesAfter = Int64(max(0, (try? pragmaInt("freelist_count")) ?? 0))
+                    report.autoVacuumAfter = (try? pragmaInt("auto_vacuum")) ?? currentAutoVacuum
+                    return report
+                }
+                closeReadConnectionTemporarily()
+                do {
+                    try locked {
+                        guard db != nil else { throw Failure.closed }
+                        try execute("PRAGMA auto_vacuum = INCREMENTAL")
+                        try execute("VACUUM")
+                    }
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                    _ = checkpointWAL(truncate: true)
+                    for suffix in ["-wal", "-shm"] {
+                        let sidecar = url.path + suffix
+                        if FileManager.default.fileExists(atPath: sidecar) {
+                            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sidecar)
+                        }
+                    }
+                    report.mode = .vacuum
+                } catch Failure.sqlite(let code, _) where code == SQLITE_BUSY || code == SQLITE_LOCKED {
+                    report.mode = .checkpoint
+                    report.skippedReason = "database-busy"
+                }
+            } else {
+                report.mode = .checkpoint
+            }
+        }
+
+        report.bytesAfter = totalDiskBytes()
+        report.freelistPagesAfter = Int64(max(0, (try? pragmaInt("freelist_count")) ?? 0))
+        report.autoVacuumAfter = (try? pragmaInt("auto_vacuum")) ?? currentAutoVacuum
+        return report
+    }
+
+    private static func volumeAvailableBytes(at url: URL) -> Int64? {
+        let dir = url.deletingLastPathComponent()
+        guard let values = try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]) else {
+            return nil
+        }
+        if let important = values.volumeAvailableCapacityForImportantUsage, important > 0 {
+            return important
+        }
+        if let regular = values.volumeAvailableCapacity, regular > 0 {
+            return Int64(regular)
+        }
+        return nil
+    }
+
     /// Opens `directoryURL` by walking every path component with `openat(..., O_DIRECTORY | O_NOFOLLOW)`
     /// (normalizing macOS's standard `/var` -> `/private/var` and `/tmp` -> `/private/tmp` root links)
     /// and verifies `fstat` ownership (`st_uid == geteuid()`). Caller must `close()` the returned FD.
@@ -734,6 +927,11 @@ final class StateDatabase: @unchecked Sendable {
     }
 
     func run(_ sql: String, _ bindings: [BindValue] = []) throws {
+        _ = try runReturningChanges(sql, bindings)
+    }
+
+    @discardableResult
+    func runReturningChanges(_ sql: String, _ bindings: [BindValue] = []) throws -> Int {
         lock.lock()
         defer { lock.unlock() }
         guard let db else { throw Failure.closed }
@@ -745,6 +943,7 @@ final class StateDatabase: @unchecked Sendable {
         guard rc == SQLITE_DONE || rc == SQLITE_ROW else {
             throw Failure.sqlite(code: rc, message: String(cString: sqlite3_errmsg(db)))
         }
+        return Int(sqlite3_changes(db))
     }
 
     func query(_ sql: String, _ bindings: [BindValue] = [], _ onRow: (OpaquePointer) throws -> Void) throws {
@@ -1047,6 +1246,11 @@ final class StateDatabase: @unchecked Sendable {
     // MARK: - Setup & Migrations
 
     private func configurePragmas() throws {
+        // Brand-new databases enable INCREMENTAL auto_vacuum before creating page 1 so future
+        // retention sweeps return freed pages in bounded chunks without a full VACUUM rewrite.
+        if ((try? pragmaInt("page_count")) ?? 1) == 0 {
+            try? execute("PRAGMA auto_vacuum = INCREMENTAL")
+        }
         try execute("PRAGMA journal_mode = WAL")
         try execute("PRAGMA synchronous = NORMAL")
         try execute("PRAGMA foreign_keys = ON")

@@ -1,0 +1,8 @@
+{
+ "id": "session-events-retention-pending-install",
+ "entry": "session-events-retention-and-reclaim",
+ "kind": "external wait",
+ "summary": "No installed host has session_events retention and off-main-actor SQLite space reclamation yet.",
+ "evidence": "2027-01-01: not in an installed build.",
+ "closes_when": "After the next Mac host install and storage upkeep cycle, state.sqlite shrinks well below 1.5 GB while active tab queues, recent SSE replay, messages, handoffs, and workspace_records stay intact."
+}

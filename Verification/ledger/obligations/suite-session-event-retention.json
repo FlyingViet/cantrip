@@ -1,0 +1,6 @@
+{
+ "id": "suite-session-event-retention",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "SessionEventRetentionXCTests: prunes aged tool_activity/sse_step_delta/output rows while preserving recent replay, active queue_* rows, messages, handoffs, and workspace_records; reclaims disk space via incremental_vacuum and free-space-guarded legacy VACUUM; refuses main-thread execution"
+}

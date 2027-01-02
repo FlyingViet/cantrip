@@ -1,0 +1,6 @@
+{
+ "id": "suite-cluster-share-approval",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "ClusterShareApprovalXCTests: coordinator surfaces one host-only cluster_share card in Home for pending signed bundle upgrades, enforces Touch ID or attested phone Face ID, refuses Watch/unverified/drifted approvals, suppresses owner-declined fingerprints until diff changes, and clears stale member sign-in warnings after approval"
+}

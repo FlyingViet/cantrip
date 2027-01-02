@@ -9,15 +9,19 @@ final class RemoteRequestTrace {
         case encodeWait = "encode_wait", encode, compress, sendWait = "send_wait", send
     }
 
+    static let routineSuccessSlowThresholdMs: Double = 500
+
     private let lock = NSLock()
-    private let started = DispatchTime.now().uptimeNanoseconds
-    private var changed = DispatchTime.now().uptimeNanoseconds
+    private let clock: () -> UInt64
+    private var started: UInt64
+    private var changed: UInt64
     private var phase = Phase.receive
     private var durations: [Phase: Double] = [:]
     private var route = "unparsed"
     private var method = "unknown"
     private var finished = false
     private var quiet = false
+    private var quietRoutineSuccess = false
     private var status = 0
     private var bytes = 0
     private var wireBytes = 0
@@ -33,8 +37,150 @@ final class RemoteRequestTrace {
     let id = UUID().uuidString
     private let log: (String) -> Void
 
-    init(log: @escaping (String) -> Void = Log.write) {
+    init(
+        nowNanoseconds: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
+        log: @escaping (String) -> Void = Log.write
+    ) {
+        self.clock = nowNanoseconds
+        let now = nowNanoseconds()
+        self.started = now
+        self.changed = now
         self.log = log
+    }
+
+    /// Resets request timing when the first bytes of a request arrive so idle keep-alive wait
+    /// is never charged to `receive_ms` or `total_ms`.
+    func startRequestTiming() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished else { return }
+        let now = clock()
+        started = now
+        changed = now
+        phase = .receive
+        durations.removeAll(keepingCapacity: true)
+    }
+
+    var routeLabel: String { lock.withLock { route } }
+    var suppressesRoutineSuccess: Bool { lock.withLock { quietRoutineSuccess } }
+
+    static func classifyRoute(_ path: String) -> (route: String, quietRoutineSuccess: Bool) {
+        if path.hasPrefix("/cluster/v1/") {
+            // Only explicitly allowlisted high-frequency polling/heartbeat/replication routes stay quiet
+            // on fast (<500 ms) 2xx/3xx responses; join, enrollment, secret/blob access, upgrades,
+            // transfers, and unknown future routes always log for auditability.
+            switch path {
+            case "/cluster/v1/heartbeat": return ("cluster_heartbeat", true)
+            case "/cluster/v1/away": return ("cluster_away", true)
+            case "/cluster/v1/drained": return ("cluster_drained", true)
+            case "/cluster/v1/discovery": return ("cluster_discovery", true)
+            case "/cluster/v1/home": return ("cluster_home_copy", true)
+            case "/cluster/v1/standby": return ("cluster_standby", true)
+            case "/cluster/v1/relay/poll": return ("cluster_relay_poll", true)
+            case "/cluster/v1/relay/rows": return ("cluster_relay_rows", true)
+            case "/cluster/v1/relay/notice": return ("cluster_relay_notice", true)
+            case "/cluster/v1/relay/intent": return ("cluster_relay_intent", false)
+            case "/cluster/v1/relay/ship": return ("cluster_relay_ship", false)
+            case "/cluster/v1/relay/tool": return ("cluster_relay_tool", false)
+            case "/cluster/v1/client": return ("cluster_client", false)
+            case "/cluster/v1/join": return ("cluster_join", false)
+            default:
+                if path.hasPrefix("/cluster/v1/relay/result/") { return ("cluster_relay_result", true) }
+                if path.hasPrefix("/cluster/v1/relay/") { return ("cluster_relay", false) }
+                if path.hasPrefix("/cluster/v1/leader/") { return ("cluster_leader", true) }
+                if path.hasPrefix("/cluster/v1/home/") { return ("cluster_home_copy", true) }
+                if path.hasPrefix("/cluster/v1/standby/") { return ("cluster_standby", true) }
+                if path.hasPrefix("/cluster/v1/transfer/") { return ("cluster_transfer", false) }
+                if path.hasPrefix("/cluster/v1/join/") { return ("cluster_join", false) }
+                if path.hasPrefix("/cluster/v1/blob/") { return ("cluster_blob", false) }
+                if path.hasPrefix("/cluster/v1/secret/") { return ("cluster_secret", false) }
+                if path.hasPrefix("/cluster/v1/upgrade/") { return ("cluster_upgrade", false) }
+                return ("cluster_other", false)
+            }
+        }
+
+        switch path {
+        case "/": return ("web", false)
+        case "/health": return ("health", false)
+        case "/remote-page.js": return ("remote_page", false)
+        case "/familiar": return ("familiar", false)
+        case "/api/v1/ready": return ("ready", false)
+        case "/api/v1/sessions": return ("sessions", false)
+        case "/api/v1/copilot/usage": return ("usage", false)
+        case "/api/v1/github/builds", "/api/v1/github/builds/dismiss",
+             "/api/v1/github/builds/fix", "/api/v1/github/builds/settings": return ("builds", false)
+        case "/api/v1/memory": return ("memory", false)
+        case "/api/v1/memory/document": return ("memory_document", false)
+        case "/api/v1/voice/vocabulary": return ("voice_vocabulary", false)
+        case "/api/v1/voice/config": return ("voice_config", false)
+        case "/api/v1/voice/turns": return ("voice_turns", false)
+        case "/api/v1/voice/surfaces": return ("voice_surfaces", false)
+        case "/api/v1/voice/duplex": return ("voice_duplex", false)
+        case "/api/v1/voice/duplex/status": return ("voice_duplex_status", false)
+        case "/api/v1/voice/duplex/config": return ("voice_duplex_config", false)
+        case "/api/v1/voice/duplex/telemetry": return ("voice_duplex_telemetry", false)
+        case "/api/v1/notifications": return ("notifications", false)
+        case "/api/v1/notifications/opened": return ("notifications_opened", false)
+        case "/api/v1/live-status", "/api/v1/live-status/subscription": return ("live-status", true)
+        case "/api/v1/cluster/members": return ("cluster_members", true)
+        case "/api/v1/cluster/takeover", "/api/v1/cluster/takeover/approve": return ("cluster_takeover", false)
+        case "/api/v1/clients": return ("clients", false)
+        case "/api/v1/clients/challenge": return ("clients_challenge", false)
+        case "/api/v1/clients/session": return ("clients_session", false)
+        case "/api/v1/actions/open": return ("actions_open", true)
+        case "/api/v1/actions": return ("actions", false)
+        case "/api/v1/pair/exchange": return ("pair_exchange", false)
+        case "/api/v1/mcp": return ("mcp", false)
+        case "/api/v1/settings": return ("settings", false)
+        case "/api/v1/backends": return ("backends", false)
+        case "/api/v1/model-tiers": return ("model_tiers", false)
+        case "/api/v1/policy", "/api/v1/policy/privacy-test": return ("policy", false)
+        case "/api/v1/skills": return ("skills", false)
+        case "/api/v1/secrets": return ("secrets", false)
+        case "/api/v1/hooks": return ("hooks", false)
+        case "/api/v1/maintenance": return ("maintenance", false)
+        case "/api/v1/usage-fallback": return ("usage_fallback", false)
+        case "/api/v1/acp/profiles": return ("acp_profiles", false)
+        case "/api/v1/telemetry/summary": return ("telemetry_summary", false)
+        case "/api/v1/map-tile": return ("map_tile", false)
+        case "/api/v1/mac-access": return ("mac_access", false)
+        case "/api/v1/watch/location": return ("watch_location", false)
+        case "/api/v1/home": return ("home", false)
+        case "/api/v1/home/familiar": return ("home_familiar", false)
+        case "/api/v1/home/tasks": return ("home_tasks", false)
+        case "/api/v1/home/artifacts": return ("home_artifacts", false)
+        case "/api/v1/home/views": return ("home_views", false)
+        case "/api/v1/home/spaces": return ("home_spaces", false)
+        case "/api/v1/home/suggestions": return ("home_suggestions", false)
+        case "/api/v1/home/live-cards": return ("home_live_cards", false)
+        case "/api/v1/mascot": return ("mascot", false)
+        default:
+            if path.hasPrefix("/api/v1/sessions/") { return ("session", false) }
+            if path.hasPrefix("/api/v1/home/") { return ("home_other", false) }
+            if path.hasPrefix("/api/v1/voice/turns/") { return ("voice_turns", false) }
+            if path.hasPrefix("/api/v1/voice/surfaces/") { return ("voice_surfaces", false) }
+            if path.hasPrefix("/api/v1/voice/inputs/") { return ("voice_inputs", false) }
+            if path.hasPrefix("/api/v1/voice/mascots") { return ("voice_mascots", false) }
+            if path.hasPrefix("/api/v1/actions/") { return ("actions", false) }
+            if path.hasPrefix("/api/v1/mcp/") { return ("mcp", false) }
+            if path.hasPrefix("/api/v1/sections") { return ("sections", false) }
+            if path.hasPrefix("/api/v1/agents") { return ("agents", false) }
+            if path.hasPrefix("/api/v1/rules") { return ("rules", false) }
+            if path.hasPrefix("/api/v1/runs") { return ("runs", false) }
+            if path.hasPrefix("/api/v1/mascots") { return ("mascots", false) }
+            if path.hasPrefix("/api/v1/browser") { return ("browser", false) }
+            if path.hasPrefix("/api/v1/desktop/") { return ("desktop", false) }
+            if path.hasPrefix("/api/v1/muse") { return ("muse", false) }
+            if path.hasPrefix("/api/v1/familiar/") { return ("familiar_api", false) }
+            if path.hasPrefix("/api/v1/sandbox/") { return ("sandbox", false) }
+            if path.hasPrefix("/api/v1/eval/") { return ("eval", false) }
+            if path.hasPrefix("/api/v1/watch/decisions") { return ("watch_decisions", false) }
+            if path.hasPrefix("/api/v1/watch/devices") { return ("watch_devices", false) }
+            if path.hasPrefix("/api/v1/link-previews/") { return ("link_previews", false) }
+            if path.hasPrefix("/api/v1/webhooks/") { return ("webhooks", false) }
+            if path.hasPrefix("/mcp-app/") { return ("mcp_app", false) }
+            return ("unknown", false)
+        }
     }
 
     func identify(_ request: HTTPRequest) {
@@ -47,41 +193,9 @@ final class RemoteRequestTrace {
         isGet = request.method == "GET"
         ifNoneMatch = isGet ? request.headers["if-none-match"] : nil
         method = ["GET", "POST", "PUT", "DELETE"].contains(request.method) ? request.method : "other"
-        switch request.path {
-        case "/": route = "web"
-        case "/health": route = "health"
-        case "/api/v1/ready": route = "ready"
-        case "/api/v1/sessions": route = "sessions"
-        case "/api/v1/copilot/usage": route = "usage"
-        case "/api/v1/github/builds": route = "builds"
-        case "/api/v1/memory": route = "memory"
-        case "/api/v1/memory/document": route = "memory_document"
-        case "/api/v1/voice/vocabulary": route = "voice_vocabulary"
-        case "/api/v1/voice/config": route = "voice_config"
-        case "/api/v1/voice/turns": route = "voice_turns"
-        case "/api/v1/voice/surfaces": route = "voice_surfaces"
-        case "/api/v1/voice/duplex": route = "voice_duplex"
-        case "/api/v1/voice/duplex/status": route = "voice_duplex_status"
-        case "/api/v1/voice/duplex/config": route = "voice_duplex_config"
-        case "/api/v1/voice/duplex/telemetry": route = "voice_duplex_telemetry"
-        case "/api/v1/notifications": route = "notifications"
-        case "/api/v1/live-status", "/api/v1/live-status/subscription": route = "live-status"
-        case "/api/v1/home": route = "home"
-        case "/api/v1/home/familiar": route = "home_familiar"
-        case "/api/v1/home/tasks": route = "home_tasks"
-        case "/api/v1/home/artifacts": route = "home_artifacts"
-        case "/api/v1/home/views": route = "home_views"
-        case "/api/v1/home/spaces": route = "home_spaces"
-        case "/api/v1/home/suggestions": route = "home_suggestions"
-        case "/api/v1/home/live-cards": route = "home_live_cards"
-        case "/api/v1/mascot": route = "mascot"
-        default:
-            route = request.path.hasPrefix("/api/v1/sessions/") ? "session"
-                : request.path.hasPrefix("/api/v1/home/") ? "home_other"
-                : request.path.hasPrefix("/api/v1/voice/turns/") ? "voice_turns"
-                : request.path.hasPrefix("/api/v1/voice/surfaces/") ? "voice_surfaces"
-                : request.path.hasPrefix("/api/v1/voice/inputs/") ? "voice_inputs" : "unknown"
-        }
+        let classified = Self.classifyRoute(request.path)
+        route = classified.route
+        quietRoutineSuccess = classified.quietRoutineSuccess
     }
 
     func enter(_ next: Phase) {
@@ -110,11 +224,18 @@ final class RemoteRequestTrace {
         guard !finished else { lock.unlock(); return }
         accrue()
         finished = terminal
+        let total = Double(clock() - started) / 1_000_000
+        if quietRoutineSuccess,
+           outcome == "sent",
+           (200..<400).contains(status),
+           total < Self.routineSuccessSlowThresholdMs {
+            lock.unlock()
+            return
+        }
         let timings = [Phase.receive, .parse, .mainWait, .handler, .snapshot, .journalWait,
                        .encodeWait, .encode, .compress, .sendWait, .send].map {
             "\($0.rawValue)_ms=\(String(format: "%.2f", durations[$0, default: 0]))"
         }.joined(separator: " ")
-        let total = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
         let line = "remote-request: id=\(id) method=\(method) route=\(route) "
             + "outcome=\(outcome) phase=\(phase.rawValue) status=\(status) bytes=\(bytes) wire_bytes=\(wireBytes) "
             + "total_ms=\(String(format: "%.2f", total)) \(timings)"
@@ -123,7 +244,7 @@ final class RemoteRequestTrace {
     }
 
     private func accrue() {
-        let now = DispatchTime.now().uptimeNanoseconds
+        let now = clock()
         durations[phase, default: 0] += Double(now - changed) / 1_000_000
         changed = now
     }
@@ -161,6 +282,10 @@ final class RemoteRequestConnection {
     private var state: State = .active
     private var peerReadClosed = false
     private var closeRequested = false
+    /// Whether at least one request byte has arrived for the current HTTP request cycle.
+    /// Until bytes arrive, the socket is idle (including between keep-alive requests) and must not
+    /// fire the slow-request watchdog. Confined to `queue`.
+    private var hasReceivedRequestBytes = false
     /// Set synchronously on `queue` when a terminal error/timeout fires so late receive callbacks
     /// cannot parse or route a timed-out request while the error reply is being encoded.
     private(set) var isTerminated = false
@@ -224,6 +349,8 @@ final class RemoteRequestConnection {
 
     var isPeerReadClosed: Bool { peerReadClosed }
     var hasRequestReadDeadline: Bool { requestReadTimer != nil }
+    var hasWatchdogArmed: Bool { onQueueSync { watchdog != nil } }
+    var hasReceivedBytes: Bool { onQueueSync { hasReceivedRequestBytes } }
 
     init(socket: NWConnection, queue: DispatchQueue, sendTimeout: TimeInterval = 15,
          drainTimeout: TimeInterval = 3,
@@ -276,14 +403,27 @@ final class RemoteRequestConnection {
     }
 
     func start() {
-        armWatchdog()
         socket.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             if case .failed(let error) = state {
-                self.finish("connection_error_\(RemoteRequestTrace.errorCode(error))")
+                if self.idleTimer != nil && !self.hasReceivedRequestBytes {
+                    self.closeSocket()
+                } else {
+                    self.finish("connection_error_\(RemoteRequestTrace.errorCode(error))")
+                }
             }
         }
         socket.start(queue: queue)
+    }
+
+    /// Marks that the first request bytes arrived for this HTTP cycle, resetting trace timing
+    /// (so keep-alive idle wait is excluded) and arming the slow-request watchdog. Called on `queue`.
+    func noteRequestBytesArrived() {
+        guard state == .active, !hasReceivedRequestBytes else { return }
+        hasReceivedRequestBytes = true
+        cancelIdleTimeout()
+        trace.startRequestTiming()
+        armWatchdog()
     }
 
     /// Arms a bounded idle timeout between keep-alive requests on `queue`.
@@ -348,9 +488,9 @@ final class RemoteRequestConnection {
 
     private func beginNextRequest() {
         trace = RemoteRequestTrace(log: log)
+        hasReceivedRequestBytes = false
         configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 45)
         onKeepAliveCycleComplete = nil
-        armWatchdog()
     }
 
     func send(_ response: Data, status: Int, bodyBytes: Int, wireBytes: Int? = nil, keepAlive: Bool = false) {

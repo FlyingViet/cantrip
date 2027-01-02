@@ -1382,11 +1382,13 @@ final class WatchSurfaceStore {
     }
 
     func publishActionBrokerCard(_ card: ActionBrokerCard) {
+        guard card.kind != .clusterShare else { return }
         let surface = WatchSurfaceBuilder.fromActionBrokerCard(card, now: now())
         publish(surface, sessionID: card.originSessionID, requestID: card.id)
     }
 
     func markActionBrokerResolved(_ card: ActionBrokerCard) {
+        guard card.kind != .clusterShare else { return }
         let surface = WatchSurfaceBuilder.fromActionBrokerCard(card, now: now())
         publish(surface, sessionID: card.originSessionID, requestID: card.id)
     }

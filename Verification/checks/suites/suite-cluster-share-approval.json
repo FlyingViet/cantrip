@@ -1,0 +1,7 @@
+{
+ "id": "suite-cluster-share-approval",
+ "classes": [
+  "ClusterShareApprovalXCTests"
+ ],
+ "what": "pending ClusterSettings.share() diffs (including mcp.servers upgrading to head: true) surface one host-only ActionBroker card in Home, reject non-host propose/edit/CLI-cancel/Watch/unverified-phone approvals, require Touch ID or attested phone Face ID, refuse drifted bundles without signing, and clear member sign-in warnings on approval"
+}

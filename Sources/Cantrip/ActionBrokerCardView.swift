@@ -85,7 +85,7 @@ struct LauncherActionBrokerCardView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(isActing)
 
-                    if card.kind != .gatesTrust { Button("Edit") {
+                    if card.kind != .gatesTrust && card.kind != .clusterShare { Button("Edit") {
                         if let data = try? JSONEncoder().encode(card.payload),
                            let obj = try? JSONSerialization.jsonObject(with: data),
                            let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {

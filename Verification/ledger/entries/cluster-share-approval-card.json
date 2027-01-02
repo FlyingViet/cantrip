@@ -1,0 +1,18 @@
+{
+ "id": "cluster-share-approval-card",
+ "title": "Pending signed ClusterSettings.share() upgrades (such as mcp.servers moving legacy entries to head: true) did not surface in Cantrip Home, leaving members reporting stale missing sign-in warnings; the coordinator now surfaces one host-only ActionBroker card with the diff while requiring Touch ID / Mac password or attested phone Face ID and refusing drifted bundles",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2027-01-01: ClusterShareApprovalXCTests pass (6 tests). Negative controls seen failing against deliberately broken implementations: letting non-host callers propose cluster_share, letting Watch or unverified phone gestures approve cluster_share, auto-signing when Touch ID is declined, and signing drifted mcp.servers bundles that changed after the card was shown."
+ },
+ "obligations": [
+  "suite-cluster-share-approval",
+  "contract-cluster-share-approval-owner-only"
+ ]
+}

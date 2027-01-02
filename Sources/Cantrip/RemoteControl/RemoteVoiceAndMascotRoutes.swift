@@ -61,6 +61,9 @@ extension RemoteControlServer {
                 guard isWatchSigned else {
                     throw WatchSurfaceActionError.forbidden("Action Broker approval via Watch requires a cryptographically signed Apple Watch device.")
                 }
+                guard actionCard.kind != .clusterShare else {
+                    throw WatchSurfaceActionError.conflict("Cluster setting approvals require Touch ID or Face ID on your Mac or iPhone.")
+                }
                 guard !WatchSurfaceBuilder.isTooLongToApprove(actionCard) else {
                     throw WatchSurfaceActionError.conflict("This change is too long to read on the Watch. Answer on your iPhone or Mac.")
                 }

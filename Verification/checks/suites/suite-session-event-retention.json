@@ -1,0 +1,7 @@
+{
+ "id": "suite-session-event-retention",
+ "classes": [
+  "SessionEventRetentionXCTests"
+ ],
+ "what": "aged high-volume session_events rows are pruned while recent replay, active queue_* rows, unfinished runs, messages, handoffs, and workspace_records stay intact; incremental_vacuum and free-space-guarded legacy VACUUM reclaim APFS bytes and refuse main-thread execution"
+}

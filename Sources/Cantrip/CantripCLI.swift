@@ -934,9 +934,17 @@ enum CantripCLI {
             FileHandle.standardError.write(Data((dryRun ? "Checking what a cleanup would remove…\n"
                 : "Cleaning up unused agent sessions and worktrees…\n").utf8))
         }
-        guard let report = StorageUpkeep.perform(configuration, dryRun: dryRun, log: { line in
-            if list, !json { print("  " + line) }
-        }) else {
+        // Run storage upkeep (including SQLite retention and space reclamation) off the main thread.
+        let done = DispatchSemaphore(value: 0)
+        var performedReport: StorageUpkeep.Report?
+        DispatchQueue.global(qos: .utility).async {
+            performedReport = StorageUpkeep.perform(configuration, dryRun: dryRun, log: { line in
+                if list, !json { print("  " + line) }
+            })
+            done.signal()
+        }
+        done.wait()
+        guard let report = performedReport else {
             FileHandle.standardError.write(Data("Another cleanup is running (Cantrip's daily one). Try again in a few minutes.\n".utf8))
             return 1
         }

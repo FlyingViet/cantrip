@@ -1,0 +1,6 @@
+{
+ "id": "suite-remote-request-quiet",
+ "tier": "EXISTING SUITE",
+ "exercises": "real-code",
+ "summary": "RemoteRequestQuietXCTests: idle keep-alive connections do not arm the slow-request watchdog until request bytes arrive, cluster/API routes classify without leaking IDs, and routine routes suppress fast (<500ms) 2xx/3xx while still logging slow, error, and non-routine requests"
+}

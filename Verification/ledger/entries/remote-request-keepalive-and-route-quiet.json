@@ -1,0 +1,18 @@
+{
+ "id": "remote-request-keepalive-and-route-quiet",
+ "title": "Idle keep-alive HTTP sockets fired the 1-second slow-request watchdog as route=unparsed outcome=slow and high-frequency cluster/API routes logged POST route=unknown on every 200; watchdog arming now waits for request bytes and routine fast 2xx/3xx routes stay quiet while slow and error responses remain logged",
+ "refs": {
+  "handoffs": [],
+  "commits": []
+ },
+ "status": "fixed",
+ "install": {
+  "host": "pending install",
+  "clients": "n/a",
+  "evidence": "2027-01-01: RemoteRequestQuietXCTests pass (3 tests) and CANTRIP_TAB_TEST_ONLY=remote-request make test-session-tabs passes. Negative controls seen failing against deliberately broken implementations: arming the slow-request watchdog before request bytes arrive, labeling /cluster/v1/* and /api/v1/* routes as unknown, and suppressing slow (>=500ms) or error responses on routine routes."
+ },
+ "obligations": [
+  "suite-remote-request-quiet",
+  "contract-remote-request-keepalive-and-quiet"
+ ]
+}

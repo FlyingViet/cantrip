@@ -1,0 +1,29 @@
+{
+ "id": "contract-cluster-share-approval-owner-only",
+ "summary": "only the coordinator host proposes cluster_share cards, edits and Watch approvals are refused, Mac approvals require Touch ID/password, phone approvals require verified Face ID proof, and drift is checked before and after confirmation",
+ "clauses": [
+  {
+   "file": "Sources/Cantrip/ActionBroker.swift",
+   "snippets": [
+    "guard proposal.kind != .clusterShare || fromHost else {",
+    "guard card.kind != .clusterShare else { throw ActionBrokerError(422, \"This card can't be edited: it shares the exact pending cluster settings.\") }",
+    "if gesture == \"watch\" {",
+    "guard phoneProofVerified else {",
+    "try ClusterShareApproval.verifyNoDrift(card.payload)",
+    "let confirmed = await ClusterSettings.confirmOwner(\"share changed settings with all your devices\")",
+    "try ClusterShareApproval.verifyNoDrift(refreshed.payload)"
+   ]
+  },
+  {
+   "file": "Sources/Cantrip/WatchSurfaces.swift",
+   "snippets": [
+    "guard card.kind != .clusterShare else { return }"
+   ]
+  }
+ ],
+ "mutation": {
+  "file": "Sources/Cantrip/ActionBroker.swift",
+  "old": "guard proposal.kind != .clusterShare || fromHost else {",
+  "new": "if false {"
+ }
+}

@@ -1,0 +1,8 @@
+{
+ "id": "remote-request-keepalive-pending-install",
+ "entry": "remote-request-keepalive-and-route-quiet",
+ "kind": "external wait",
+ "summary": "No installed host has the idle keep-alive watchdog gate and routine route quieting yet.",
+ "evidence": "2027-01-01: not in an installed build.",
+ "closes_when": "After the next Mac host install, Cantrip.log stops emitting 1-second route=unparsed outcome=slow bursts and POST route=unknown spam while slow and error responses continue to log."
+}

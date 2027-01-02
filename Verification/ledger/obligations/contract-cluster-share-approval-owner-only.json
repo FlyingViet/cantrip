@@ -1,0 +1,6 @@
+{
+ "id": "contract-cluster-share-approval-owner-only",
+ "tier": "SOURCE CONTRACT",
+ "exercises": "source-text",
+ "summary": "ActionBroker restricts cluster_share proposals to fromHost, forbids editing and Watch approval, requires Touch ID or verified phone proof, checks live drift before and after confirmation, and WatchSurfaceStore never publishes cluster_share cards"
+}

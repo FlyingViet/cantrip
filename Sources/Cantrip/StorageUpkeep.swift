@@ -107,6 +107,14 @@ enum StorageUpkeep {
         /// StateStore holding turn checkpoint metadata + git refs to TTL-prune; nil skips (tests).
         var turnCheckpointStore: StateStore? = nil
         var turnCheckpointRetentionDays: Int = TurnCheckpointEngine.defaultRetentionDays
+        /// StateStore whose aged `session_events` rows are pruned and SQLite space reclaimed; nil skips (tests).
+        var stateStore: StateStore? = nil
+        /// Open tabs and unsettled child tabs (plus their parents) whose queues and tail events stay protected.
+        var protectedSessionIDs: Set<String> = []
+        /// Re-evaluated live right before scanning and before every delete batch so tabs opened,
+        /// moved, or restored during earlier cleanup phases are never pruned.
+        var protectedSessionIDsProvider: (() -> Set<String>)? = nil
+        var sessionEventRetention: StateStore.SessionEventRetentionPolicy = .default
 
         static func standard(defaults: UserDefaults = .standard, now: Date = Date()) -> Configuration {
             let home = FileManager.default.homeDirectoryForCurrentUser
@@ -122,6 +130,7 @@ enum StorageUpkeep {
             let checkedVault = memoryOn || FileManager.default.fileExists(atPath: vault.path) ? vault : nil
             var simulators = SimulatorPool.SweepOptions.pool(SimulatorPool.Policy.standard(defaults))
             simulators.includeUnmanaged = defaults.bool(forKey: "storageSimulatorCleanup")
+            let childTabsURL = cache.appendingPathComponent("child-tabs.json")
             return Configuration(
                 sessionRoot: sessions,
                 outputFolders: cache.appendingPathComponent("session-output-folders.json"),
@@ -134,7 +143,7 @@ enum StorageUpkeep {
                 agentRoots: [sessions, cache, URL(fileURLWithPath: "/private/var/folders")] + temporary,
                 stateDirectory: cache,
                 sessionRetention: TimeInterval(retentionDays(defaults)) * 86_400,
-                protectedPaths: protectedPaths(defaults: defaults, childTabs: cache.appendingPathComponent("child-tabs.json")),
+                protectedPaths: protectedPaths(defaults: defaults, childTabs: childTabsURL),
                 now: now,
                 simulators: simulators,
                 hasSimulatorTools: { StorageUpkeep.findSimctl() },
@@ -142,7 +151,10 @@ enum StorageUpkeep {
                 disposableCaches: DisposableCacheOptions(cacheRoot: cache),
                 temporaryFolder: StorageUpkeep.userTemporaryFolder(),
                 turnCheckpointStore: StateStore.shared,
-                turnCheckpointRetentionDays: TurnCheckpointEngine.defaultRetentionDays
+                turnCheckpointRetentionDays: TurnCheckpointEngine.defaultRetentionDays,
+                stateStore: StateStore.shared,
+                protectedSessionIDsProvider: { protectedSessionIDs(defaults: defaults, childTabs: childTabsURL) },
+                sessionEventRetention: .default
             )
         }
 
@@ -163,6 +175,22 @@ enum StorageUpkeep {
                 }
             }
             return paths
+        }
+
+        /// Open tab session IDs plus unsettled child tabs (and their parent tabs) whose queues and
+        /// recent event tails stay protected from `session_events` retention pruning.
+        static func protectedSessionIDs(defaults: UserDefaults, childTabs: URL) -> Set<String> {
+            var ids = Set(defaults.stringArray(forKey: "openSessionIDs") ?? [])
+            if let data = try? Data(contentsOf: childTabs),
+               let records = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+                let settled: Set<String> = ["merged", "noChanges", "discarded", "requeued"]
+                for record in records {
+                    guard !settled.contains(record["state"] as? String ?? "") else { continue }
+                    if let id = record["id"] as? String, !id.isEmpty { ids.insert(id) }
+                    if let parentID = record["parentID"] as? String, !parentID.isEmpty { ids.insert(parentID) }
+                }
+            }
+            return ids
         }
 
         static func retentionDays(_ defaults: UserDefaults) -> Int {
@@ -208,6 +236,9 @@ enum StorageUpkeep {
         var worktreesKept: [Worktree] = []
         var prunedRepositories: [String] = []
         var turnCheckpointsPruned: Int? = nil
+        var sessionEventsPruned: Int? = nil
+        var sessionEventBlobsPruned: Int? = nil
+        var stateDatabaseBytesReclaimed: Int64? = nil
         var errors: [String] = []
         var freeBytesBefore: Int64?
         var freeBytesAfter: Int64?
@@ -232,7 +263,7 @@ enum StorageUpkeep {
 
         enum Category: String, CaseIterable {
             case sessions, transcriptImages, worktrees, worktreeBuildOutput, agentBuildFolders, checkoutBuildOutput,
-                 orphanedBuildFolders, packageCaches, simulators, disposableCaches, temporaryFolders
+                 orphanedBuildFolders, packageCaches, simulators, disposableCaches, temporaryFolders, stateDatabase
 
             var label: String {
                 switch self {
@@ -247,6 +278,7 @@ enum StorageUpkeep {
                 case .simulators: return "simulators"
                 case .disposableCaches: return "disposable caches"
                 case .temporaryFolders: return "temporary folders"
+                case .stateDatabase: return "state database history"
                 }
             }
         }
@@ -257,6 +289,7 @@ enum StorageUpkeep {
             sessionBytesRemoved + (transcriptBytesTrimmed ?? 0) + worktreeBytesRemoved + worktreeOutputBytesRemoved
                 + (simulators?.bytesRemoved ?? 0) + (caches?.bytesRemoved ?? 0)
                 + (disposableCaches?.bytesRemoved ?? 0) + (temporaryFolders?.bytesRemoved ?? 0)
+                + (stateDatabaseBytesReclaimed ?? 0)
         }
 
         func categoryBytes() -> [String: Int64] {
@@ -265,7 +298,8 @@ enum StorageUpkeep {
                                             .worktreeBuildOutput: worktreeOutputBytesRemoved,
                                             .simulators: simulators?.bytesRemoved ?? 0,
                                             .disposableCaches: disposableCaches?.bytesRemoved ?? 0,
-                                            .temporaryFolders: temporaryFolders?.bytesRemoved ?? 0]
+                                            .temporaryFolders: temporaryFolders?.bytesRemoved ?? 0,
+                                            .stateDatabase: stateDatabaseBytesReclaimed ?? 0]
             for removal in caches?.removed ?? [] {
                 let category = removal.category.flatMap(Category.init(rawValue:)) ?? .agentBuildFolders
                 bytes[category, default: 0] += removal.bytes
@@ -313,6 +347,17 @@ enum StorageUpkeep {
             if let folders = temporaryFolders, !folders.removed.isEmpty {
                 let count = folders.removed.count == 1 ? "1 temporary folder" : "\(folders.removed.count) temporary folders"
                 parts.append("\(count) (\(StorageUpkeep.format(folders.bytesRemoved)))")
+            }
+            if let events = sessionEventsPruned, events > 0 {
+                let count = events == 1 ? "1 old session event" : "\(events.formatted()) old session events"
+                let reclaimed = stateDatabaseBytesReclaimed ?? 0
+                if reclaimed > 0 {
+                    parts.append("\(count) (\(StorageUpkeep.format(reclaimed)) reclaimed)")
+                } else {
+                    parts.append(count)
+                }
+            } else if let reclaimed = stateDatabaseBytesReclaimed, reclaimed > 0 {
+                parts.append("\(StorageUpkeep.format(reclaimed)) from the state database")
             }
             var text = parts.isEmpty
                 ? (dryRun ? "Nothing to clean up right now." : "Nothing needed cleaning up.")
@@ -501,6 +546,26 @@ enum StorageUpkeep {
             report.turnCheckpointsPruned = pruned
             if pruned > 0 {
                 log("turn checkpoints \(dryRun ? "would prune" : "pruned"): \(pruned)")
+            }
+        }
+        if let stateStore = c.stateStore {
+            do {
+                let pruneReport = try stateStore.pruneSessionEvents(
+                    policy: c.sessionEventRetention,
+                    protectedSessionIDs: c.protectedSessionIDs,
+                    protectedSessionIDsProvider: c.protectedSessionIDsProvider,
+                    now: c.now,
+                    dryRun: dryRun
+                )
+                report.sessionEventsPruned = pruneReport.eventsPruned
+                report.sessionEventBlobsPruned = pruneReport.blobsPruned
+                report.stateDatabaseBytesReclaimed = pruneReport.reclaim.bytesReclaimed
+                if pruneReport.eventsPruned > 0 || pruneReport.reclaim.bytesReclaimed > 0 {
+                    let verb = dryRun ? "would prune" : "pruned"
+                    log("session_events \(verb): \(pruneReport.eventsPruned) rows, \(pruneReport.blobsPruned) blobs, \(StorageUpkeep.format(pruneReport.reclaim.bytesReclaimed)) reclaimed (mode: \(pruneReport.reclaim.mode.rawValue))")
+                }
+            } catch {
+                report.errors.append("state database cleanup: \(error.localizedDescription)")
             }
         }
         report.bytesByCategory = report.categoryBytes()

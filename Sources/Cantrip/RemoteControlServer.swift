@@ -1086,6 +1086,7 @@ final class RemoteControlServer {
         }
 
         if !buffer.isEmpty {
+            connection.noteRequestBytesArrived()
             process(buffer, isComplete: false, error: nil)
             return
         }
@@ -1105,6 +1106,7 @@ final class RemoteControlServer {
             var next = buffer
             if let data, !data.isEmpty {
                 connection.cancelIdleTimeout()
+                connection.noteRequestBytesArrived()
                 if !connection.hasRequestReadDeadline {
                     self.armReadDeadline(on: connection)
                 }
